@@ -1,0 +1,188 @@
+/* 项目级样式：所有主题风格共用，需在各 style pack 之后引入 */
+
+/* 品牌主色：恢复蓝色主色调 */
+:root {
+  --primary: oklch(0.546 0.245 262.881);
+  --primary-foreground: oklch(0.985 0 0);
+  --ring: oklch(0.546 0.245 262.881);
+}
+
+.dark {
+  --primary: oklch(0.66 0.19 262.881);
+  --primary-foreground: oklch(0.985 0 0);
+  --ring: oklch(0.66 0.19 262.881);
+}
+
+@layer base {
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-muted/30 text-foreground antialiased;
+  }
+}
+
+@layer components {
+  /* 兜底：弹窗打开时必须可见，避免停留在过渡初始态导致整页被隐形遮罩锁住 */
+  dialog.dialog[open],
+  dialog.dialog[open]::backdrop {
+    opacity: 1;
+  }
+
+  /* 行操作 popover：固定在触发器下方，避免被表格滚动容器裁剪 */
+  .actions-popover {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+  }
+
+  /* 弹窗内容过高时内部滚动，保证底部按钮始终可达 */
+  .dialog > * > section {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .dialog > * > footer {
+    flex-shrink: 0;
+  }
+
+  /* Flatpickr 日历：贴合 Basecoat 主题并适当缩小 */
+  .flatpickr-calendar {
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 22px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.12);
+  }
+
+  .flatpickr-calendar.multiMonth {
+    width: 570px !important;
+  }
+
+  .flatpickr-calendar.multiMonth .flatpickr-days {
+    width: 570px !important;
+  }
+
+  .flatpickr-calendar.multiMonth .dayContainer {
+    width: 285px !important;
+    min-width: 285px !important;
+    max-width: 285px !important;
+  }
+
+  .flatpickr-day {
+    border-radius: 6px;
+    height: 34px;
+    line-height: 34px;
+  }
+
+  .flatpickr-day.today {
+    border-color: var(--primary);
+  }
+
+  .flatpickr-day.selected,
+  .flatpickr-day.startRange,
+  .flatpickr-day.endRange,
+  .flatpickr-day.selected.inRange,
+  .flatpickr-day.startRange.inRange,
+  .flatpickr-day.endRange.inRange {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .flatpickr-day.inRange {
+    background: color-mix(in oklab, var(--primary) 12%, white);
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  .flatpickr-months .flatpickr-month,
+  .flatpickr-current-month .flatpickr-monthDropdown-months,
+  .flatpickr-weekday {
+    color: var(--foreground);
+  }
+
+  .data-table thead th {
+    @apply h-11 bg-muted/40 px-4 text-xs font-medium tracking-wide text-muted-foreground;
+  }
+
+  .data-table tbody td {
+    @apply px-4 py-3.5;
+  }
+
+  .data-table tbody tr {
+    @apply transition-colors hover:bg-muted/40;
+  }
+
+  .data-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+
+  .form-grid {
+    @apply grid grid-cols-1 gap-4 md:grid-cols-2;
+  }
+}
+
+/* 暗色模式：兼容视图中使用的固定状态色。
+   注意：必须写在所有级联层之外，否则会输给 Tailwind 的 utilities 层。 */
+.dark .bg-emerald-50 {
+  background-color: rgb(16 185 129 / 0.16);
+}
+
+.dark .text-emerald-700 {
+  color: rgb(110 231 183);
+}
+
+.dark .text-emerald-600 {
+  color: rgb(52 211 153);
+}
+
+.dark .bg-red-50 {
+  background-color: rgb(239 68 68 / 0.16);
+}
+
+.dark .text-red-700 {
+  color: rgb(252 165 165);
+}
+
+.dark .text-red-600 {
+  color: rgb(248 113 113);
+}
+
+.dark .bg-amber-50 {
+  background-color: rgb(245 158 11 / 0.16);
+}
+
+.dark .text-amber-700 {
+  color: rgb(253 230 138);
+}
+
+/* Flatpickr 暗色适配 */
+.dark .flatpickr-calendar {
+  background: var(--card);
+  color: var(--foreground);
+  border-color: var(--border);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+}
+
+.dark .flatpickr-months .flatpickr-month,
+.dark .flatpickr-current-month .flatpickr-monthDropdown-months,
+.dark .flatpickr-weekday,
+.dark .flatpickr-day {
+  color: var(--foreground);
+}
+
+.dark .flatpickr-day:hover {
+  background: var(--muted);
+}
+
+.dark .flatpickr-day.prevMonthDay,
+.dark .flatpickr-day.nextMonthDay {
+  color: var(--muted-foreground);
+}
+
+.dark .flatpickr-day.inRange {
+  background: color-mix(in oklab, var(--primary) 28%, transparent);
+}

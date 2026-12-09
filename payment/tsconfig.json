@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext"],
+    "types": ["bun"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx",
+    "paths": {
+      "#library/*": ["./src/library/*"],
+      "#database": ["./src/database/index.ts"],
+      "#database/*": ["./src/database/*"],
+      "#env": ["./src/env.ts"]
+    }
+  },
+  "include": ["src", "drizzle.config.ts"]
+}

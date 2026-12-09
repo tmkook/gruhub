@@ -1,0 +1,164 @@
+import type {
+  CallbackEvent,
+  GatewayAdapter,
+  GatewayCallbackStatus,
+  PayinParams,
+  PayinResult,
+  PayoutParams,
+  PayoutResult,
+  QueryResult,
+  RefundParams,
+  RefundResult,
+} from "../base-adapter";
+import { CallbackVerificationError } from "../base-adapter";
+import { verifySignature } from "#library/signature";
+
+interface MockConfig {
+  /** 模拟下单失败 */
+  fail?: boolean;
+  /** 模拟响应延迟（毫秒） */
+  latencyMs?: number;
+  payUrlBase?: string;
+  /** 回调验签密钥，默认 "mock-callback-secret" */
+  callbackSecret?: string;
+}
+
+/** 回调默认密钥：本地联调可直接用它计算 HMAC-SHA256(rawBody) */
+const DEFAULT_CALLBACK_SECRET = "mock-callback-secret";
+
+/**
+ * 模拟网关：不调用任何上游，用于本地联调与自动化测试。
+ * adapter_config 示例：{ "fail": false, "latencyMs": 30 }
+ */
+export class MockAdapter implements GatewayAdapter {
+  readonly uri = "mock";
+  private config: MockConfig = {};
+
+  async init(config: Record<string, unknown>): Promise<void> {
+    this.config = config as MockConfig;
+  }
+
+  async createPayin(params: PayinParams): Promise<PayinResult> {
+    await sleep(this.config.latencyMs ?? 30);
+    if (this.config.fail) {
+      throw new Error("mock gateway rejected the order");
+    }
+    const gatewayNo = `MOCK-${params.orderNo}`;
+    const base = this.config.payUrlBase ?? "https://mock.pay.local/pay";
+    return {
+      gatewayNo,
+      payUrl: `${base}/${params.orderNo}`,
+      raw: { mock: true, amount: params.amount, currency: params.currency },
+    };
+  }
+
+  /** 模拟银行转账代付：校验收款要素后返回上游单号，不产生真实转账 */
+  async createPayout(params: PayoutParams): Promise<PayoutResult> {
+    await sleep(this.config.latencyMs ?? 30);
+    if (this.config.fail) {
+      throw new Error("mock gateway rejected the payout");
+    }
+
+    const bank = params.payload ?? {};
+    const bank_code = bank.bank_code;
+    const bank_account = bank.bank_account;
+    const account_name = bank.account_name;
+    if (!bank_code || !bank_account || !account_name) {
+      throw new Error("mock gateway: incomplete bank account info");
+    }
+
+    return {
+      gatewayNo: `MOCKPO-${params.orderNo}`,
+      raw: {
+        mock: true,
+        channel: "bank_transfer",
+        amount: params.amount,
+        currency: params.currency,
+        bank_code,
+        bank_account,
+        account_name,
+      },
+    };
+  }
+
+  async query(orderNo: string): Promise<QueryResult> {
+    await sleep(this.config.latencyMs ?? 30);
+    return { status: "pending", gatewayNo: `MOCK-${orderNo}`, raw: { mock: true } };
+  }
+
+  async refund(params: RefundParams): Promise<RefundResult> {
+    await sleep(this.config.latencyMs ?? 30);
+    if (this.config.fail) {
+      throw new Error("mock gateway rejected the refund");
+    }
+    return {
+      refundNo: `MOCKRF-${params.orderNo}`,
+      raw: {
+        mock: true,
+        amount: params.amount,
+        currency: params.currency,
+        gateway_no: params.gatewayNo,
+      },
+    };
+  }
+
+  /**
+   * 模拟上游回调：X-Gateway-Signature = HMAC-SHA256(rawBody, callbackSecret)
+   * Body 示例：{ "order_no": "ORD...", "status": "paid", "gateway_no": "MOCK-ORD..." }
+   */
+  async parseCallback(
+    raw: string,
+    headers: Record<string, string>,
+  ): Promise<CallbackEvent> {
+    const secret = this.config.callbackSecret ?? DEFAULT_CALLBACK_SECRET;
+    const signature = headers["x-gateway-signature"];
+    if (!signature || !verifySignature(secret, raw, signature)) {
+      throw new CallbackVerificationError("mock gateway: invalid signature");
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") throw new Error();
+      body = parsed as Record<string, unknown>;
+    } catch {
+      throw new CallbackVerificationError("mock gateway: invalid JSON body");
+    }
+
+    if (typeof body.order_no !== "string" || body.order_no === "") {
+      throw new CallbackVerificationError("mock gateway: missing order_no");
+    }
+
+    const status = mapCallbackStatus(body.status);
+    if (status === "unknown") {
+      throw new CallbackVerificationError("mock gateway: unknown status");
+    }
+
+    return {
+      orderNo: body.order_no,
+      gatewayNo: typeof body.gateway_no === "string" ? body.gateway_no : undefined,
+      status,
+      amount: typeof body.amount === "number" ? body.amount : undefined,
+      paidAt:
+        typeof body.paid_at === "string" ? new Date(body.paid_at) : undefined,
+      raw: body,
+    };
+  }
+}
+
+function mapCallbackStatus(value: unknown): GatewayCallbackStatus {
+  switch (value) {
+    case "paid":
+    case "failed":
+    case "returned":
+    case "expired":
+    case "processing":
+      return value;
+    default:
+      return "unknown";
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

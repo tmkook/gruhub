@@ -1,0 +1,362 @@
+import { Hono, type Context } from "hono";
+import { eq } from "drizzle-orm";
+import { db } from "#database";
+import { order_request_logs } from "#database/schema";
+import {
+  hasPermission,
+  requireAnyPermission,
+  requirePermission,
+  type AuthContext,
+} from "../../middlewares/auth.middleware";
+import { merchantsService } from "../../services/merchants.service";
+import { notifyService } from "../../services/notify.service";
+import { portalService } from "../../services/portal.service";
+import { OrderStateError, ordersService } from "../orders/orders.service";
+import { CallbacksPage } from "../../views/admin/callbacks";
+import { OrderDetailPage } from "../../views/admin/order-detail";
+import { SettlementsPage } from "../../views/admin/settlements";
+import { OrdersView } from "../../views/shared/orders";
+import type { RowActionItem } from "../../views/shared/ui";
+import {
+  errorMessage,
+  errorRedirect,
+  noticeRedirect,
+  parseId,
+  parsePagination,
+} from "./admin.utils";
+
+export const ordersAdminRouter = new Hono<AuthContext>();
+
+ordersAdminRouter.get(
+  "/orders",
+  requireAnyPermission(["order.payin.view", "order.payout.view"]),
+  async (c) => {
+    const query = c.req.query();
+    let direction = query.direction || undefined;
+    const canPayin = hasPermission(c, "order.payin.view");
+    const canPayout = hasPermission(c, "order.payout.view");
+    if (direction === "payin" && !canPayin) return c.text("Forbidden", 403);
+    if (direction === "payout" && !canPayout) return c.text("Forbidden", 403);
+    if (!direction) {
+      if (!canPayin) direction = "payout";
+      else if (!canPayout) direction = "payin";
+    }
+
+    const filters = {
+      id: query.id || undefined,
+      created_from: query.created_from || undefined,
+      created_to: query.created_to || undefined,
+      updated_from: query.updated_from || undefined,
+      updated_to: query.updated_to || undefined,
+      trash: query.trash || undefined,
+      pay_status: query.pay_status || undefined,
+      direction,
+    };
+    const { page, limit } = parsePagination(query);
+    const result = await portalService.listOrders({
+      page,
+      limit,
+      id: parseId(filters.id),
+      created_from: filters.created_from,
+      created_to: filters.created_to,
+      updated_from: filters.updated_from,
+      updated_to: filters.updated_to,
+      trash: filters.trash,
+      pay_status: filters.pay_status,
+      direction: filters.direction,
+    });
+    const title =
+      direction === "payin" ? "代收订单" : direction === "payout" ? "代付订单" : "订单";
+
+    return c.render(
+      <OrdersView
+        result={result}
+        basePath="/admin/orders"
+        breadcrumbs={[
+          { label: "首页", href: "/admin" },
+          { label: "订单" },
+          { label: title },
+        ]}
+        filters={filters}
+        showMerchant
+        detailBase="/admin/orders"
+        rowActions={(order) => adminOrderActions(c, order)}
+      />,
+      { title, user: c.get("user") },
+    );
+  },
+);
+
+ordersAdminRouter.get(
+  "/orders/:id",
+  requireAnyPermission(["order.payin.view", "order.payout.view"]),
+  async (c) => {
+    const detail = await portalService.orderDetail(Number(c.req.param("id")));
+    if (!detail) return c.text("Not Found", 404);
+    const code =
+      detail.order.direction === "payin" ? "order.payin.view" : "order.payout.view";
+    if (!hasPermission(c, code)) return c.text("Forbidden", 403);
+    return c.render(
+      <OrderDetailPage
+        order={detail.order}
+        logs={detail.logs}
+        error={c.req.query("error")}
+        canOperate={hasPermission(
+          c,
+          detail.order.direction === "payin"
+            ? "order.payin.operate"
+            : "order.payout.operate",
+        )}
+      />,
+      { title: `订单 ${detail.order.order_no}`, user: c.get("user") },
+    );
+  },
+);
+
+ordersAdminRouter.post(
+  "/orders/:id/query",
+  requireAnyPermission(["order.payin.operate", "order.payout.operate"]),
+  async (c) => {
+    const id = Number(c.req.param("id"));
+    const detail = await portalService.orderDetail(id);
+    if (!detail) return c.text("Not Found", 404);
+    const code =
+      detail.order.direction === "payin"
+        ? "order.payin.operate"
+        : "order.payout.operate";
+    if (!hasPermission(c, code)) return c.text("Forbidden", 403);
+    try {
+      const result = await ordersService.queryOrder(id);
+      return c.redirect(
+        noticeRedirect(
+          `/admin/orders/${id}`,
+          `查单完成：上游状态 ${result.upstream_status}，本地状态 ${result.order.pay_status}`,
+        ),
+        303,
+      );
+    } catch (err) {
+      return c.redirect(
+        errorRedirect(`/admin/orders/${id}`, errorMessage(err)),
+        303,
+      );
+    }
+  },
+);
+
+ordersAdminRouter.post(
+  "/orders/:id/reverse",
+  requireAnyPermission(["order.payin.operate", "order.payout.operate"]),
+  async (c) => {
+    return operateOrder(c, "reverse");
+  },
+);
+
+ordersAdminRouter.post(
+  "/orders/:id/refund",
+  requireAnyPermission(["order.payin.operate", "order.payout.operate"]),
+  async (c) => {
+    return operateOrder(c, "refund");
+  },
+);
+
+ordersAdminRouter.post(
+  "/orders/:id/retry",
+  requireAnyPermission(["order.payin.operate", "order.payout.operate"]),
+  async (c) => {
+    return operateOrder(c, "retry");
+  },
+);
+
+async function operateOrder(
+  c: Context<AuthContext>,
+  action: "reverse" | "refund" | "retry",
+) {
+  const id = Number(c.req.param("id"));
+  const detail = await portalService.orderDetail(id);
+  if (!detail) return c.text("Not Found", 404);
+  const code =
+    detail.order.direction === "payin"
+      ? "order.payin.operate"
+      : "order.payout.operate";
+  if (!hasPermission(c, code)) return c.text("Forbidden", 403);
+  try {
+    if (action === "reverse") await ordersService.reverse(id);
+    else if (action === "refund") await ordersService.refund(id);
+    else await ordersService.retryReturned(id);
+    return c.redirect(
+      noticeRedirect(
+        `/admin/orders/${id}`,
+        action === "reverse"
+          ? "订单已冲正"
+          : action === "refund"
+            ? "订单已退单"
+            : "订单已重新提交网关",
+      ),
+      303,
+    );
+  } catch (err) {
+    if (err instanceof OrderStateError) {
+      return c.redirect(
+        errorRedirect(`/admin/orders/${id}`, err.message),
+        303,
+      );
+    }
+    return c.redirect(errorRedirect(`/admin/orders/${id}`, errorMessage(err)), 303);
+  }
+}
+
+ordersAdminRouter.get(
+  "/settlements",
+  requirePermission("order.settlement.view"),
+  async (c) => {
+    const query = c.req.query();
+    const filters = {
+      merchant_id: query.merchant_id || undefined,
+      settlement_status: query.settlement_status || undefined,
+      direction: query.direction || undefined,
+      currency: query.currency || undefined,
+      created_from: query.created_from || undefined,
+      created_to: query.created_to || undefined,
+    };
+    const { page, limit } = parsePagination(query);
+    const [result, merchants] = await Promise.all([
+      portalService.listSettlements({
+        page,
+        limit,
+        merchant_id: parseId(filters.merchant_id),
+        settlement_status: filters.settlement_status,
+        direction: filters.direction,
+        currency: filters.currency,
+        created_from: filters.created_from,
+        created_to: filters.created_to,
+      }),
+      merchantsService.options(),
+    ]);
+    return c.render(
+      <SettlementsPage
+        result={result}
+        merchants={merchants}
+        filters={filters}
+        error={c.req.query("error")}
+      />,
+      { title: "结算管理", user: c.get("user") },
+    );
+  },
+);
+
+ordersAdminRouter.get(
+  "/callbacks",
+  requirePermission("order.callback.view"),
+  async (c) => {
+    const query = c.req.query();
+    const filters = {
+      log_type: query.log_type || undefined,
+      result: query.result || undefined,
+      order_no: query.order_no || undefined,
+      created_from: query.created_from || undefined,
+      created_to: query.created_to || undefined,
+    };
+    const { page, limit } = parsePagination(query);
+    const result = await portalService.listCallbackLogs({
+      page,
+      limit,
+      log_type: filters.log_type,
+      result: filters.result,
+      order_no: filters.order_no,
+      created_from: filters.created_from,
+      created_to: filters.created_to,
+    });
+    return c.render(
+      <CallbacksPage
+        result={result}
+        filters={filters}
+        error={c.req.query("error")}
+        notice={c.req.query("notice")}
+        canRetry={hasPermission(c, "order.callback.operate")}
+      />,
+      { title: "回调管理", user: c.get("user") },
+    );
+  },
+);
+
+ordersAdminRouter.post(
+  "/callbacks/:id/retry",
+  requirePermission("order.callback.operate"),
+  async (c) => {
+    const [log] = await db
+      .select()
+      .from(order_request_logs)
+      .where(eq(order_request_logs.id, Number(c.req.param("id"))))
+      .limit(1);
+    if (!log) {
+      return c.redirect(errorRedirect("/admin/callbacks", "日志不存在"), 303);
+    }
+    if (log.log_type !== "notify") {
+      return c.redirect(
+        errorRedirect("/admin/callbacks", "仅商户通知支持重试"),
+        303,
+      );
+    }
+    const result = await notifyService.notify(log.order_id);
+    return c.redirect(
+      result.ok
+        ? noticeRedirect("/admin/callbacks", "通知重试成功")
+        : errorRedirect("/admin/callbacks", result.error ?? "通知重试失败"),
+      303,
+    );
+  },
+);
+
+function adminOrderActions(
+  c: { get: (key: "permissions") => string[] | undefined },
+  order: {
+    id: number;
+    direction: string;
+    pay_status: string;
+  },
+): RowActionItem[] {
+  const items: RowActionItem[] = [];
+  const operateCode =
+    order.direction === "payin" ? "order.payin.operate" : "order.payout.operate";
+  if (hasPermission(c, operateCode)) {
+    items.push({
+      label: "查单",
+      action: `/admin/orders/${order.id}/query`,
+      confirm: "确定向网关发起查单？",
+    });
+    if (order.pay_status === "failed") {
+      items.push({
+        label: "冲正",
+        action: `/admin/orders/${order.id}/reverse`,
+        confirm: "确定冲正该失败订单？",
+      });
+    }
+    if (order.direction === "payout" && order.pay_status === "returned") {
+      items.push({
+        label: "退单",
+        action: `/admin/orders/${order.id}/refund`,
+        confirm: "确定对该退单订单执行退款？",
+      });
+    }
+    if (order.direction === "payin" && order.pay_status === "returned") {
+      items.push({
+        label: "退款",
+        action: `/admin/orders/${order.id}/refund`,
+        confirm: "确定对该退单订单执行退款？",
+      });
+    }
+    if (order.pay_status === "returned") {
+      items.push({
+        label: "重试",
+        action: `/admin/orders/${order.id}/retry`,
+        confirm: "确定重新路由并提交该退单订单？",
+      });
+    }
+  }
+  items.push({
+    label: "查看",
+    href: `/admin/orders/${order.id}`,
+    divider: items.length > 0,
+  });
+  return items;
+}

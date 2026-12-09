@@ -1,0 +1,4 @@
+@import "tailwindcss";
+@import "basecoat-css/sera";
+@import "../overrides.css";
+@source "../../**/*.tsx";

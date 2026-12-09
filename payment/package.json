@@ -1,0 +1,44 @@
+{
+  "name": "gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#library/*": "./src/library/*",
+    "#database": "./src/database/index.ts",
+    "#database/*": "./src/database/*",
+    "#env": "./src/env.ts"
+  },
+  "scripts": {
+    "dev": "bun run css:build && bun --watch src/index.ts",
+    "start": "bun run css:build && bun src/index.ts",
+    "css:build": "for s in vega nova maia lyra mira luma sera rhea; do bunx @tailwindcss/cli -i ./src/styles/themes/$s.css -o ./public/static/themes/$s.css --minify || exit 1; done",
+    "css:watch": "bunx @tailwindcss/cli -i ./src/styles/themes/vega.css -o ./public/static/themes/vega.css --watch",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio",
+    "seed": "bun src/database/seed.ts",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@hono/standard-validator": "^0.4.1",
+    "basecoat-css": "^1.4.5",
+    "better-auth": "^1.7.30",
+    "drizzle-orm": "^0.45.4",
+    "drizzle-zod": "^0.8.3",
+    "flatpickr": "^4.6.13",
+    "hono": "^5.0.0",
+    "postgres": "^4.2.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "@types/bun": "^1.4.5",
+    "@types/qrcode": "^1.5.6",
+    "drizzle-kit": "^0.31.11",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2"
+  }
+}

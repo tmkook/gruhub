@@ -1,0 +1,107 @@
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { db } from "#database";
+import { settings } from "#database/schema";
+
+export class SettingsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SettingsError";
+  }
+}
+
+export type SettingRow = typeof settings.$inferSelect;
+
+export const settingsService = {
+  /** 读取整数配置；缺失/非法时返回兜底值 */
+  async getNumber(key: string, fallback: number): Promise<number> {
+    const [row] = await db
+      .select({ value: settings.value })
+      .from(settings)
+      .where(
+        and(
+          eq(settings.key, key),
+          eq(settings.enabled, true),
+          isNull(settings.deleted_at),
+        ),
+      )
+      .limit(1);
+    const parsed = Number(row?.value);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+  },
+
+  async list(filter: { enabled?: boolean } = {}): Promise<SettingRow[]> {
+    const conditions = [isNull(settings.deleted_at)];
+    if (filter.enabled !== undefined) {
+      conditions.push(eq(settings.enabled, filter.enabled));
+    }
+    return db
+      .select()
+      .from(settings)
+      .where(and(...conditions))
+      .orderBy(asc(settings.id));
+  },
+
+  async create(input: {
+    key: string;
+    name: string;
+    value: string;
+    remark: string;
+    enabled: boolean;
+  }) {
+    const key = input.key.trim();
+    const [existing] = await db
+      .select({ id: settings.id })
+      .from(settings)
+      .where(eq(settings.key, key))
+      .limit(1);
+    if (existing) throw new SettingsError("配置键已存在");
+    const [created] = await db
+      .insert(settings)
+      .values({ ...input, key })
+      .returning();
+    return created!;
+  },
+
+  async update(
+    id: number,
+    input: { name: string; value: string; remark: string; enabled: boolean },
+  ) {
+    const [updated] = await db
+      .update(settings)
+      .set({ ...input, updated_at: new Date() })
+      .where(and(eq(settings.id, id), isNull(settings.deleted_at)))
+      .returning();
+    if (!updated) throw new SettingsError("配置不存在");
+    return updated;
+  },
+
+  async setEnabled(id: number, enabled: boolean) {
+    const [updated] = await db
+      .update(settings)
+      .set({ enabled, updated_at: new Date() })
+      .where(and(eq(settings.id, id), isNull(settings.deleted_at)))
+      .returning();
+    if (!updated) throw new SettingsError("配置不存在");
+    return updated;
+  },
+
+  async remove(id: number) {
+    const [updated] = await db
+      .update(settings)
+      .set({ enabled: false, deleted_at: new Date(), updated_at: new Date() })
+      .where(and(eq(settings.id, id), isNull(settings.deleted_at)))
+      .returning();
+    if (!updated) throw new SettingsError("配置不存在");
+    return updated;
+  },
+
+  async removeMany(ids: number[]): Promise<number> {
+    if (ids.length === 0) return 0;
+    const rows = await db
+      .update(settings)
+      .set({ enabled: false, deleted_at: new Date(), updated_at: new Date() })
+      .where(and(inArray(settings.id, ids), isNull(settings.deleted_at)))
+      .returning({ id: settings.id });
+    return rows.length;
+  },
+};
