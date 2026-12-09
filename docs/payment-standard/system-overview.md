@@ -114,9 +114,9 @@
 校验条件：可用额度 > amount + fee_amount
 ```
 
-- `balance`：商户可用余额（`merchant.balance`）
-- 未结算代收：代收订单中`pay_status='paid'` and `settlement_status='pending'` 的 `settlement_amount` 汇总
-- 未结算代付：代付订单中`pay_status!='close,failed'` and `settlement_status='pending'` 的 `settlement_amount` 汇总
+- `balance`：商户可用余额（`merchants.balance`）
+- 未结算代收：`orders` 中 `direction=payin` 且 `settlement_status='processing'` 的 `settlement_amount` 汇总
+- 未结算代付：`orders` 中 `direction=payout` 且 `settlement_status='processing'` 的 `settlement_amount` 汇总
 
 ***
 
@@ -124,17 +124,24 @@
 
 ## 状态定义
 
-| 状态           | 含义                | 终态    | 可流转至                                     |
-| ------------ | ----------------- | ----- | ---------------------------------------- |
-| `pending`    | 待处理：订单创建成功，尚未发送网关 | 否     | processing                               |
-| `processing` | 处理中：已发送网关，等待结果    | 否     | 以下任意状态                                   |
-| `paid`       | 已支付：网关通知成功        | **是** | —                                        |
-| `failed`     | 已失败：网关通知失败        | 是     | —                                        |
-| `returned`   | 已退单：代付网关退单        | 否     | pending(重新分配，按新网关重新计费),closed(关闭订单，通知商户) |
-| `reversed`   | 已冲正：订单逆向结算        | **是** | 未关闭订单才可冲正,只能冲正一次                         |
-| `closed`     | 已关闭：订单超时关闭        | **是** | —                                        |
+| 状态           | 含义                            | 终态    | 可流转至                       |
+| ------------ | ----------------------------- | ----- | -------------------------- |
+| `pending`    | 待处理：订单创建成功，尚未发送网关             | 否     | processing                 |
+| `processing` | 处理中：已发送网关，等待结果                | 否     | paid / failed / returned   |
+| `paid`       | 已支付：网关通知成功                    | **是** | —                          |
+| `failed`     | 已失败：网关通知失败                    | 是     | —                          |
+| `returned`   | 已退单：代付网关退单                    | 否     | pending（重新分配）、closed（关闭订单） |
+| `reversed`   | 已冲正：后台人工冲正，对订单做一次结算修正（仅能冲正一次） | **是** | —                          |
+| `closed`     | 已关闭：代付超时关闭或 returned 手动关闭     | **是** | —                          |
 
-- 订单只有在支付成功 paid 状态才会结算扣费，代付订单是通过统计金额与余额比较可用额度进行验证的。
+- reversed 跳过定时任务，直接更新 merchants.balance + 写 merchant_ledgers。
+- close 只有超时或人工触发，只有 pending,processing,returned 状态订单才能关闭，关闭订单要向商户通知退单。
+- 已结算（settlement_status=success）：settlement_amount 取反
+- 未结算（settlement_status='pending'）：按 correct 金额补记
+- 只有 paid 终态订单才进入定时结算流程，其他终态（failed / closed / returned→closed）置 settlement_status=processing，其他终态 settlement_amount=0 保持 pending。
+- 代付可用额度校验：统计所有 settlement_status='pending' 的 settlement_amount 汇总，余额与该汇总比较。
+- returned → pending 重新分配时：按完整路由匹配重走主通道→子通道→网关，merchant 费率快照重置为新主通道当前配置，fee_rate / fee_fixed / fee_amount / cost_rate / cost_fixed / cost_amount / profit_amount / settlement_amount 全部重算；settlement_status 重置为 pending；订单号不变。
+- returned → closed 关闭时：settlement_amount 保持 0，不触发结算。
 
 ## 状态更新触发源
 
@@ -143,8 +150,6 @@
 | **回调** | 上游网关 → 平台 | 接收网关异步通知，更新订单状态  |
 | **查单** | 平台 → 上游网关 | 主动查询订单状态，与回调结果比对 |
 | **过期** | 平台内部定时任务  | 超时关闭订单，归档不再变更    |
-
-<br />
 
 ***
 
@@ -229,7 +234,7 @@ IP 白名单校验 ──→ 失败：拒绝
 
 - 商户是否授权该主通道
 - 方向（direction）是否匹配
-- 获取商户费率（fee\_rate / fee\_fixed）
+- 获取商户费率（fee_rate / fee_fixed）
 
 ## 第二步：子通道匹配
 
@@ -300,44 +305,105 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 
 ## 结算状态
 
-`orders.settlement_status` 有三种状态：
+`orders.settlement_status` 有四种状态，默认 `pending`：
 
-| 状态        | 含义            |
-| --------- | ------------- |
-| `pending` | 待结算，订单尚未入账    |
-| `success` | 已入账，已写入商户余额   |
-| `failed`  | 入账失败，需人工介入或重试 |
-
-<br />
+| 状态 | 含义 | 进入条件 |
+| --- | --- | --- |
+| `pending` | 默认，无结算需求（未进入 paid 终态） | 订单创建默认值 |
+| `processing` | 结算中，待定时任务处理 | paid 终态到达时置为 processing |
+| `success` | 已入账 | 定时结算任务完成入账 |
+| `failed` | 入账失败 | 定时结算任务失败，需人工介入或重试 |
 
 ## 费用字段
 
 `fee_amount` / `cost_amount` / `profit_amount` 在**建单时一次性计算完毕**（公式见「费率与费用计算」），结算时只读不写。
 
-`settlement_amount` 按终态取值：
+`settlement_amount` 取值规则：
 
-| 终态       | 取值                     |
-| -------- | ---------------------- |
-| 代收 paid  | `amount - fee_amount`  |
-| 代付 paid  | `amount + fee_amount`  |
-| reversed | `-原 settlement_amount` |
+| pay_status | settlement_amount    | 说明     |
+| ----------- | --------------------- | ------ |
+| paid（代收）    | `amount - fee_amount` | 定时结算入账 |
+| paid（代付）    | `amount + fee_amount` | 定时结算入账 |
+| reversed    | 见上方 reversed 规则       | —      |
+| 其他终态        | 0                     | 无结算需求  |
 
 `profit_amount` 存在 `orders` 上，平台利润通过 `SUM(profit_amount)` 统计，无需独立账单表。
 
 ## 结算模型：orders → balance → ledger
 
-结算链路**跳过独立账单表**，订单终态后直接由定时任务从 orders 入账：
+结算链路**跳过独立账单表**，订单终态后直接由定时任务从 orders 入账。
 
-各类终态的 settlement\_amount 取值
+```
+订单终态（paid）
+  │ 立即置 settlement_status = processing
+  ▼
+定时批量结算（每小时或 settings.settlement_cron 配置）
+  │
+  │ [条件更新抢占订单 — 原子操作]
+  │ UPDATE orders SET settlement_status = 'success'
+  │ WHERE id IN (...) AND settlement_status = 'processing'
+  │ RETURNING *;
+  │
+  │ [按 merchant_id 聚合 settlement_amount]
+  │ 每个 merchant 计算净变动：
+  │   net_amount = Σ(settlement_amount)  — 代收为正，代付为负
+  │
+  │ [按商户独立事务入账]
+  │ UPDATE merchants
+  │ SET balance += net_amount
+  │ WHERE id = ?;
+  │
+  │ INSERT merchant_ledgers（每个商户写一条汇总流水）
+  │   merchant_id / event_type='settlement' / event_amount
+  │   balance_before / balance_after / remark
+  │
+  ▼
+结算完成
+```
 
-| 订单终态     | direction | settlement\_amount     | merchant.balance 变动      |
-| -------- | --------- | ---------------------- | ------------------------ |
-| 代收 paid  | payin     | `amount - fee_amount`  | + settlement\_amount（增加） |
-| 代付 paid  | payout    | `amount + fee_amount`  | - settlement\_amount（减少） |
-| reversed | 同原订单      | `-原 settlement_amount` | 与原入账方向相反                 |
+- 代付场景手续费已包含在 `settlement_amount` 里，不拆分独立入账。平台利润直接从 `orders.profit_amount` 聚合即可。
+- reversed 为后台人工操作，跳过定时任务实时入账，详见「订单生命周期 → 状态定义」reversed 规则。
 
-- 代付场景手续费已包含在 settlement\_amount 里，不拆分独立入账。如果需要平台利润明细，直接从 `orders.profit_amount` 聚合即可。
-- 冲正为人工处理直接实时入账，不走结算任务。
+## 并发控制
+
+多 worker 并发执行批量结算时，**条件更新天然具备抢占语义**：
+
+```sql
+BEGIN;
+WITH batch AS (
+  SELECT id FROM orders
+  WHERE settlement_status = 'processing'
+  ORDER BY id
+  LIMIT 5000
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE orders
+SET settlement_status = 'success'
+WHERE id IN (SELECT id FROM batch)
+  AND settlement_status = 'processing'
+RETURNING *;
+COMMIT;
+```
+
+| 设计点 | 做法 |
+| --- | --- |
+| 抢占粒度 | order 行（一个订单只被一个 worker 完整处理） |
+| 防重入 | `WHERE settlement_status='processing'` 条件更新，已被其他 worker 处理的不受影响 |
+| 三态流转 | processing → success / failed，崩溃恢复时重新捞 processing 即可 |
+
+## 崩溃恢复
+
+- 事务提交前崩溃：订单保持 processing，下次定时任务照常捞起
+- 事务提交后崩溃：订单已变 success，不会被重复处理
+- 商户余额更新在同一事务内，保证订单结算与余额变更的原子性
+
+## 结算异常处理
+
+| 异常 | 处理方式 |
+| --- | --- |
+| 商户余额不足（代付场景） | 该商户本次所有 processing 订单标记 `settlement_status=failed`，不影响其他商户继续结算 |
+| DB 连接中断 | 事务回滚，订单保持 processing，下次定时任务重新捞起 |
+| 单个商户结算失败 | 批量按商户独立事务，失败只影响自身，其他商户正常入账 |
 
 # 通知机制
 
@@ -345,8 +411,8 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 
 | 类型          | 方向        | 来源 | 目标 | 日志表                                       |
 | ----------- | --------- | -- | -- | ----------------------------------------- |
-| 回调 callback | 上游网关 → 平台 | 网关 | 平台 | `order_request_logs` (log\_type=callback) |
-| 通知 notify   | 平台 → 商户   | 平台 | 商户 | `order_request_logs` (log\_type=notify)   |
+| 回调 callback | 上游网关 → 平台 | 网关 | 平台 | `order_request_logs` (log_type=callback) |
+| 通知 notify   | 平台 → 商户   | 平台 | 商户 | `order_request_logs` (log_type=notify)   |
 
 ## 通知内容
 
@@ -361,12 +427,12 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 
 上游网关必然重复推送回调，必须保证幂等处理：
 
-| 场景                            | 处理方式                                                           |
-| ----------------------------- | -------------------------------------------------------------- |
-| 同一 `order_no` 收到重复 paid 回调    | 订单已是终态 → 记录 `order_request_logs.result=duplicate`，直接返回 success |
-| 同一 `order_no` 先 paid 后 failed | 已进入终态的状态不可被逆向覆盖。记录日志，返回 success，不做状态变更                         |
-| 已 `processing` 的订单收到 paid 回调  | 正常更新 → paid，  返回 success                                       |
-| 查单与回调结果不一致                    | 以**终态优先**：若查单拿到终态而回调还是 processing，以查单结果为准；                     |
+| 场景                            | 处理方式                                                                |
+| ----------------------------- | ------------------------------------------------------------------- |
+| 同一 `order_no` 收到重复 paid 回调    | 订单已是终态 → 记录 `order_request_logs.result=duplicate`，直接返回 success      |
+| 同一 `order_no` 先 paid 后 failed | 已进入终态的状态不可被逆向覆盖。记录日志，返回 success，不做状态变更                              |
+| 已 `processing` 的订单收到 paid 回调  | 正常更新 → paid，  返回 success                                            |
+| 查单与回调结果不一致                    | 以**终态优先**：若查单拿到终态而回调还是 processing，以查单结果为准；若回调已终态则忽略查单 processing 结果 |
 
 ## 网关回调处理流程
 
@@ -383,7 +449,7 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 判断订单 pay_status
   ├── 已是终态 ──→ 记录 duplicate 日志，返回 200（幂等返回）
   └── 非终态 ──→ 更新订单状态，触发后续动作
-                  ├── paid → 查单确认 → 状态更新 + 通知商户
+                  ├── paid → 查单确认 → 置 settlement_status=processing + 状态更新 + 通知商户
                   ├── failed/returned  → 状态更新
                   └── other  → 仅记录
 ```
@@ -405,8 +471,8 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 
 | 约定项  | 规则                                   |
 | ---- | ------------------------------------ |
-| 表名   | snake\_case 复数小写                     |
-| 字段名  | snake\_case 单数小写                     |
+| 表名   | snake_case 复数小写                     |
+| 字段名  | snake_case 单数小写                     |
 | 费率单位 | bp（1bp = 0.01%,整数无负数）                |
 | 金额单位 | 分（整数无负数）                             |
 | 币种   | VARCHAR(3)；配置类表默认 USD，订单类表必填         |
@@ -444,40 +510,6 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 | `value`   | VARCHAR(128) | 否  | —    | 配置值    |
 | `remark`  | VARCHAR(64)  | 否  | —    | 备注     |
 | `enabled` | BOOLEAN      | 否  | true | 是否启用   |
-
-## `roles` 角色
-
-管理后台角色定义。`code` 与 Better Auth `user.role` 对应，`admin` 为内置超级角色（始终拥有全部权限）。
-
-| 字段            | 类型           | 可空 | 默认    | 说明           |
-| ------------- | ------------ | -- | ----- | ------------ |
-| `code`        | VARCHAR(32)  | 否  | —     | 角色编码（唯一）     |
-| `name`        | VARCHAR(64)  | 否  | —     | 角色名称         |
-| `description` | VARCHAR(255) | 否  | —     | 角色说明         |
-| `builtin`     | BOOLEAN      | 否  | false | 是否内置角色（不可删除） |
-| `enabled`     | BOOLEAN      | 否  | true  | 是否启用         |
-
-## `permissions` 权限点
-
-管理后台权限点，按 `group_name` 分组展示；`code` 与路由 `requirePermission()` 校验码一致。
-
-| 字段            | 类型           | 可空 | 默认    | 说明                    |
-| ------------- | ------------ | -- | ----- | --------------------- |
-| `code`        | VARCHAR(64)  | 否  | —     | 权限编码（唯一）              |
-| `name`        | VARCHAR(64)  | 否  | —     | 权限名称                  |
-| `group_name`  | VARCHAR(32)  | 否  | —     | 分组名称（系统/看板/商户/主通道/订单） |
-| `description` | VARCHAR(255) | 否  | —     | 权限说明                  |
-| `builtin`     | BOOLEAN      | 否  | false | 是否内置权限（编码不可修改）        |
-| `enabled`     | BOOLEAN      | 否  | true  | 是否启用                  |
-
-## `role_permissions` 角色权限关联
-
-角色与权限点的多对多关联，删除角色时级联删除。
-
-| 字段              | 类型      | 可空 | 默认 | 说明   |
-| --------------- | ------- | -- | -- | ---- |
-| `role_id`       | INTEGER | 否  | —  | 角色ID |
-| `permission_id` | INTEGER | 否  | —  | 权限ID |
 
 ## `merchants` 商户
 
@@ -548,46 +580,53 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 记录商户代收、代付订单信息。
 `pay_status` 枚举见「订单状态流转」；`settlement_status` 枚举见「结算章节」；`notify_status` 枚举：pending / success / failed。
 
-| 字段                  | 类型           | 可空 | 默认        | 说明                                       |
-| ------------------- | ------------ | -- | --------- | ---------------------------------------- |
-| `merchant_id`       | INTEGER      | 否  | —         | 商户ID                                     |
-| `main_channel_id`   | INTEGER      | 是  | NULL      | 主通道ID                                    |
-| `sub_channel_id`    | INTEGER      | 是  | NULL      | 子通道ID                                    |
-| `gateway_id`        | INTEGER      | 是  | NULL      | 网关ID                                     |
-| `app_id`            | VARCHAR(32)  | 是  | NULL      | 下单应用（通知签名与回调地址按应用定位）                     |
-| `merchant_no`       | VARCHAR(64)  | 否  | —         | 商户订单号（商户侧唯一）                             |
-| `gateway_no`        | VARCHAR(128) | 是  | NULL      | 上游订单号（网关侧唯一）                             |
-| `order_no`          | VARCHAR(64)  | 否  | —         | 系统订单号（系统唯一）                              |
-| `currency`          | VARCHAR(3)   | 否  | —         | 币种                                       |
-| `amount`            | INTEGER      | 否  | —         | 订单金额                                     |
-| `payload`           | JSONB        | 是  | NULL      | 支付数据（含代付收款信息）                            |
-| `extra`             | JSONB        | 是  | NULL      | 扩展数据                                     |
-| `notify_url`        | TEXT         | 是  | NULL      | 通知地址                                     |
-| `notify_count`      | INT          | 否  | 0         | 商户通知次数                                   |
-| `notify_status`     | VARCHAR(24)  | 否  | 'pending' | 商户通知状态                                   |
-| `pay_url`           | TEXT         | 是  | NULL      | 支付链接（未生成时为空）                             |
-| `pay_type`          | VARCHAR(32)  | 否  | 'other'   | 支付方式                                     |
-| `pay_status`        | VARCHAR(24)  | 否  | 'pending' | 处理状态                                     |
-| `direction`         | VARCHAR(24)  | 否  | 'payin'   | 支付方向                                     |
-| `fee_rate`          | INTEGER      | 否  | 0         | 商户计费费率（bp，建单时计算快照）                       |
-| `fee_fixed`         | INTEGER      | 否  | 0         | 商户固定费用（分，建单时计算）                          |
-| `fee_amount`        | INTEGER      | 否  | 0         | 商户手续费（建单时计算）                             |
-| `cost_rate`         | INTEGER      | 否  | 0         | 上游成本费率（bp，建单时快照）                         |
-| `cost_fixed`        | INTEGER      | 否  | 0         | 上游固定成本（分，建单时计算）                          |
-| `cost_amount`       | INTEGER      | 否  | 0         | 上游成本（建单时计算）                              |
-| `profit_amount`     | INTEGER      | 否  | 0         | 平台利润 = fee\_amount - cost\_amount（建单时计算） |
-| `settlement_amount` | INTEGER      | 否  | 0         | 结算金额（建单时计算，冲正时取反）                        |
-| `settlement_status` | VARCHAR(24)  | 否  | 'pending' | 结算状态                                     |
-| `paid_at`           | timestamptz  | 是  | NULL      | 支付完成时间                                   |
-| `failed_at`         | timestamptz  | 是  | NULL      | 失败/退回/冲正时间                               |
-| `settlement_at`     | timestamptz  | 是  | NULL      | 结算完成时间                                   |
-| `expires_at`        | timestamptz  | 是  | NULL      | 过期时间（代付）                                 |
+| 字段                  | 类型           | 可空 | 默认        | 说明                                                      |
+| ------------------- | ------------ | -- | --------- | ------------------------------------------------------- |
+| `merchant_id`       | INTEGER      | 否  | —         | 商户ID                                                    |
+| `main_channel_id`   | INTEGER      | 是  | NULL      | 主通道ID                                                   |
+| `sub_channel_id`    | INTEGER      | 是  | NULL      | 子通道ID                                                   |
+| `gateway_id`        | INTEGER      | 是  | NULL      | 网关ID                                                    |
+| `app_id`            | VARCHAR(32)  | 是  | NULL      | 下单应用（通知签名与回调地址按应用定位）                                    |
+| `merchant_no`       | VARCHAR(64)  | 否  | —         | 商户订单号（商户侧唯一）                                            |
+| `gateway_no`        | VARCHAR(128) | 是  | NULL      | 上游订单号（网关侧唯一）                                            |
+| `order_no`          | VARCHAR(64)  | 否  | —         | 系统订单号（系统唯一）                                             |
+| `currency`          | VARCHAR(3)   | 否  | —         | 币种                                                      |
+| `amount`            | INTEGER      | 否  | —         | 订单金额                                                    |
+| `payload`           | JSONB        | 是  | NULL      | 支付数据（含代付收款信息）                                           |
+| `extra`             | JSONB        | 是  | NULL      | 扩展数据                                                    |
+| `notify_url`        | TEXT         | 是  | NULL      | 通知地址                                                    |
+| `notify_count`      | INT          | 否  | 0         | 商户通知次数                                                  |
+| `notify_status`     | VARCHAR(24)  | 否  | 'pending' | 商户通知状态                                                  |
+| `pay_url`           | TEXT         | 是  | NULL      | 支付链接（未生成时为空）                                            |
+| `pay_type`          | VARCHAR(32)  | 否  | 'other'   | 支付方式                                                    |
+| `pay_status`        | VARCHAR(24)  | 否  | 'pending' | 处理状态                                                    |
+| `direction`         | VARCHAR(24)  | 否  | 'payin'   | 支付方向                                                    |
+| `fee_rate`          | INTEGER      | 否  | 0         | 商户计费费率（bp，建单时计算快照）                                      |
+| `fee_fixed`         | INTEGER      | 否  | 0         | 商户固定费用（分，建单时计算）                                         |
+| `fee_amount`        | INTEGER      | 否  | 0         | 商户手续费（建单时计算）                                            |
+| `cost_rate`         | INTEGER      | 否  | 0         | 上游成本费率（bp，建单时快照）                                        |
+| `cost_fixed`        | INTEGER      | 否  | 0         | 上游固定成本（分，建单时计算）                                         |
+| `cost_amount`       | INTEGER      | 否  | 0         | 上游成本（建单时计算）                                             |
+| `profit_amount`     | INTEGER      | 否  | 0         | 平台利润 = fee_amount - cost_amount（建单时计算）                |
+| `settlement_amount` | INTEGER      | 否  | 0         | 结算金额（建单时计算，冲正时取反）                                       |
+| `settlement_status` | VARCHAR(24)  | 否  | 'pending' | 结算状态（pending 默认无结算 / processing 结算中 / success 已入账 / failed 入账失败） |
+| `paid_at`           | timestamptz  | 是  | NULL      | 支付完成时间                                                  |
+| `failed_at`         | timestamptz  | 是  | NULL      | 失败/退回/冲正时间                                              |
+| `settlement_at`     | timestamptz  | 是  | NULL      | 结算完成时间                                                  |
+| `expires_at`        | timestamptz  | 是  | NULL      | 过期时间（代付）                                                |
 
 ## `merchant_ledgers` 商户账单
 
-每个订单事件记录一条账单，只增加不修改。
-事件类型：deposit 充值 / settlement 代收代付结算 / reversal 冲正 / adjustment 人工调整
-平台利润（profit\_amount）不在钱包流水里，通过 `SUM(orders.profit_amount)` 按商户+时间聚合统计。
+每个事件记录一条账单，只增加不修改。
+
+| 事件类型       | 说明                                               |
+| ---------- | ------------------------------------------------ |
+| deposit    | 后台给商户充值（merchants.balance + amount）              |
+| settlement | 定时批量结算入账（merchants.balance + net_amount）        |
+| reversal   | 后台人工冲正（merchants.balance - 原 settlement_amount） |
+| adjustment | 后台人工调整（盈亏补齐等）                                    |
+
+平台利润（profit_amount）不在流水里，通过 `SUM(orders.profit_amount)` 按商户+时间聚合统计。
 
 | 字段               | 类型                 | 可空 | 默认    | 说明    |
 | ---------------- | ------------------ | -- | ----- | ----- |
@@ -612,7 +651,7 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 | `app_name`    | VARCHAR(64)  | 否  | —    | 应用名称            |
 | `remark`      | VARCHAR(255) | 否  | —    | 应用备注            |
 | `notify_url`  | VARCHAR(512) | 是  | NULL | 回调地址            |
-| `allowed_ips` | CIDR\[]      | 是  | NULL | 允许的IP列表（为空不限制）  |
+| `allowed_ips` | CIDR[]      | 是  | NULL | 允许的IP列表（为空不限制）  |
 | `enabled`     | BOOLEAN      | 否  | true | 是否启用            |
 
 ## `merchant_main_channels` 商户主通道
@@ -652,15 +691,15 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 | `gateway_id`     | INTEGER    | 否  | —    | 网关ID                                   |
 | `min_amount`     | INTEGER    | 否  | 0    | 订单最小金额                                 |
 | `max_amount`     | INTEGER    | 否  | 0    | 订单最大金额（0 表示不限）                         |
-| `allowed_amount` | INTEGER\[] | 是  | NULL | 接受订单金额（非空时优先于 min\_amount/max\_amount） |
+| `allowed_amount` | INTEGER[] | 是  | NULL | 接受订单金额（非空时优先于 min_amount/max_amount） |
 | `priority`       | INTEGER    | 否  | 1    | 优先级                                    |
 | `weight`         | INTEGER    | 否  | 1    | 权重                                     |
 | `enabled`        | BOOLEAN    | 否  | true | 是否启用                                   |
 
 ## `order_request_logs` 订单请求日志
 
-记录上游回调与商户通知的请求/响应，按 log\_type 区分；验签、IP 等校验失败的原因写入 response\_body。
-log\_type 枚举：callback 上游回调 / notify 商户通知；result 枚举：success / failed / duplicate。
+记录上游回调与商户通知的请求/响应，按 log_type 区分；验签、IP 等校验失败的原因写入 response_body。
+log_type 枚举：callback 上游回调 / notify 商户通知；result 枚举：success / failed / duplicate。
 
 | 字段              | 类型           | 可空 | 默认   | 说明     |
 | --------------- | ------------ | -- | ---- | ------ |
@@ -721,7 +760,7 @@ log\_type 枚举：callback 上游回调 / notify 商户通知；result 枚举�
 
 ## `agents` 代理人
 
-代收产品的代理人
+代收网关的代理人（用于码池代收场景）
 
 | 字段            | 类型                 | 可空 | 默认   | 说明             |
 | ------------- | ------------------ | -- | ---- | -------------- |
@@ -777,23 +816,23 @@ log\_type 枚举：callback 上游回调 / notify 商户通知；result 枚举�
 ## `agent_pay_codes` 代理人支付码池
 
 代理人支付码池，用于生成支付码。
-没有 order\_id 的为预订单，预订单超时失效。
-支付网关支付优先匹配预订单 amount == pay\_amount and pay\_expires > current\_time。
+没有 order_id 的为预订单，预订单超时失效。
+支付网关支付优先匹配预订单 amount == pay_amount and pay_expires > current_time。
 如果没有匹配到预订单，则创建新的支付码订单。
-一但分配了 order\_id 每 20 秒查询一次支付状态，一直到订单失效。
+一但分配了 order_id 每 20 秒查询一次支付状态，一直到订单失效。
 
-| 字段            | 类型                 | 可空 | 默认    | 说明          |
-| ------------- | ------------------ | -- | ----- | ----------- |
-| `id`          | SERIAL PRIMARY KEY | 否  | —     | 主键          |
-| `gateway_id`  | INTEGER            | 否  | —     | 网关ID        |
-| `account_id`  | INTEGER            | 否  | —     | 代理人账户ID     |
-| `agent_id`    | INTEGER            | 否  | —     | 代理人ID       |
-| `proxy_id`    | INTEGER            | 否  | —     | 代理人代理节点设备ID |
-| `order_id`    | INTEGER            | 否  | —     | 关联订单ID      |
-| `pay_url`     | TEXT               | 否  | —     | 支付URL       |
-| `pay_params`  | TEXT               | 否  | —     | 支付订单参数      |
-| `pay_query`   | TEXT               | 否  | —     | 支付查单结果      |
-| `pay_amount`  | INTEGER            | 否  | —     | 支付金额        |
-| `pay_expires` | INTEGER            | 否  | —     | 支付过期时间      |
-| `pay_status`  | BOOLEAN            | 否  | false | 支付状态        |
-| `enabled`     | BOOLEAN            | 否  | true  | 是否启用(过期关闭)  |
+| 字段            | 类型                 | 可空 | 默认    | 说明                         |
+| ------------- | ------------------ | -- | ----- | -------------------------- |
+| `id`          | SERIAL PRIMARY KEY | 否  | —     | 主键                         |
+| `gateway_id`  | INTEGER            | 否  | —     | 网关ID                       |
+| `account_id`  | INTEGER            | 否  | —     | 代理人账户ID                    |
+| `agent_id`    | INTEGER            | 否  | —     | 代理人ID                      |
+| `proxy_id`    | INTEGER            | 否  | —     | 代理人代理节点设备ID                |
+| `order_id`    | INTEGER            | 是  | NULL  | 关联订单ID；NULL 为预订单（尚未分配正式订单） |
+| `pay_url`     | TEXT               | 否  | —     | 支付URL                      |
+| `pay_params`  | TEXT               | 否  | —     | 支付订单参数                     |
+| `pay_query`   | TEXT               | 否  | —     | 支付查单结果                     |
+| `pay_amount`  | INTEGER            | 否  | —     | 支付金额                       |
+| `pay_expires` | INTEGER            | 否  | —     | 支付过期时间                     |
+| `pay_status`  | BOOLEAN            | 否  | false | 支付状态                       |
+| `enabled`     | BOOLEAN            | 否  | true  | 是否启用(过期关闭)                 |
