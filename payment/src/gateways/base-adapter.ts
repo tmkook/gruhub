@@ -1,4 +1,5 @@
 export interface PayinParams {
+  payload?: Record<string, unknown>;
   orderNo: string;
   merchantNo: string;
   amount: number;
