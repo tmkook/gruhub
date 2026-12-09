@@ -20,13 +20,13 @@
                                               状态更新 → 定时批量结算 → 通知商户
 ```
 
-核心路由模型：**产品 → 通道 → 网关 → 适配器**
+核心路由模型：**主通道 → 子通道 → 网关 → 适配器**
 
 | 层级 | 说明 | 配置表 |
 | --- | --- | --- |
-| 产品 Product | 面向商户的业务入口，商户通过产品编码发起支付 | `products` + `merchant_products` |
-| 通道 Channel | 聚合一类网关，按策略筛选排序 | `channels` + `product_channels` |
-| 网关 Gateway | 对接上游支付渠道，配置成本与适配参数 | `gateways` + `channel_gateways` |
+| 主通道 Product | 面向商户的业务入口，商户通过主通道编码发起支付 | `main_channels` + `merchant_main_channels` |
+| 子通道 Channel | 聚合一类网关，按策略筛选排序 | `sub_channels` + `main_sub_channels` |
+| 网关 Gateway | 对接上游支付渠道，配置成本与适配参数 | `gateways` + `sub_channel_gateways` |
 | 适配器 Adapter | 统一接口实现（下单/查单/退款/初始化） | `gateways.adapter_uri` + `adapter_config` |
 
 ---
@@ -58,7 +58,7 @@
 ## 费率层级
 
 ```
-商户费率(merchant_products.fee_rate/fee_fixed)  ← 平台向商户收取
+商户费率(merchant_main_channels.fee_rate/fee_fixed)  ← 平台向商户收取
      │
      ▼
 网关成本(gateways.fee_rate/fee_fixed)            ← 平台向上游支付
@@ -73,10 +73,10 @@
 
 ## 计算示例
 
-| 方向 | 商户 | 产品编码 | 商户费率 | 通道 | 网关 | 网关成本 | 利润 |
+| 方向 | 商户 | 主通道编码 | 商户费率 | 子通道 | 网关 | 网关成本 | 利润 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 代收 payin | A | 888 | 1% | 通道1 | 网关1 | 0.8% | 0.2% |
-| 代付 payout | B | 999 | 2% | 通道2 | 网关2 | 1.2% | 0.8% |
+| 代收 payin | A | 888 | 1% | 子通道1 | 网关1 | 0.8% | 0.2% |
+| 代付 payout | B | 999 | 2% | 子通道2 | 网关2 | 1.2% | 0.8% |
 
 ### 代收示例（payin 100元）
 
@@ -118,7 +118,7 @@
 校验条件：可用额度 > amount + fee_amount
 ```
 
-- `balance`：商户钱包可用余额（`merchant_wallets.balance`）
+- `balance`：商户可用余额（`merchant.balance`）
 - 未结算代收：`orders` 中 `direction=payin`、`pay_status='paid'` 且 `settlement_status='pending'` 的 `settlement_amount` 汇总
 - 未结算代付：`orders` 中 `direction=payout`、`pay_status='paid'` 且 `settlement_status='pending'` 的 `settlement_amount` 汇总
 
@@ -179,7 +179,7 @@
 | 触发结算 | `paid` / `refunded` / `reversed` | 订单 `settlement_status` 置 pending，等待定时批量结算入账 |
 | 通知商户 | 任意终态 | 回调 `merchant_apps.notify_url` 或订单 `notify_url`，失败重试并记录 `notify_count` |
 | 冲正 | `failed` | 失败订单可发起冲正，订单标记 `pay_status=reversed`，`settlement_amount` 取反，下次批量结算时逆向入账 |
-| 退单处理 | `returned` | 可选择退款或重新分配通道重试 |
+| 退单处理 | `returned` | 可选择退款或重新分配子通道重试 |
 
 注意：订单终态后**立即把 `settlement_status` 置为 pending**，后续由定时任务统一批量结算，无需单独生成账单。
 
@@ -199,13 +199,13 @@ IP 白名单校验 ──→ 失败：拒绝
 签名验证 ──→ 失败：拒绝
   │ 通过
   ▼
-匹配产品(merchant_products) ──→ 未授权：拒绝
+匹配主通道(merchant_main_channels) ──→ 未授权：拒绝
   │ 找到费率
   ▼
-匹配通道(product_channels) ──→ 按策略排序
+匹配子通道(main_sub_channels) ──→ 按策略排序
   │
   ▼
-匹配网关(channel_gateways) ──→ 金额过滤 → 按优先级/权重排序
+匹配网关(sub_channel_gateways) ──→ 金额过滤 → 按优先级/权重排序
   │
   ▼
 适配器初始化 ──→ 获取适配器配置
@@ -235,13 +235,13 @@ IP 白名单校验 ──→ 失败：拒绝
 额度校验 ──→ 余额不足：拒绝
   │ 通过
   ▼
-匹配产品(merchant_products) ──→ 未授权：拒绝
+匹配主通道(merchant_main_channels) ──→ 未授权：拒绝
   │ 找到费率
   ▼
-匹配通道(product_channels) ──→ 按策略排序
+匹配子通道(main_sub_channels) ──→ 按策略排序
   │
   ▼
-匹配网关(channel_gateways) ──→ 金额过滤 → 按优先级/权重排序
+匹配网关(sub_channel_gateways) ──→ 金额过滤 → 按优先级/权重排序
   │
   ▼
 适配器初始化 ──→ 获取适配器配置
@@ -260,22 +260,22 @@ IP 白名单校验 ──→ 失败：拒绝
 
 # 三级路由匹配逻辑
 
-## 第一步：产品匹配
+## 第一步：主通道匹配
 
-根据商户请求的产品编码，从 `merchant_products` 查找：
-- 商户是否授权该产品
+根据商户请求的主通道编码，从 `merchant_main_channels` 查找：
+- 商户是否授权该主通道
 - 方向（direction）是否匹配
 - 获取商户费率（fee_rate / fee_fixed）
 
-## 第二步：通道匹配
+## 第二步：子通道匹配
 
-从 `product_channels` 获取该产品关联的所有通道，按以下条件筛选：
-- 通道启用状态（`enabled=true`）
+从 `main_sub_channels` 获取该主通道关联的所有子通道，按以下条件筛选：
+- 子通道启用状态（`enabled=true`）
 - 按优先级（`priority`）排序，同优先级按权重（`weight`）加权随机
 
 ## 第三步：网关匹配
 
-从 `channel_gateways` 获取通道关联的所有网关，按以下条件筛选：
+从 `sub_channel_gateways` 获取子通道关联的所有网关，按以下条件筛选：
 - 网关启用状态（`enabled=true`）
 - 币种匹配
 - 金额过滤：
@@ -283,7 +283,7 @@ IP 白名单校验 ──→ 失败：拒绝
   - 否则检查 `min_amount` ≤ 订单金额 ≤ `max_amount`（`max_amount=0` 表示不限）
 - 支付方向（`direction`）匹配
 - 支付方式（`pay_type`）匹配
-- 按 `product_channels.strategy` 排序：
+- 按 `main_sub_channels.strategy` 排序：
 
 | 策略 | 说明 |
 | --- | --- |
@@ -312,18 +312,18 @@ IP 白名单校验 ──→ 失败：拒绝
   └── 失败（网络/响应/网关返回错误）
         │
         ▼
-同通道内按策略选下一个网关（跳过已失败的）
+同子通道内按策略选下一个网关（跳过已失败的）
         │
         ├── 有可用网关 → 重试下单（订单 pay_status 保持 pending）
         │
-        ├── 同通道全部失败 → 降级到下一个优先级的通道，重新走网关匹配
+        ├── 同子通道全部失败 → 降级到下一个优先级的子通道，重新走网关匹配
         │
-        └── 所有通道全部失败 → 订单标记 failed，通知商户
+        └── 所有子通道全部失败 → 订单标记 failed，通知商户
 ```
 
 returned 状态重试时**重新走完整路由匹配**（不从上次选中的网关开始），因为：
 - 原网关可能已被禁用或成功率已下降
-- 原通道可能有新的可用网关
+- 原子通道可能有新的可用网关
 - 重试时网关排序可能已变化（quality/speed/fee 策略是动态的）
 
 ---
@@ -356,7 +356,7 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 
 `profit_amount` 存在 `orders` 上，平台利润通过 `SUM(profit_amount)` 统计，无需独立账单表。
 
-## 结算模型：orders → wallet → ledger
+## 结算模型：orders → balance → ledger
 
 结算链路**跳过独立账单表**，订单终态后直接由定时任务从 orders 聚合入账：
 
@@ -376,11 +376,11 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
   │   net_amount = Σ(settlement_amount)  — 代收为正，代付为负
   │
   │ [按商户独立事务入账]
-  │ UPDATE merchant_wallets
-  │ SET balance += net_amount, version = version + 1
-  │ WHERE merchant_id = ? AND currency = ? AND version = ?;
+  │ UPDATE merchant
+  │ SET balance += net_amount
+  │ WHERE merchant_id = ? AND currency = ?;
   │
-  │ INSERT merchant_wallet_ledgers（每个商户写一条汇总流水）
+  │ INSERT merchant_ledgers（每个商户写一条汇总流水）
   │   balance_before / balance_after / event_amount
   │
   ▼
@@ -389,7 +389,7 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 
 ### 各类终态的 settlement_amount 取值
 
-| 订单终态 | direction | settlement_amount | merchant_wallets.balance 变动 |
+| 订单终态 | direction | settlement_amount | merchant.balance 变动 |
 | --- | --- | --- | --- |
 | 代收 paid | payin | `amount - fee_amount` | + settlement_amount（增加） |
 | 代付 paid | payout | `amount + fee_amount` | - settlement_amount（减少） |
@@ -408,7 +408,7 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 订单新状态：pay_status=reversed, settlement_amount=-99, settlement_status=pending
   │
   ▼
-下次定时任务：net_amount = -99 → wallets.balance -= 99
+下次定时任务：net_amount = -99 → merchant.balance -= 99
 ```
 
 ## 并发控制
@@ -513,7 +513,7 @@ COMMIT;
 
 | 统计表 | 维度 | 说明 |
 | --- | --- | --- |
-| `merchant_daily_stats` | 商户 → 产品 → 通道 → 网关 | 商户交易汇总，上级维度是下级维度的汇总 |
+| `merchant_daily_stats` | 商户 → 主通道 → 子通道 → 网关 | 商户交易汇总，上级维度是下级维度的汇总 |
 | `gateway_daily_stats` | 网关 | 网关交易汇总 |
 
 统计指标：订单数、成功/失败笔数、成功/失败金额、手续费、成本、成功率（bp）。
@@ -536,7 +536,7 @@ COMMIT;
 | 扩展信息 | JSONB |
 | 密钥 | VARCHAR(255) 明文存储（受控环境），创建时只显示一次 |
 | 外键 | 统一 `ON DELETE CASCADE` |
-| 软删除 | **配置类/主业务表**（merchants、products、channels、gateways、orders 等）支持软删除，`deleted_at` 非空表示已删除；**审计/流水表**（merchant_wallet_ledgers、order_request_logs、各类 stats）为 append-only，不做软删除，定期归档后硬删除 |
+| 软删除 | **配置类/主业务表**（merchants、main_channels、sub_channels、gateways、orders 等）支持软删除，`deleted_at` 非空表示已删除；**审计/流水表**（merchant_ledgers、order_request_logs、各类 stats）为 append-only，不做软删除，定期归档后硬删除 |
 | 数据归档 | 订单/统计/流水数据保留 90 天后硬删除 |
 
 ## 全表公共字段
@@ -584,7 +584,7 @@ COMMIT;
 | --- | --- | --- | --- | --- |
 | `code` | VARCHAR(64) | 否 | — | 权限编码（唯一） |
 | `name` | VARCHAR(64) | 否 | — | 权限名称 |
-| `group_name` | VARCHAR(32) | 否 | — | 分组名称（系统/看板/商户/产品/订单） |
+| `group_name` | VARCHAR(32) | 否 | — | 分组名称（系统/看板/商户/主通道/订单） |
 | `description` | VARCHAR(255) | 否 | — | 权限说明 |
 | `builtin` | BOOLEAN | 否 | false | 是否内置权限（编码不可修改） |
 | `enabled` | BOOLEAN | 否 | true | 是否启用 |
@@ -601,7 +601,7 @@ COMMIT;
 ## `merchants` 商户
 
 后台添加商户，或商户注册时创建。
-`legal_entity_type` 枚举：company 公司 / studio 工作室 / individual 个人。
+`legal_entity_type` 枚举：company 公司的 / individual 个体的 / personal 个人的。
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -619,26 +619,28 @@ COMMIT;
 | `legal_idcard_photo` | VARCHAR(512) | 是 | NULL | 法人身份证照片URL |
 | `legal_license_photo` | VARCHAR(512) | 是 | NULL | 法人营业执照照片URL（个人主体为空） |
 | `contract_agreed` | BOOLEAN | 否 | false | 是否已阅读并同意合同 |
+| `currency` | VARCHAR(3) | 否 | — | 币种（币种唯一） |
+| `balance`  | INTEGER | 否 | 0 | 可用余额 |
 | `enabled` | BOOLEAN | 否 | true | 是否启用 |
 
-## `products` 产品
+## `main_channels` 主通道
 
-产品表，用于聚合通道，授权商户向 code 编码请求支付、轮询通道。
+主通道表，用于聚合子通道，授权商户向 code 编码请求支付、轮询子通道。
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
-| `code` | VARCHAR(64) | 否 | — | 产品编码（唯一） |
-| `name` | VARCHAR(128) | 否 | — | 产品名称 |
+| `code` | VARCHAR(64) | 否 | — | 主通道编码（唯一） |
+| `name` | VARCHAR(128) | 否 | — | 主通道名称 |
 | `remark` | VARCHAR(255) | 否 | — | 备注 |
 | `enabled` | BOOLEAN | 否 | true | 是否启用 |
 
-## `channels` 支付通道
+## `sub_channels` 支付子通道
 
-支付通道表，用于聚合网关，筛选符合条件的网关。
+支付子通道表，用于聚合网关，筛选符合条件的网关。
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
-| `name` | VARCHAR(128) | 否 | — | 通道名称 |
+| `name` | VARCHAR(128) | 否 | — | 子通道名称 |
 | `remark` | VARCHAR(255) | 否 | — | 备注 |
 | `enabled` | BOOLEAN | 否 | true | 是否启用 |
 
@@ -660,18 +662,6 @@ COMMIT;
 | `remark` | VARCHAR(255) | 否 | — | 网关备注 |
 | `enabled` | BOOLEAN | 否 | true | 是否启用 |
 
-## `payment_interfaces` 支付接口（适配器）
-
-支付接口即网关适配器注册表，与 `gateways.adapter_uri` 对应；记录适配器元数据，供后台查看、启停与新增登记。
-
-| 字段 | 类型 | 可空 | 默认 | 说明 |
-| --- | --- | --- | --- | --- |
-| `uri` | VARCHAR(64) | 否 | — | 适配器 URI（唯一，对应 `gateways.adapter_uri`） |
-| `name` | VARCHAR(128) | 否 | — | 接口名称 |
-| `description` | VARCHAR(255) | 否 | — | 接口说明 |
-| `builtin` | BOOLEAN | 否 | false | 是否随代码内置 |
-| `enabled` | BOOLEAN | 否 | true | 是否启用 |
-
 ## `orders` 订单
 
 记录商户代收、代付订单信息。
@@ -681,8 +671,8 @@ COMMIT;
 | --- | --- | --- | --- | --- |
 | `merchant_id` | INTEGER | 否 | — | 商户ID |
 | `app_id` | VARCHAR(32) | 是 | NULL | 下单应用（通知签名与回调地址按应用定位） |
-| `product_id` | INTEGER | 是 | NULL | 产品ID |
-| `channel_id` | INTEGER | 是 | NULL | 通道ID |
+| `main_channel_id` | INTEGER | 是 | NULL | 主通道ID |
+| `sub_channel_id` | INTEGER | 是 | NULL | 子通道ID |
 | `gateway_id` | INTEGER | 是 | NULL | 网关ID |
 | `merchant_no` | VARCHAR(64) | 否 | — | 商户订单号（商户侧唯一） |
 | `gateway_no` | VARCHAR(128) | 是 | NULL | 上游订单号（网关侧唯一） |
@@ -712,35 +702,19 @@ COMMIT;
 | `settlement_at` | timestamptz | 是 | NULL | 结算完成时间 |
 | `expires_at` | timestamptz | 是 | NULL | 过期时间（代付） |
 
-## `merchant_wallets` 商户钱包
+## `merchant_ledgers` 商户账单
 
-每个商户一个币种一条记录，定时任务批量将该商户 pending 状态的订单汇总结算至余额。
-结算频率由 `settings.settlement_cron` 配置，默认每小时。
-结算公式：`balance += Σ(orders.settlement_amount)` 按 merchant+currency 聚合，冲正订单 settlement_amount 已取反。
-
-| 字段 | 类型 | 可空 | 默认 | 说明 |
-| --- | --- | --- | --- | --- |
-| `merchant_id` | INTEGER | 否 | — | 商户ID |
-| `currency` | VARCHAR(3) | 否 | — | 币种（商户币种唯一） |
-| `balance` | INTEGER | 否 | 0 | 可用余额 |
-| `version` | INTEGER | 否 | 0 | 钱包版本 |
-| `enabled` | BOOLEAN | 否 | true | 是否启用 |
-
-## `merchant_wallet_ledgers` 商户钱包账单
-
-每个钱包事件记录一条账单，只增加不修改。
+每个订单事件记录一条账单，只增加不修改。
 事件类型：deposit 充值 / settlement 代收代付结算 / reversal 冲正 / adjustment 人工调整
 平台利润（profit_amount）不在钱包流水里，通过 `SUM(orders.profit_amount)` 按商户+时间聚合统计。
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
 | `merchant_id` | INTEGER | 否 | — | 商户ID |
-| `merchant_wallet_id` | INTEGER | 否 | — | 商户钱包ID |
 | `event_type` | VARCHAR(16) | 否 | — | 事件类型 |
 | `event_amount` | INTEGER | 否 | 0 | 事件金额 |
 | `balance_before` | INTEGER | 否 | 0 | 事件前余额 |
 | `balance_after` | INTEGER | 否 | 0 | 事件后余额 |
-| `wallet_version` | INTEGER | 否 | 0 | 钱包版本 |
 | `remark` | VARCHAR(255) | 否 | — | 备注 |
 
 ## `merchant_apps` 商户应用
@@ -758,40 +732,40 @@ COMMIT;
 | `allowed_ips` | CIDR[] | 是 | NULL | 允许的IP列表（为空不限制） |
 | `enabled` | BOOLEAN | 否 | true | 是否启用 |
 
-## `merchant_products` 商户产品
+## `merchant_main_channels` 商户主通道
 
-商户产品表，按支付方向授权商户使用产品并计费；商户计费以本表为准，通道成本见 gateways。
+商户主通道表，按支付方向授权商户使用主通道并计费；商户计费以本表为准，子通道成本见 gateways。
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
 | `merchant_id` | INTEGER | 否 | — | 商户ID |
-| `product_id` | INTEGER | 否 | — | 产品ID |
+| `main_channel_id` | INTEGER | 否 | — | 主通道ID |
 | `fee_rate` | INTEGER | 否 | 0 | 每笔费率（bp） |
 | `fee_fixed` | INTEGER | 否 | 0 | 每笔固定费用（分） |
 | `direction` | VARCHAR(24) | 否 | 'payin' | 支付方向 |
 | `enabled` | BOOLEAN | 否 | true | 是否启用 |
 
-## `product_channels` 产品通道关联
+## `main_sub_channels` 主通道子通道关联
 
-产品通道关联表，设置每个产品下对应通道的网关排序策略、通道优先级、通道权重等。
+主通道子通道关联表，设置每个主通道下对应子通道的网关排序策略、子通道优先级、子通道权重等。
 策略类型：quality 成功率 / speed 响应 / fee 低价 / idle 分配数 / even 均衡
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
-| `product_id` | INTEGER | 否 | — | 产品ID |
-| `channel_id` | INTEGER | 否 | — | 通道ID |
+| `main_channel_id` | INTEGER | 否 | — | 主通道ID |
+| `sub_channel_id` | INTEGER | 否 | — | 子通道ID |
 | `strategy` | VARCHAR(24) | 否 | 'quality' | 网关排序策略 |
-| `priority` | INTEGER | 否 | 1 | 通道优先级 |
-| `weight` | INTEGER | 否 | 1 | 通道权重 |
+| `priority` | INTEGER | 否 | 1 | 子通道优先级 |
+| `weight` | INTEGER | 否 | 1 | 子通道权重 |
 | `enabled` | BOOLEAN | 否 | true | 是否启用 |
 
-## `channel_gateways` 通道网关关联
+## `sub_channel_gateways` 子通道网关关联
 
-通道网关关联表，设置网关的金额过滤条件、优先级和权重。
+子通道网关关联表，设置网关的金额过滤条件、优先级和权重。
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
-| `channel_id` | INTEGER | 否 | — | 通道ID |
+| `sub_channel_id` | INTEGER | 否 | — | 子通道ID |
 | `gateway_id` | INTEGER | 否 | — | 网关ID |
 | `min_amount` | INTEGER | 否 | 0 | 订单最小金额 |
 | `max_amount` | INTEGER | 否 | 0 | 订单最大金额（0 表示不限） |
@@ -820,13 +794,13 @@ log_type 枚举：callback 上游回调 / notify 商户通知；result 枚举：
 
 ## `merchant_daily_stats` 商户日统计
 
-商户交易汇总，统计商户每天的产品、通道、网关维度的订单数据，上级维度是下级维度的汇总。
+商户交易汇总，统计商户每天的主通道、子通道、网关维度的订单数据，上级维度是下级维度的汇总。
 
 | 字段 | 类型 | 可空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
 | `merchant_id` | INTEGER | 否 | — | 商户ID |
-| `product_id` | INTEGER | 是 | NULL | 产品ID；NULL 表示不含产品维度 |
-| `channel_id` | INTEGER | 是 | NULL | 通道ID；NULL 表示不含通道维度 |
+| `main_channel_id` | INTEGER | 是 | NULL | 主通道ID；NULL 表示不含主通道维度 |
+| `sub_channel_id` | INTEGER | 是 | NULL | 子通道ID；NULL 表示不含子通道维度 |
 | `gateway_id` | INTEGER | 是 | NULL | 网关ID；NULL 表示不含网关维度 |
 | `currency` | VARCHAR(3) | 否 | — | 币种 |
 | `direction` | VARCHAR(24) | 否 | 'payin' | 支付方向 |
@@ -862,4 +836,78 @@ log_type 枚举：callback 上游回调 / notify 商户通知；result 枚举：
 | `success_rate` | SMALLINT | 否 | 0 | 成功率（bp，0-10000） |
 | `stat_date` | INTEGER | 否 | — | 统计日期 |
 
-> **已移除 `order_bills` 表**。结算链路简化为 orders → wallet → ledger，平台利润直接通过 `orders.profit_amount` 聚合统计。若后期需要分账（一笔订单拆多笔入账给不同收款方），可重新引入独立账单表。
+## `agents` 代理人
+
+代收产品的代理人
+
+| 字段 | 类型 | 可空 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `gateway_id` | INTEGER | 否 | — | 网关ID |
+| `nickname` | VARCHAR(64) | 否 | — | 代理人名称 |
+| `balance` | INTEGER | 否 | 0 | 余额 |
+| `currency` | VARCHAR(3) | 否 | — | 币种 |
+| `min_amount` | INTEGER | 否 | 0 | 订单最小金额 |
+| `max_amount` | INTEGER | 否 | 0 | 订单最大金额（0 表示不限） |
+| `daily_limit` | INTEGER | 否 | 0 | 每日最大金额（0 表示不限） |
+| `enabled` | BOOLEAN | 否 | true | 是否启用 |
+
+## `agent_proxies` 代理人代理节点设备
+
+代理人网关代理节点设备
+
+| 字段 | 类型 | 可空 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `gateway_id` | INTEGER | 否 | — | 网关ID |
+| `agent_id` | INTEGER | 否 | — | 代理人ID |
+| `device_name` | VARCHAR(64) | 否 | — | 设备名称 |
+| `device_model` | VARCHAR(64) | 否 | — | 设备型号 |
+| `ping_ms` | INTEGER | 否 | 0 | Ping时间 |
+| `priority` | INTEGER | 否 | 0 | 优先级 |
+| `weight` | INTEGER | 否 | 0 | 权重 |
+| `region` | VARCHAR(3) | 否 | — | 区域 |
+| `city` | VARCHAR(64) | 否 | — | 城市 |
+| `online_status` | BOOLEAN | 否 | false | 在线状态 |
+| `ready_status` | BOOLEAN | 否 | false | 准备状态 |
+| `enabled` | BOOLEAN | 否 | true | 是否启用 |
+
+
+## `agent_accounts` 代理人账户
+
+代理人网关账户
+
+| 字段 | 类型 | 可空 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `gateway_id` | INTEGER | 否 | — | 网关ID |
+| `agent_id` | INTEGER | 否 | — | 代理人ID |
+| `proxy_id` | INTEGER | 否 | — | 代理人代理节点设备ID |
+| `nickname` | VARCHAR(64) | 否 | — | 账号名称 |
+| `avatar` | INTEGER | 否 | 0 | 头像 |
+| `balance` | INTEGER | 否 | 0 | 余额 |
+| `cookie` | TEXT | 否 | — | Cookie |
+| `extra` | TEXT | 否 | — | 额外信息 |
+| `priority` | INTEGER | 否 | 0 | 优先级 |
+| `weight` | INTEGER | 否 | 0 | 权重 |
+| `enabled` | BOOLEAN | 否 | true | 是否启用 |
+
+## `agent_pay_codes` 代理人支付码池
+
+代理人支付码池，用于生成支付码。
+没有 order_id 的为预订单，预订单超时失效。
+支付网关支付优先匹配预订单 amount == pay_amount and pay_expires > current_time。
+如果没有匹配到预订单，则创建新的支付码订单。
+一但分配了 order_id 每 20 秒查询一次支付状态，一直到订单失效。
+
+| 字段 | 类型 | 可空 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `gateway_id` | INTEGER | 否 | — | 网关ID |
+| `account_id` | INTEGER | 否 | — | 代理人账户ID |
+| `agent_id` | INTEGER | 否 | — | 代理人ID |
+| `proxy_id` | INTEGER | 否 | — | 代理人代理节点设备ID |
+| `order_id` | INTEGER | 否 | — | 关联订单ID |
+| `pay_url` | TEXT | 否 | — | 支付URL |
+| `pay_params` | TEXT | 否 | — | 支付订单参数 |
+| `pay_query` | TEXT | 否 | — | 支付查单结果 |
+| `pay_amount` | INTEGER | 否 | — | 支付金额 |
+| `pay_expires` | INTEGER | 否 | — | 支付过期时间 |
+| `pay_status` | BOOLEAN | 否 | false | 支付状态 |
+| `enabled` | BOOLEAN | 否 | true | 是否启用(过期关闭) |
