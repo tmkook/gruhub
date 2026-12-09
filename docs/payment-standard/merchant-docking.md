@@ -343,7 +343,7 @@ POST /api/payment/payouts
 }
 ```
 
-代付由网关异步受理，`pay_url` 为空，最终状态通过回调通知。
+代付由网关异步受理，`pay_url` 为空，支付成功或关闭时通知商户，其他状态可查单获取。
 
 ### 3.5 查单
 
@@ -366,8 +366,8 @@ GET /api/payment/orders?order_no=ORD20261208123456789012
 | `gateway_no` | 上游网关订单号 |
 | `fee_amount` | 商户手续费（分） |
 | `settlement_amount` | 结算金额（分） |
-| `settlement_status` | `pending` / `success` / `failed` |
-| `paid_at` | 支付完成时间（终态时返回） |
+| `settlement_status` | `pending` / `processing` / `success` / `failed` |
+| `paid_at` | 支付成功时间（支付成功后返回） |
 | `failed_at` | 失败/退回/冲正时间 |
 | `settlement_at` | 结算入账时间 |
 
@@ -383,7 +383,7 @@ GET /api/payment/orders?page=1&limit=20&pay_status=paid&product_code=888
 | --- | --- | --- |
 | `page` | integer | 页码，从 1 开始 |
 | `limit` | integer | 每页条数，最大 100 |
-| `pay_status` | string | 状态筛选：pending / processing / paid / failed / returned / refunded / reversed / expired |
+| `pay_status` | string | 状态筛选：pending / processing / paid / failed / returned / reversed / closed |
 | `product_code` | string | 产品编码筛选 |
 | `direction` | string | payin / payout |
 | `created_from` | ISO datetime | 创建时间起始（含） |
@@ -395,7 +395,7 @@ GET /api/payment/orders?page=1&limit=20&pay_status=paid&product_code=888
 
 ### 4.1 回调触发时机
 
-订单进入**终态**时平台会通知：`paid`、`failed`、`refunded`、`reversed`、`expired`。
+仅在订单首次进入 `paid` 或 `closed` 并提交后通知，结算完成不另发通知。
 
 ### 4.2 回调请求
 
@@ -410,7 +410,7 @@ GET /api/payment/orders?page=1&limit=20&pay_status=paid&product_code=888
   "amount": 10000,
   "fee_amount": 100,
   "settlement_amount": 9900,
-  "settlement_status": "pending",
+  "settlement_status": "processing",
   "currency": "USD",
   "paid_at": "2026-12-08T12:35:00Z",
   "notify_time": "2026-12-08T12:35:01Z"
@@ -454,7 +454,7 @@ if (signature !== expected) throw new Error("Invalid callback signature");
 ### 4.5 商户处理回调的最佳实践
 
 1. **先验签再处理**：签名通过才解析 Body
-2. **幂等处理**：同一个 `order_no` 可能收到多次通知（重试 + 网关重复推送），按订单当前状态判断是否需要处理
+2. **幂等处理**：同一个 `order_no` 可能收到多次通知（投递重试），按订单当前状态判断是否需要处理
 3. **快速返回**：业务处理放异步，HTTP 尽快返回 200（超时会触发重试）
 4. **记录日志**：把收到的回调完整落库，出问题方便对账
 
@@ -478,16 +478,15 @@ app.post("/callback", async (req, res) => {
 
 ## 五、订单状态说明
 
-| pay_status | 说明 | 是否终态 |
+| pay_status | 说明 | 上游回调能否继续推进 |
 | --- | --- | --- |
-| `pending` | 已建单，未发送网关 | 否 |
-| `processing` | 已发送网关，等待结果 | 否 |
-| `paid` | 支付成功 | **是** |
-| `failed` | 支付失败 | 否（可冲正） |
-| `returned` | 网关退单 | 否（可重试或退款） |
-| `refunded` | 退款完成 | **是** |
-| `reversed` | 冲正完成 | **是** |
-| `expired` | 订单超时关闭 | **是** |
+| `pending` | 已建单，尚未受理 | 是 |
+| `processing` | 已发送网关，等待结果 | 是 |
+| `paid` | 支付成功 | 否 |
+| `failed` | 支付失败 | 否 |
+| `returned` | 网关退单，可重试或关闭 | 否 |
+| `reversed` | 冲正完成 | 否 |
+| `closed` | 订单已关闭 | 否 |
 
 ---
 

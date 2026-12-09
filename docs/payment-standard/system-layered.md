@@ -111,14 +111,14 @@ src/
 ├── commands/                    # 可执行外壳（crontab 直接调用）
 │   ├── settlement.ts            # 批量结算：导入 service → 调用 → 设置退出码
 │   ├── notify-retry.ts          # 通知重试：未成功的商户通知按间隔重发
-│   ├── expire-orders.ts         # 订单过期：超时未终态订单置 expired 并通知
+│   ├── expire-orders.ts         # 订单过期：确认不会付款后关闭并通知
 │   ├── stats-daily.ts           # 日终统计：订单归集 → 商户/网关日统计
 │   └── cleanup.ts               # 数据归档：超保留期数据硬删除
 ├── services/                    # 跨 module 编排层（纯逻辑，可被 commands 和 modules 共同调用）
-│   ├── settlement.service.ts    # 结算聚合 + 钱包入账
+│   ├── settlement.service.ts    # 批量结算、逐单记账
 │   ├── routing.service.ts       # 三级路由匹配 + 适配器调用（被 modules/orders 调用）
 │   ├── notify.service.ts        # 商户通知：签名、发送、日志、重试
-│   ├── expiry.service.ts        # 订单过期：超时未终态订单归档
+│   ├── expiry.service.ts        # 订单过期：查单并关闭已确认不会付款的订单
 │   ├── stats.service.ts         # 日终统计：多级汇总 + 网关汇总
 │   ├── cleanup.service.ts       # 数据归档：按保留期分批删除
 │   ├── portal.service.ts        # 管理/商户后台只读查询
@@ -321,10 +321,10 @@ gateways/[uri].parseCallback()       ← 验签 + 解析成统一的 CallbackEve
   │
   ▼
 orders.service.handleCallback()      ← 状态机校验 + 条件更新（重复回调幂等）
-  │   终态 → settlement_status=pending
+  │   paid → settlement_status=processing
   │   每次回调 → order_request_logs（log_type=callback）
   ▼
-notify.service.notify()              ← 异步通知商户（HMAC 签名）
+notify.service.notify()              ← 仅 paid / closed 提交后异步通知商户（HMAC 签名）
   │   失败 → commands/notify-retry.ts 按间隔重试
 ```
 
@@ -341,17 +341,10 @@ commands/settlement.ts               ← 极薄外壳：调 service + 退出码
   │
   ▼
 settlement.service.execute()         ← services/settlement.service.ts
-  │   SELECT ... FOR UPDATE SKIP LOCKED WHERE settlement_status='pending'
-  │   UPDATE orders SET settlement_status='success' WHERE ... AND status='pending'
-  │   GROUP BY merchant_id, currency
-  │
+  │   按商户开启事务，先锁商户，再锁本批 paid + processing 订单
+  │   逐单写 merchant_ledgers，更新 merchants.balance
   ▼
-settlement.service.applyWallets()     ← 按 merchant+currency 聚合入账
-  │   UPDATE wallets SET balance += net, version = version + 1
-  │   INSERT ledgers
-  │
-  ▼
-更新 orders.settlement_at
+标记本批订单已入账、写入 settlement_at，提交事务
 ```
 
 ---

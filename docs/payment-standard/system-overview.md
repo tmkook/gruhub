@@ -13,11 +13,11 @@
   │
   ├─── 代收(payin) ──→ 订单创建 → 路由匹配 → 网关适配器 → 上游网关
   │                                                                 │
-  └─── 代付(payout) ──→ 额度校验 → 订单创建 → 路由匹配 → 网关适配器 → 上游网关
+  └─── 代付(payout) ──→ 路由匹配 → 校验并占额建单 → 网关适配器 → 上游网关
                                                                  │
                                           ◄──────── 回调/查单 ◄───┘
                                                      │
-                                              状态更新 → 定时批量结算 → 通知商户
+                                              paid / closed → 通知商户；paid → 定时结算
 ```
 
 核心路由模型：**主通道 → 子通道 → 网关 → 适配器**
@@ -60,12 +60,12 @@
 网关成本(gateways.fee_rate/fee_fixed)            ← 平台向上游收取或支付
      │
      ▼
-平台利润 = 商户费率 - 网关成本
+平台利润 = 商户手续费 - 网关成本
 ```
 
 - 费率单位 **bp**（1bp = 0.01%）
-- 金额单位 **分**（整数，避免浮点精度问题）
-- 订单创建时快照费率到 `orders` 表，结算时按快照计算，不受后续配置变更影响
+- 金额单位 **分**；商户手续费和上游成本分别向上取整到分
+- 订单创建时快照费率到 `orders` 表，结算时使用快照金额，不受后续配置变更影响
 
 ## 计算示例
 
@@ -95,8 +95,8 @@
 ## 费率计算公式
 
 ```
-商户手续费 = amount × fee_rate(bp) / 10000 + fee_fixed
-上游成本   = amount × cost_rate(bp) / 10000 + cost_fixed
+商户手续费 = ceil(amount × fee_rate / 10000) + fee_fixed
+上游成本   = ceil(amount × cost_rate / 10000) + cost_fixed
 平台利润   = 商户手续费 - 上游成本
 
 代收结算金额 = amount - 商户手续费
@@ -107,16 +107,13 @@
 
 # 商户可用额度
 
-代付订单创建前必须校验可用额度，公式：
-
 ```
-可用额度 = balance + 未结算代收(sum) - 未结算代付(sum)
-校验条件：可用额度 > amount + fee_amount
+可用额度 = merchants.balance + 待结算代收净额 − 已占用代付金额
+建单条件：可用额度 > amount + fee_amount
 ```
 
-- `balance`：商户可用余额（`merchants.balance`）
-- 未结算代收：`orders` 中 `direction=payin` 且 `settlement_status='processing'` 的 `settlement_amount` 汇总
-- 未结算代付：`orders` 中 `direction=payout` 且 `settlement_status='processing'` 的 `settlement_amount` 汇总
+- 代收只计 `paid + processing` 的 `settlement_amount`。代付从建单起占用本金和手续费，计入 `pay_status IN (pending, processing)` 及已支付但尚未入账的代付（含结算失败待处理）。
+- 取得费率后，在同一事务内锁定商户、校验额度并写入占额订单。确认失败、退单或关闭时释放，支付成功后持续占用至入账扣款。
 
 ***
 
@@ -124,24 +121,20 @@
 
 ## 状态定义
 
-| 状态           | 含义                            | 终态    | 可流转至                       |
-| ------------ | ----------------------------- | ----- | -------------------------- |
-| `pending`    | 待处理：订单创建成功，尚未发送网关             | 否     | processing                 |
-| `processing` | 处理中：已发送网关，等待结果                | 否     | paid / failed / returned   |
-| `paid`       | 已支付：网关通知成功                    | **是** | —                          |
-| `failed`     | 已失败：网关通知失败                    | 是     | —                          |
-| `returned`   | 已退单：代付网关退单                    | 否     | pending（重新分配）、closed（关闭订单） |
-| `reversed`   | 已冲正：后台人工冲正，对订单做一次结算修正（仅能冲正一次） | **是** | —                          |
-| `closed`     | 已关闭：代付超时关闭或 returned 手动关闭     | **是** | —                          |
+| 支付状态 | 含义 | 可流转至 |
+| --- | --- | --- |
+| `pending` | 已建单，尚未受理 | processing / failed / closed |
+| `processing` | 已提交，等待上游确认 | paid / failed / returned / closed |
+| `paid` | 已支付 | reversed（人工撤销） |
+| `failed` | 已确认失败 | paid（人工核实上游实际成功） |
+| `returned` | 代付网关确认退单 | pending（重试）/ closed |
+| `reversed` | 已撤销支付入账或待入账金额 | — |
+| `closed` | 未支付且已关闭 | — |
 
-- reversed 跳过定时任务，直接更新 merchants.balance + 写 merchant_ledgers。
-- close 只有超时或人工触发，只有 pending,processing,returned 状态订单才能关闭，关闭订单要向商户通知退单。
-- 已结算（settlement_status=success）：settlement_amount 取反
-- 未结算（settlement_status='pending'）：按 correct 金额补记
-- 只有 paid 终态订单才进入定时结算流程，其他终态（failed / closed / returned→closed）置 settlement_status=processing，其他终态 settlement_amount=0 保持 pending。
-- 代付可用额度校验：统计所有 settlement_status='pending' 的 settlement_amount 汇总，余额与该汇总比较。
-- returned → pending 重新分配时：按完整路由匹配重走主通道→子通道→网关，merchant 费率快照重置为新主通道当前配置，fee_rate / fee_fixed / fee_amount / cost_rate / cost_fixed / cost_amount / profit_amount / settlement_amount 全部重算；settlement_status 重置为 pending；订单号不变。
-- returned → closed 关闭时：settlement_amount 保持 0，不触发结算。
+- 首次进入 `paid` 时，同一事务置 `settlement_status=processing`。人工纠正误判的失败订单时，从原费用快照恢复结算金额，按成功订单入账一次。
+- `failed / returned / closed` 的结算金额为 0，结算状态为 `pending`。超时或人工关闭须确认上游不会付款；结果未知时继续查原网关。
+- 退单重试保留订单号，重新路由、按当前配置重算费用和结算金额，并重新校验、占用代付额度。
+- 人工撤销和定时结算按相同顺序锁定商户及订单。未入账时取消结算，置 `reversed + pending`、结算金额归零；已入账时同一事务置 `reversed`、保留原结算记录，并按原流水变动额的反数调整余额，写一笔冲正流水。
 
 ## 状态更新触发源
 
@@ -149,7 +142,7 @@
 | ------ | --------- | ---------------- |
 | **回调** | 上游网关 → 平台 | 接收网关异步通知，更新订单状态  |
 | **查单** | 平台 → 上游网关 | 主动查询订单状态，与回调结果比对 |
-| **过期** | 平台内部定时任务  | 超时关闭订单，归档不再变更    |
+| **过期** | 平台内部定时任务  | 确认不会付款后关闭订单    |
 
 ***
 
@@ -185,7 +178,7 @@ IP 白名单校验 ──→ 失败：拒绝
 返回商户订单号 + 支付链接
   │
   ▼
-[用户完成支付] → 网关回调 → 状态更新 → 定时批量结算入账 → 通知商户
+[用户完成支付] → 网关回调 → 确认 paid → 通知商户，并进入结算队列
 ```
 
 ## 代付订单 (payout)
@@ -200,9 +193,6 @@ IP 白名单校验 ──→ 失败：拒绝
 签名验证 ──→ 失败：拒绝
   │ 通过
   ▼
-额度校验 ──→ 余额不足：拒绝
-  │ 通过
-  ▼
 匹配主通道(merchant_main_channels) ──→ 未授权：拒绝
   │ 找到费率
   ▼
@@ -215,13 +205,16 @@ IP 白名单校验 ──→ 失败：拒绝
 适配器初始化 ──→ 获取适配器配置
   │
   ▼
+额度校验并占额建单 ──→ 余额不足：拒绝
+  │ 通过
+  ▼
 适配器下单 ──→ 提交代付请求
   │
   ▼
 返回商户订单号
   │
   ▼
-[网关处理代付] → 网关回调 → 状态更新 → 定时批量结算入账 → 通知商户
+[网关处理代付] → 网关回调 → 确认 paid → 通知商户，并进入结算队列
 ```
 
 ***
@@ -248,7 +241,7 @@ IP 白名单校验 ──→ 失败：拒绝
 从 `sub_channel_gateways` 获取子通道关联的所有网关，按以下条件筛选：
 
 - 网关启用状态（`enabled=true`）
-- 币种匹配
+- 订单、商户和网关币种一致
 - 金额过滤：
   - 若 `allowed_amount` 非空，订单金额必须在列表中（优先）
   - 否则检查 `min_amount` ≤ 订单金额 ≤ `max_amount`（`max_amount=0` 表示不限）
@@ -281,7 +274,8 @@ IP 白名单校验 ──→ 失败：拒绝
   │
   ├── 成功 → 返回 pay_url / 等待回调
   │
-  └── 失败（网络/响应/网关返回错误）
+  ├── 结果未知（如响应超时）→ 保留本次网关请求标识，置 processing，查原网关
+  └── 确认未受理
         │
         ▼
 同子通道内按策略选下一个网关（跳过已失败的）
@@ -290,7 +284,7 @@ IP 白名单校验 ──→ 失败：拒绝
         │
         ├── 同子通道全部失败 → 降级到下一个优先级的子通道，重新走网关匹配
         │
-        └── 所有子通道全部失败 → 订单标记 failed，通知商户
+        └── 所有子通道全部失败 → 订单标记 failed
 ```
 
 returned 状态重试时**重新走完整路由匹配**（不从上次选中的网关开始），因为：
@@ -309,101 +303,29 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 
 | 状态 | 含义 | 进入条件 |
 | --- | --- | --- |
-| `pending` | 默认，无结算需求（未进入 paid 终态） | 订单创建默认值 |
-| `processing` | 结算中，待定时任务处理 | paid 终态到达时置为 processing |
+| `pending` | 当前无需入账 | 建单或取消待结算款 |
+| `processing` | 结算中，待定时任务处理 | 确认支付成功，或重试失败的结算 |
 | `success` | 已入账 | 定时结算任务完成入账 |
 | `failed` | 入账失败 | 定时结算任务失败，需人工介入或重试 |
 
 ## 费用字段
 
-`fee_amount` / `cost_amount` / `profit_amount` 在**建单时一次性计算完毕**（公式见「费率与费用计算」），结算时只读不写。
+手续费、成本和利润按订单费用快照计算；平台利润只汇总 `pay_status='paid'` 的 `profit_amount`。
 
-`settlement_amount` 取值规则：
+| 方向 | 订单结算金额 | 正常入账的余额变动 |
+| --- | --- | --- |
+| 代收 | `amount - fee_amount` | `+settlement_amount` |
+| 代付 | `amount + fee_amount` | `−settlement_amount` |
 
-| pay_status | settlement_amount    | 说明     |
-| ----------- | --------------------- | ------ |
-| paid（代收）    | `amount - fee_amount` | 定时结算入账 |
-| paid（代付）    | `amount + fee_amount` | 定时结算入账 |
-| reversed    | 见上方 reversed 规则       | —      |
-| 其他终态        | 0                     | 无结算需求  |
+## 定时批量结算，逐单记账
 
-`profit_amount` 存在 `orders` 上，平台利润通过 `SUM(profit_amount)` 统计，无需独立账单表。
+按 `settings.settlement_cron` 调度（默认每小时）。每个商户独立执行以下事务：
 
-## 结算模型：orders → balance → ledger
+1. 锁定商户余额，再按订单 ID 锁定本批 `paid + processing` 订单（每批最多 5000 笔）。
+2. 逐单计算余额变动，写一条关联订单的 `settlement` 流水。每条流水的期初余额承接上一条的期末余额。
+3. 更新商户余额，标记本批订单 `success` 并写入 `settlement_at`，一起提交。事务中断则全部回滚，下次重跑。
 
-结算链路**跳过独立账单表**，订单终态后直接由定时任务从 orders 入账。
-
-```
-订单终态（paid）
-  │ 立即置 settlement_status = processing
-  ▼
-定时批量结算（每小时或 settings.settlement_cron 配置）
-  │
-  │ [条件更新抢占订单 — 原子操作]
-  │ UPDATE orders SET settlement_status = 'success'
-  │ WHERE id IN (...) AND settlement_status = 'processing'
-  │ RETURNING *;
-  │
-  │ [按 merchant_id 聚合 settlement_amount]
-  │ 每个 merchant 计算净变动：
-  │   net_amount = Σ(settlement_amount)  — 代收为正，代付为负
-  │
-  │ [按商户独立事务入账]
-  │ UPDATE merchants
-  │ SET balance += net_amount
-  │ WHERE id = ?;
-  │
-  │ INSERT merchant_ledgers（每个商户写一条汇总流水）
-  │   merchant_id / event_type='settlement' / event_amount
-  │   balance_before / balance_after / remark
-  │
-  ▼
-结算完成
-```
-
-- 代付场景手续费已包含在 `settlement_amount` 里，不拆分独立入账。平台利润直接从 `orders.profit_amount` 聚合即可。
-- reversed 为后台人工操作，跳过定时任务实时入账，详见「订单生命周期 → 状态定义」reversed 规则。
-
-## 并发控制
-
-多 worker 并发执行批量结算时，**条件更新天然具备抢占语义**：
-
-```sql
-BEGIN;
-WITH batch AS (
-  SELECT id FROM orders
-  WHERE settlement_status = 'processing'
-  ORDER BY id
-  LIMIT 5000
-  FOR UPDATE SKIP LOCKED
-)
-UPDATE orders
-SET settlement_status = 'success'
-WHERE id IN (SELECT id FROM batch)
-  AND settlement_status = 'processing'
-RETURNING *;
-COMMIT;
-```
-
-| 设计点 | 做法 |
-| --- | --- |
-| 抢占粒度 | order 行（一个订单只被一个 worker 完整处理） |
-| 防重入 | `WHERE settlement_status='processing'` 条件更新，已被其他 worker 处理的不受影响 |
-| 三态流转 | processing → success / failed，崩溃恢复时重新捞 processing 即可 |
-
-## 崩溃恢复
-
-- 事务提交前崩溃：订单保持 processing，下次定时任务照常捞起
-- 事务提交后崩溃：订单已变 success，不会被重复处理
-- 商户余额更新在同一事务内，保证订单结算与余额变更的原子性
-
-## 结算异常处理
-
-| 异常 | 处理方式 |
-| --- | --- |
-| 商户余额不足（代付场景） | 该商户本次所有 processing 订单标记 `settlement_status=failed`，不影响其他商户继续结算 |
-| DB 连接中断 | 事务回滚，订单保持 processing，下次定时任务重新捞起 |
-| 单个商户结算失败 | 批量按商户独立事务，失败只影响自身，其他商户正常入账 |
+余额不足时本批不入账，仅将本批订单的结算状态置为 `failed`。修复后转回 `processing` 重试，其他商户照常结算。
 
 # 通知机制
 
@@ -415,6 +337,8 @@ COMMIT;
 | 通知 notify   | 平台 → 商户   | 平台 | 商户 | `order_request_logs` (log_type=notify)   |
 
 ## 通知内容
+
+仅在订单首次进入 `paid` 或 `closed` 并提交后通知商户；投递失败重试原通知。
 
 回调/通知的核心数据：订单号、订单状态、金额、币种、时间戳、签名。
 
@@ -447,8 +371,8 @@ COMMIT;
   │ 存在
   ▼
 判断订单 pay_status
-  ├── 已是终态 ──→ 记录 duplicate 日志，返回 200（幂等返回）
-  └── 非终态 ──→ 更新订单状态，触发后续动作
+  ├── 当前状态不接受该回调 ──→ 记录 duplicate 日志，返回 200（幂等返回）
+  └── 匹配本次网关请求且状态允许 ──→ 条件更新成功后触发后续动作
                   ├── paid → 查单确认 → 置 settlement_status=processing + 状态更新 + 通知商户
                   ├── failed/returned  → 状态更新
                   └── other  → 仅记录
@@ -474,7 +398,7 @@ COMMIT;
 | 表名   | snake_case 复数小写                     |
 | 字段名  | snake_case 单数小写                     |
 | 费率单位 | bp（1bp = 0.01%,整数无负数）                |
-| 金额单位 | 分（整数无负数）                             |
+| 金额单位 | 分（整数；利润及余额变动可为负）                   |
 | 币种   | VARCHAR(3)；配置类表默认 USD，订单类表必填         |
 | 开关字段 | BOOLEAN；配置类 `enabled` 默认 TRUE        |
 | 状态字段 | VARCHAR(24)，程序控制枚举                   |
@@ -533,7 +457,7 @@ COMMIT;
 | `legal_license_photo` | VARCHAR(512) | 是  | NULL  | 法人营业执照照片URL（个人主体为空） |
 | `contract_agreed`     | BOOLEAN      | 否  | false | 是否已阅读并同意合同          |
 | `currency`            | VARCHAR(3)   | 否  | —     | 币种（商户唯一）            |
-| `balance`             | INTEGER      | 否  | 0     | 可用余额                |
+| `balance`             | INTEGER      | 否  | 0     | 已入账余额               |
 | `enabled`             | BOOLEAN      | 否  | true  | 是否启用                |
 
 ## `main_channels` 主通道
@@ -578,7 +502,7 @@ COMMIT;
 ## `orders` 订单
 
 记录商户代收、代付订单信息。
-`pay_status` 枚举见「订单状态流转」；`settlement_status` 枚举见「结算章节」；`notify_status` 枚举：pending / success / failed。
+`pay_status` 枚举见「订单生命周期」；`settlement_status` 枚举见「结算章节」；`notify_status` 枚举：pending / success / failed。
 
 | 字段                  | 类型           | 可空 | 默认        | 说明                                                      |
 | ------------------- | ------------ | -- | --------- | ------------------------------------------------------- |
@@ -608,7 +532,7 @@ COMMIT;
 | `cost_fixed`        | INTEGER      | 否  | 0         | 上游固定成本（分，建单时计算）                                         |
 | `cost_amount`       | INTEGER      | 否  | 0         | 上游成本（建单时计算）                                             |
 | `profit_amount`     | INTEGER      | 否  | 0         | 平台利润 = fee_amount - cost_amount（建单时计算）                |
-| `settlement_amount` | INTEGER      | 否  | 0         | 结算金额（建单时计算，冲正时取反）                                       |
+| `settlement_amount` | INTEGER      | 否  | 0         | 结算金额（见「费用字段」）                                       |
 | `settlement_status` | VARCHAR(24)  | 否  | 'pending' | 结算状态（pending 默认无结算 / processing 结算中 / success 已入账 / failed 入账失败） |
 | `paid_at`           | timestamptz  | 是  | NULL      | 支付完成时间                                                  |
 | `failed_at`         | timestamptz  | 是  | NULL      | 失败/退回/冲正时间                                              |
@@ -617,21 +541,20 @@ COMMIT;
 
 ## `merchant_ledgers` 商户账单
 
-每个事件记录一条账单，只增加不修改。
+每个事件追加一条流水。`settlement` 和 `reversal` 必须关联订单，分别按 `(order_id, event_type)` 唯一。
 
 | 事件类型       | 说明                                               |
 | ---------- | ------------------------------------------------ |
 | deposit    | 后台给商户充值（merchants.balance + amount）              |
-| settlement | 定时批量结算入账（merchants.balance + net_amount）        |
-| reversal   | 后台人工冲正（merchants.balance - 原 settlement_amount） |
+| settlement | 定时结算，每笔订单一条        |
+| reversal   | 已入账订单冲正，event_amount 为原结算流水变动额的反数 |
 | adjustment | 后台人工调整（盈亏补齐等）                                    |
-
-平台利润（profit_amount）不在流水里，通过 `SUM(orders.profit_amount)` 按商户+时间聚合统计。
 
 | 字段               | 类型                 | 可空 | 默认    | 说明    |
 | ---------------- | ------------------ | -- | ----- | ----- |
 | `id`             | SERIAL PRIMARY KEY | 否  | —     | 主键    |
 | `merchant_id`    | INTEGER            | 否  | —     | 商户ID  |
+| `order_id`       | INTEGER            | 是  | NULL  | 关联订单 |
 | `event_type`     | VARCHAR(16)        | 否  | —     | 事件类型  |
 | `event_amount`   | INTEGER            | 否  | 0     | 事件金额  |
 | `balance_before` | INTEGER            | 否  | 0     | 事件前余额 |
@@ -815,11 +738,7 @@ log_type 枚举：callback 上游回调 / notify 商户通知；result 枚举：
 
 ## `agent_pay_codes` 代理人支付码池
 
-代理人支付码池，用于生成支付码。
-没有 order_id 的为预订单，预订单超时失效。
-支付网关支付优先匹配预订单 amount == pay_amount and pay_expires > current_time。
-如果没有匹配到预订单，则创建新的支付码订单。
-一但分配了 order_id 每 20 秒查询一次支付状态，一直到订单失效。
+同一订单重复请求返回已绑定的码（非空 `order_id` 唯一）。在当前网关按金额匹配已启用、未支付、未过期且 `order_id IS NULL` 的预订单，原子绑定订单后才返回支付链接。竞争失败则另选，无可用码时新建并绑定。绑定后每 20 秒查单，直至支付成功或过期。
 
 | 字段            | 类型                 | 可空 | 默认    | 说明                         |
 | ------------- | ------------------ | -- | ----- | -------------------------- |
