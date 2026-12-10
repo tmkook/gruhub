@@ -1,11 +1,10 @@
-import { and, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, inArray, ne, or, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
   DIRECTION,
   PAY_STATUS,
   SETTLEMENT_STATUS,
-  merchant_wallet_ledgers,
-  merchant_wallets,
+  merchant_ledgers,
   merchants,
   orders,
 } from "#database/schema";
@@ -23,7 +22,6 @@ export interface WalletRow {
   merchant_name: string | null;
   currency: string;
   balance: number;
-  version: number;
   enabled: boolean;
   updated_at: Date;
 }
@@ -76,52 +74,50 @@ export const walletsService = {
   }): Promise<WalletRow[]> {
     const conditions = [
       filter.trash === "1"
-        ? isNotNull(merchant_wallets.deleted_at)
-        : isNull(merchant_wallets.deleted_at),
+        ? isNotNull(merchants.deleted_at)
+        : isNull(merchants.deleted_at),
     ];
     if (filter.merchant_id !== undefined) {
-      conditions.push(eq(merchant_wallets.merchant_id, filter.merchant_id));
+      conditions.push(eq(merchants.id, filter.merchant_id));
     }
     if (filter.enabled !== undefined) {
-      conditions.push(eq(merchant_wallets.enabled, filter.enabled));
+      conditions.push(eq(merchants.enabled, filter.enabled));
     }
     if (filter.currency) {
-      conditions.push(eq(merchant_wallets.currency, filter.currency));
+      conditions.push(eq(merchants.currency, filter.currency));
     }
     if (filter.id !== undefined && !Number.isNaN(filter.id)) {
-      conditions.push(eq(merchant_wallets.id, filter.id));
+      conditions.push(eq(merchants.id, filter.id));
     }
     if (filter.created_from) {
       const from = dayStart(filter.created_from);
-      if (from) conditions.push(gte(merchant_wallets.created_at, from));
+      if (from) conditions.push(gte(merchants.created_at, from));
     }
     if (filter.created_to) {
       const to = dayEnd(filter.created_to);
-      if (to) conditions.push(lte(merchant_wallets.created_at, to));
+      if (to) conditions.push(lte(merchants.created_at, to));
     }
     if (filter.updated_from) {
       const from = dayStart(filter.updated_from);
-      if (from) conditions.push(gte(merchant_wallets.updated_at, from));
+      if (from) conditions.push(gte(merchants.updated_at, from));
     }
     if (filter.updated_to) {
       const to = dayEnd(filter.updated_to);
-      if (to) conditions.push(lte(merchant_wallets.updated_at, to));
+      if (to) conditions.push(lte(merchants.updated_at, to));
     }
     return db
       .select({
-        id: merchant_wallets.id,
-        merchant_id: merchant_wallets.merchant_id,
+        id: merchants.id,
+        merchant_id: merchants.id,
         merchant_name: merchants.full_name,
-        currency: merchant_wallets.currency,
-        balance: merchant_wallets.balance,
-        version: merchant_wallets.version,
-        enabled: merchant_wallets.enabled,
-        updated_at: merchant_wallets.updated_at,
+        currency: merchants.currency,
+        balance: merchants.balance,
+        enabled: merchants.enabled,
+        updated_at: merchants.updated_at,
       })
-      .from(merchant_wallets)
-      .leftJoin(merchants, eq(merchants.id, merchant_wallets.merchant_id))
+      .from(merchants)
       .where(and(...conditions))
-      .orderBy(desc(merchant_wallets.id));
+      .orderBy(desc(merchants.id));
   },
 
   /** 充值/调账：正数入账，负数扣减；写钱包流水 */
@@ -137,50 +133,41 @@ export const walletsService = {
     }
     const currency = input.currency.toUpperCase();
     return db.transaction(async (tx) => {
-      await tx
-        .insert(merchant_wallets)
-        .values({
-          merchant_id: input.merchant_id,
-          currency,
-          balance: 0,
-          version: 0,
-          enabled: true,
-        })
-        .onConflictDoNothing();
-
       const [wallet] = await tx
         .select()
-        .from(merchant_wallets)
+        .from(merchants)
         .where(
           and(
-            eq(merchant_wallets.merchant_id, input.merchant_id),
-            eq(merchant_wallets.currency, currency),
+            eq(merchants.id, input.merchant_id),
+            eq(merchants.currency, currency),
+            isNull(merchants.deleted_at),
           ),
         )
         .for("update")
         .limit(1);
       if (!wallet) throw new WalletError("钱包不存在");
-      if (!wallet.enabled) throw new WalletError("钱包已停用");
+      if (!wallet.enabled) throw new WalletError("商户已停用");
+      const { payin, payout } = await unsettledAmounts(tx, wallet.id, wallet.currency);
+      if (input.amount < 0 && (wallet.balance + input.amount < 0 || wallet.balance + payin - payout + input.amount < 0)) {
+        throw new WalletError("调账后的余额不足以支持当前代付占额");
+      }
 
       const [updated] = await tx
-        .update(merchant_wallets)
+        .update(merchants)
         .set({
-          balance: sql`${merchant_wallets.balance} + ${input.amount}`,
-          version: sql`${merchant_wallets.version} + 1`,
+          balance: sql`${merchants.balance} + ${input.amount}`,
           updated_at: new Date(),
         })
-        .where(eq(merchant_wallets.id, wallet.id))
+        .where(eq(merchants.id, wallet.id))
         .returning();
       if (!updated) throw new WalletError("钱包更新失败");
 
-      await tx.insert(merchant_wallet_ledgers).values({
+      await tx.insert(merchant_ledgers).values({
         merchant_id: input.merchant_id,
-        merchant_wallet_id: wallet.id,
         event_type: input.event_type,
         event_amount: input.amount,
         balance_before: wallet.balance,
         balance_after: updated.balance,
-        wallet_version: updated.version,
         remark: input.remark,
       });
       return updated;
@@ -189,9 +176,9 @@ export const walletsService = {
 
   async setEnabled(id: number, enabled: boolean) {
     const [updated] = await db
-      .update(merchant_wallets)
+      .update(merchants)
       .set({ enabled, updated_at: new Date() })
-      .where(eq(merchant_wallets.id, id))
+      .where(eq(merchants.id, id))
       .returning();
     if (!updated) throw new WalletError("钱包不存在");
     return updated;
@@ -200,27 +187,27 @@ export const walletsService = {
   async findById(id: number) {
     const [row] = await db
       .select()
-      .from(merchant_wallets)
-      .where(eq(merchant_wallets.id, id))
+      .from(merchants)
+      .where(eq(merchants.id, id))
       .limit(1);
     return row;
   },
 
   async listLedgers(query: LedgerQuery): Promise<LedgerListResult> {
-    const conditions = [isNull(merchant_wallet_ledgers.deleted_at)];
+    const conditions = [isNull(merchant_ledgers.deleted_at)];
     if (query.merchant_id !== undefined) {
-      conditions.push(eq(merchant_wallet_ledgers.merchant_id, query.merchant_id));
+      conditions.push(eq(merchant_ledgers.merchant_id, query.merchant_id));
     }
     if (query.event_type) {
-      conditions.push(eq(merchant_wallet_ledgers.event_type, query.event_type as never));
+      conditions.push(eq(merchant_ledgers.event_type, query.event_type as never));
     }
     if (query.created_from) {
       const from = dayStart(query.created_from);
-      if (from) conditions.push(gte(merchant_wallet_ledgers.created_at, from));
+      if (from) conditions.push(gte(merchant_ledgers.created_at, from));
     }
     if (query.created_to) {
       const to = dayEnd(query.created_to);
-      if (to) conditions.push(lte(merchant_wallet_ledgers.created_at, to));
+      if (to) conditions.push(lte(merchant_ledgers.created_at, to));
     }
     const where = and(...conditions);
     const offset = (query.page - 1) * query.limit;
@@ -228,24 +215,24 @@ export const walletsService = {
     const [countRow, items] = await Promise.all([
       db
         .select({ total: sql<number>`count(*)` })
-        .from(merchant_wallet_ledgers)
+        .from(merchant_ledgers)
         .where(where),
       db
         .select({
-          id: merchant_wallet_ledgers.id,
-          merchant_id: merchant_wallet_ledgers.merchant_id,
+          id: merchant_ledgers.id,
+          merchant_id: merchant_ledgers.merchant_id,
           merchant_name: merchants.full_name,
-          event_type: merchant_wallet_ledgers.event_type,
-          event_amount: merchant_wallet_ledgers.event_amount,
-          balance_before: merchant_wallet_ledgers.balance_before,
-          balance_after: merchant_wallet_ledgers.balance_after,
-          remark: merchant_wallet_ledgers.remark,
-          created_at: merchant_wallet_ledgers.created_at,
+          event_type: merchant_ledgers.event_type,
+          event_amount: merchant_ledgers.event_amount,
+          balance_before: merchant_ledgers.balance_before,
+          balance_after: merchant_ledgers.balance_after,
+          remark: merchant_ledgers.remark,
+          created_at: merchant_ledgers.created_at,
         })
-        .from(merchant_wallet_ledgers)
-        .leftJoin(merchants, eq(merchants.id, merchant_wallet_ledgers.merchant_id))
+        .from(merchant_ledgers)
+        .leftJoin(merchants, eq(merchants.id, merchant_ledgers.merchant_id))
         .where(where)
-        .orderBy(desc(merchant_wallet_ledgers.id))
+        .orderBy(desc(merchant_ledgers.id))
         .limit(query.limit)
         .offset(offset),
     ]);
@@ -264,46 +251,20 @@ export const walletsService = {
   async availableBalances(merchantId: number) {
     const wallets = await db
       .select()
-      .from(merchant_wallets)
-      .where(eq(merchant_wallets.merchant_id, merchantId));
+      .from(merchants)
+      .where(and(eq(merchants.id, merchantId), isNull(merchants.deleted_at)));
 
-    const pending = await db
-      .select({
-        currency: orders.currency,
-        direction: orders.direction,
-        total: sql<number>`coalesce(sum(${orders.settlement_amount}), 0)`,
-      })
-      .from(orders)
-      .where(
-        and(
-          eq(orders.merchant_id, merchantId),
-          eq(orders.pay_status, PAY_STATUS.PAID),
-          eq(orders.settlement_status, SETTLEMENT_STATUS.PENDING),
-          isNull(orders.deleted_at),
-        ),
-      )
-      .groupBy(orders.currency, orders.direction);
-
-    return wallets.map((wallet) => {
-      const payin = pending.find(
-        (row) =>
-          row.currency === wallet.currency && row.direction === DIRECTION.PAYIN,
-      );
-      const payout = pending.find(
-        (row) =>
-          row.currency === wallet.currency &&
-          row.direction === DIRECTION.PAYOUT,
-      );
-      const unsettledPayin = Number(payin?.total ?? 0);
-      const unsettledPayout = Number(payout?.total ?? 0);
+    return Promise.all(wallets.map(async (wallet) => {
+      const { payin, payout } = await unsettledAmounts(db, merchantId, wallet.currency);
       return {
         ...wallet,
-        merchant_name: null,
-        unsettled_payin: unsettledPayin,
-        unsettled_payout: unsettledPayout,
-        available: wallet.balance + unsettledPayin - unsettledPayout,
+        merchant_id: wallet.id,
+        merchant_name: wallet.full_name,
+        unsettled_payin: payin,
+        unsettled_payout: payout,
+        available: wallet.balance + payin - payout,
       };
-    });
+    }));
   },
 };
 
@@ -315,4 +276,39 @@ function dayStart(value: string): Date | undefined {
 function dayEnd(value: string): Date | undefined {
   const date = new Date(`${value}T23:59:59.999Z`);
   return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export async function unsettledAmounts(connection: typeof db | Tx, merchantId: number, currency: string) {
+  const rows = await connection
+    .select({
+      direction: orders.direction,
+      total: sql<number>`sum(${orders.settlement_amount})`,
+    })
+    .from(orders)
+    .where(and(
+      eq(orders.merchant_id, merchantId),
+      eq(orders.currency, currency),
+      isNull(orders.deleted_at),
+      or(
+        and(
+          eq(orders.direction, DIRECTION.PAYIN),
+          eq(orders.pay_status, PAY_STATUS.PAID),
+          eq(orders.settlement_status, SETTLEMENT_STATUS.PROCESSING),
+        ),
+        and(
+          eq(orders.direction, DIRECTION.PAYOUT),
+          or(
+            inArray(orders.pay_status, [PAY_STATUS.PENDING, PAY_STATUS.PROCESSING]),
+            and(eq(orders.pay_status, PAY_STATUS.PAID), ne(orders.settlement_status, SETTLEMENT_STATUS.SUCCESS)),
+          ),
+        ),
+      ),
+    ))
+    .groupBy(orders.direction);
+  return {
+    payin: Number(rows.find((row) => row.direction === DIRECTION.PAYIN)?.total ?? 0),
+    payout: Number(rows.find((row) => row.direction === DIRECTION.PAYOUT)?.total ?? 0),
+  };
 }

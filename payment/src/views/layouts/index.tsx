@@ -1,3 +1,4 @@
+import type { MenuOverride } from "../../services/admin-menus.service";
 import type { Child } from "hono/jsx";
 import {
   DEFAULT_STYLE,
@@ -428,7 +429,7 @@ function Shell(props: {
   );
 }
 
-const ADMIN_NAV: NavGroup[] = [
+export const ADMIN_NAV: NavGroup[] = [
   {
     items: [{ href: "/admin", label: "主页", icon: "home", exact: true }],
   },
@@ -453,6 +454,12 @@ const ADMIN_NAV: NavGroup[] = [
         label: "权限管理",
         icon: "key",
         permission: "system.permission.view",
+      },
+      {
+        href: "/admin/menus",
+        label: "菜单管理",
+        icon: "menu",
+        permission: "system.menu.view",
       },
       {
         href: "/admin/settings",
@@ -528,13 +535,13 @@ const ADMIN_NAV: NavGroup[] = [
     items: [
       {
         href: "/admin/products",
-        label: "产品管理",
+        label: "主通道管理",
         icon: "package",
         permission: "product.manage.view",
       },
       {
         href: "/admin/channels",
-        label: "通道管理",
+        label: "子通道管理",
         icon: "route",
         permission: "channel.manage.view",
       },
@@ -584,19 +591,36 @@ const ADMIN_NAV: NavGroup[] = [
   },
 ];
 
+export const EDITABLE_ADMIN_MENU = ADMIN_NAV.flatMap((group) => group.items
+  .map((item, index) => ({ ...item, group: group.label, sort_order: index + 1 }))
+  .filter((item) => item.href !== "/admin" && item.href !== "/admin/menus"));
+
 export function AdminLayout(props: {
   title?: string;
   user?: AuthUser | null;
   permissions?: string[];
   path: string;
+  menuOverrides?: MenuOverride[];
   children: Child;
 }) {
+  const editable = new Set(EDITABLE_ADMIN_MENU.map((item) => item.href));
+  const overrides = new Map(props.menuOverrides?.map((item) => [item.href, item]));
+  const groups = ADMIN_NAV.map((group) => ({
+    ...group,
+    items: group.items.map((item, index) => ({
+      item,
+      index,
+      override: editable.has(item.href) ? overrides.get(item.href) : undefined,
+    })).filter(({ override }) => override?.enabled !== false)
+      .sort((a, b) => (a.override?.sort_order ?? a.index + 1) - (b.override?.sort_order ?? b.index + 1))
+      .map(({ item, override }) => ({ ...item, label: override?.label ?? item.label })),
+  }));
   return (
     <Shell
       title={props.title}
       user={props.user}
       permissions={props.permissions}
-      groups={ADMIN_NAV}
+      groups={groups}
       brand="管理后台"
       logoutPath="/admin/logout"
       profilePath="/admin/profile"

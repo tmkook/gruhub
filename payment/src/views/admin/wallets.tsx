@@ -121,7 +121,6 @@ export function WalletsPage(props: {
                 <th data-column="merchant">商户</th>
                 <th>币种</th>
                 <th data-column="balance" class="text-right">可用余额</th>
-                <th class="text-right">版本</th>
                 <th data-column="status">状态</th>
                 <th>更新时间</th>
                 <th class="text-right">操作</th>
@@ -129,7 +128,7 @@ export function WalletsPage(props: {
             </thead>
             <tbody>
               {props.wallets.length === 0 ? (
-                <EmptyRow colSpan={7} text="暂无钱包" />
+                <EmptyRow colSpan={6} text="暂无钱包" />
               ) : (
                 props.wallets.map((wallet) => (
                   <tr>
@@ -143,7 +142,6 @@ export function WalletsPage(props: {
                     <td data-column="balance" class="text-right tabular-nums">
                       {fmtAmount(wallet.balance)}
                     </td>
-                    <td class="text-right tabular-nums">{wallet.version}</td>
                     <td data-column="status">
                       <span
                         class={

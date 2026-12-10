@@ -1,6 +1,6 @@
-import type { merchant_apps, merchants } from "#database/schema";
+import type { Direction, merchant_apps, merchants } from "#database/schema";
 import type { WalletAvailableRow } from "../../services/wallets.service";
-import { fmtAmount, fmtTime } from "../shared/orders";
+import { DirectionTag, fmtAmount, fmtTime } from "../shared/orders";
 import {
   EmptyRow,
   ErrorAlert,
@@ -30,13 +30,14 @@ export function MerchantDetailPage(props: {
   wallets: MerchantWalletRow[];
   apps: Array<typeof merchant_apps.$inferSelect>;
   products: MerchantProductRow[];
-  productOptions: Array<{ id: number; code: string; name: string }>;
+  productOptions: Record<Direction, Array<{ id: number; code: string; name: string }>>;
   secret?: { app_id: string; app_key: string } | null;
   error?: string;
   notice?: string;
   canWrite?: boolean;
 }) {
   const { merchant } = props;
+  const directions = ["payin", "payout"] as const;
 
   return (
     <>
@@ -122,7 +123,7 @@ export function MerchantDetailPage(props: {
                     value={merchant.legal_entity_type}
                     options={[
                       { value: "company", label: "company" },
-                      { value: "studio", label: "studio" },
+                      { value: "personal", label: "personal" },
                       { value: "individual", label: "individual" },
                     ]}
                   />
@@ -163,53 +164,31 @@ export function MerchantDetailPage(props: {
             </div>
 
             <div class="card">
-              <header>
-                <h2>绑定产品</h2>
-                <p>为商户授权产品并配置计费费率。</p>
-              </header>
-              <section>
-                <form method="post" action={`/admin/merchants/${merchant.id}/products`}>
-                  <div class="form-grid">
-                    <SelectField
-                      label="产品"
-                      name="product_id"
-                      options={[
-                        { value: "", label: "请选择产品" },
-                        ...props.productOptions.map((product) => ({
-                          value: String(product.id),
-                          label: `${product.code} · ${product.name}`,
-                        })),
-                      ]}
-                    />
-                    <SelectField
-                      label="方向"
-                      name="direction"
-                      value="payin"
-                      options={[
-                        { value: "payin", label: "代收" },
-                        { value: "payout", label: "代付" },
-                      ]}
-                    />
-                    <TextField
-                      label="费率（bp）"
-                      name="fee_rate"
-                      type="number"
-                      value="100"
-                      required
-                    />
-                    <TextField
-                      label="固定费（分）"
-                      name="fee_fixed"
-                      type="number"
-                      value="0"
-                    />
-                  </div>
-                  <div class="mt-4 flex justify-end">
-                    <button type="submit" class="btn">
-                      绑定产品
-                    </button>
-                  </div>
-                </form>
+              <header><h2>授权主通道</h2><p>候选按方向和结算币种 {merchant.currency} 筛选。</p></header>
+              <section class="grid gap-4">
+                {directions.map((direction) => {
+                  const label = direction === "payin" ? "代收" : "代付";
+                  const candidates = props.productOptions[direction].filter((option) =>
+                    !props.products.some((binding) => binding.product_id === option.id && binding.direction === direction));
+                  return (
+                    <div>
+                      <h3 class="mb-2 font-medium">{label}</h3>
+                      {candidates.length ? (
+                        <form method="post" action={`/admin/merchants/${merchant.id}/products`}>
+                          <input type="hidden" name="direction" value={direction} />
+                          <div class="form-grid">
+                            <SelectField id={`merchant-channel-${direction}`} label={`${label}主通道`} name="product_id" required
+                              options={[{ value: "", label: "请选择主通道" }, ...candidates.map((product) => ({
+                                value: String(product.id), label: `${product.code} · ${product.name}`,
+                              }))]} />
+                            <MerchantRateFields />
+                          </div>
+                          <div class="mt-2 flex justify-end"><button type="submit" class="btn">授权{label}主通道</button></div>
+                        </form>
+                      ) : <p class="text-sm text-muted-foreground">暂无可授权的{label}主通道。</p>}
+                    </div>
+                  );
+                })}
               </section>
             </div>
           </div>
@@ -365,7 +344,7 @@ export function MerchantDetailPage(props: {
         <header>
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2>已授权产品</h2>
+              <h2>已授权主通道</h2>
               <p>商户费率以本表为准。</p>
             </div>
           </div>
@@ -375,7 +354,7 @@ export function MerchantDetailPage(props: {
             <table class="table data-table">
               <thead>
                 <tr>
-                  <th>产品</th>
+                  <th>主通道</th>
                   <th>方向</th>
                   <th class="text-right">费率(bp)</th>
                   <th class="text-right">固定费(分)</th>
@@ -385,14 +364,14 @@ export function MerchantDetailPage(props: {
               </thead>
               <tbody>
                 {props.products.length === 0 ? (
-                  <EmptyRow colSpan={6} text="暂无授权产品" />
+                  <EmptyRow colSpan={6} text="暂无授权主通道" />
                 ) : (
                   props.products.map((product) => (
                     <tr>
                       <td class="font-medium">
                         {product.code ?? "-"} · {product.name ?? "-"}
                       </td>
-                      <td>{product.direction === "payin" ? "代收" : "代付"}</td>
+                      <td><DirectionTag direction={product.direction} /></td>
                       <td class="text-right tabular-nums">{product.fee_rate}</td>
                       <td class="text-right tabular-nums">{product.fee_fixed}</td>
                       <td>
@@ -408,10 +387,11 @@ export function MerchantDetailPage(props: {
                         </span>
                       </td>
                       <td class="text-right">
-                        {props.canWrite && product.enabled ? (
+                        {props.canWrite ? (
                           <RowActions
                             id={`merchant-product-${product.id}`}
                             items={[
+                              { label: "编辑费率", dialog: `merchant-product-edit-${product.id}` },
                               {
                                 label: "解绑",
                                 action: `/admin/merchants/${merchant.id}/products/${product.id}/delete`,
@@ -469,6 +449,22 @@ export function MerchantDetailPage(props: {
           ))}
         </>
       ) : null}
+      {props.canWrite && props.products.map((binding) => (
+        <FormDialog id={`merchant-product-edit-${binding.id}`}
+          label={`编辑${binding.direction === "payin" ? "代收" : "代付"}费率 · ${binding.name ?? binding.code ?? binding.product_id}`}
+          action={`/admin/merchants/${merchant.id}/products/${binding.id}/rates`}>
+          <MerchantRateFields binding={binding} />
+        </FormDialog>
+      ))}
+    </>
+  );
+}
+
+function MerchantRateFields(props: { binding?: MerchantProductRow }) {
+  return (
+    <>
+      <TextField label="费率（bp）" name="fee_rate" type="number" value={String(props.binding?.fee_rate ?? 100)} required />
+      <TextField label="固定费（分）" name="fee_fixed" type="number" value={String(props.binding?.fee_fixed ?? 0)} required />
     </>
   );
 }

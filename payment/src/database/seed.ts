@@ -7,7 +7,6 @@ import {
   gateways,
   merchant_apps,
   merchant_products,
-  merchant_wallets,
   merchants,
   payment_interfaces,
   permissions,
@@ -39,6 +38,7 @@ const DEMO_MERCHANT = {
   legal_idcard: "110101199001011234",
   legal_address: "示例市示例区示例路 1 号",
   legal_entity_type: "company",
+  currency: "USD",
   contract_agreed: true,
   enabled: true,
 } as const;
@@ -156,7 +156,6 @@ async function main() {
   await ensureChannelGateway(channel.id, gatewayA.id, 1, 10);
   await ensureChannelGateway(channel.id, gatewayB.id, 2, 1);
   await ensureChannelGateway(channel.id, payoutGateway.id, 1, 1);
-  await ensureWallet(merchant.id, "USD");
   await ensureSettings();
   await ensureRbac();
   await ensurePaymentInterfaces();
@@ -353,19 +352,6 @@ main()
     await client.end();
     process.exit(1);
   });
-
-/** 商户钱包：每个币种一条，初始余额 0 */
-async function ensureWallet(merchantId: number, currency: string) {
-  const [created] = await db
-    .insert(merchant_wallets)
-    .values({ merchant_id: merchantId, currency, balance: 0, enabled: true })
-    .onConflictDoUpdate({
-      target: [merchant_wallets.merchant_id, merchant_wallets.currency],
-      set: { enabled: true },
-    })
-    .returning();
-  return created!;
-}
 
 /** 后台账号：管理员 + 演示商户，幂等（已存在则同步角色与绑定） */
 async function ensureUsers(merchantId: number) {

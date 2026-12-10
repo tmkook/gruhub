@@ -19,6 +19,7 @@ import { ProfilePage } from "../../views/shared/profile";
 import { PasswordPage } from "../../views/shared/password";
 import { PreferencesPage } from "../../views/shared/preferences";
 import { SecurityPage, type TotpSetup } from "../../views/shared/security";
+import { adminMenusService } from "../../services/admin-menus.service";
 import { AdminLayout } from "../../views/layouts";
 import { passwordSchema, firstIssue } from "./admin.schema";
 import { errorMessage, errorRedirect, formValues, noticeRedirect } from "./admin.utils";
@@ -177,7 +178,7 @@ adminRouter.post("/logout", async (c) => {
 adminRouter.use("*", requireAuth("/admin/login"), requireStaff());
 adminRouter.use(
   "*",
-  jsxRenderer(({ children, title, user }, c) => {
+  jsxRenderer(async ({ children, title, user }, c) => {
     c.header("Cache-Control", "no-store");
     const url = new URL(c.req.url);
     return (
@@ -185,6 +186,7 @@ adminRouter.use(
         title={title}
         user={user}
         permissions={c.get("permissions") ?? []}
+        menuOverrides={await adminMenusService.list()}
         path={url.pathname + url.search}
       >
         {children}

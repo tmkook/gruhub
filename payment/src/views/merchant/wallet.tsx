@@ -1,10 +1,10 @@
-import { merchant_wallet_ledgers } from "#database/schema";
+import { merchant_ledgers } from "#database/schema";
 import type { WalletAvailableRow } from "../../services/wallets.service";
 import { fmtAmount, fmtTime } from "../shared/orders";
 import { EmptyRow, ListHeader, PageToolbar, StatCard, TableWrap } from "../shared/ui";
 
 export type WalletRow = WalletAvailableRow;
-export type LedgerRow = typeof merchant_wallet_ledgers.$inferSelect;
+export type LedgerRow = typeof merchant_ledgers.$inferSelect;
 
 const EVENT_TYPE_LABEL: Record<string, string> = {
   deposit: "充值",

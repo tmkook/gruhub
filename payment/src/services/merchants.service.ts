@@ -3,7 +3,6 @@ import { db } from "#database";
 import {
   merchant_apps,
   merchant_products,
-  merchant_wallets,
   merchants,
   products,
   user,
@@ -11,6 +10,7 @@ import {
 import type { LegalEntityType } from "#database/schema";
 import { generateAppId, generateAppKey } from "#library/random-ids";
 import { auth } from "../auth";
+import { catalogService } from "./catalog.service";
 
 export interface CreateMerchantInput {
   username: string;
@@ -23,6 +23,7 @@ export interface CreateMerchantInput {
   legal_idcard: string;
   legal_address: string;
   legal_entity_type: LegalEntityType;
+  currency: string;
   legal_license?: string;
   legal_idcard_photo?: string;
   legal_license_photo?: string;
@@ -64,7 +65,7 @@ export interface AppRow {
 
 export const merchantsService = {
   /**
-   * 新建商户：创建登录账号（邮箱 = 法人邮箱）+ 默认应用 + USD 钱包。
+   * 新建商户：创建登录账号（邮箱 = 法人邮箱）+ 默认应用。
    * 商户后台登录使用 Better Auth 账号，与 merchants 记录通过 merchant_id 绑定。
    */
   async create(input: CreateMerchantInput) {
@@ -110,16 +111,6 @@ export const merchantsService = {
           app_name: "default",
           enabled: true,
         });
-
-        await tx
-          .insert(merchant_wallets)
-          .values({
-            merchant_id: merchant.id,
-            currency: "USD",
-            balance: 0,
-            enabled: true,
-          })
-          .onConflictDoNothing();
 
         await tx
           .update(user)
@@ -437,6 +428,10 @@ export const merchantsService = {
     fee_fixed: number;
     enabled: boolean;
   }) {
+    const merchant = await this.findById(input.merchant_id);
+    if (!merchant || merchant.deleted_at) throw new MerchantNotFoundError(input.merchant_id);
+    const [product] = await catalogService.listRoutableProducts(merchant.currency, input.direction, input.product_id);
+    if (!product) throw new Error("主通道没有该方向和商户结算币种的可用网关");
     const [created] = await db
       .insert(merchant_products)
       .values({
@@ -465,11 +460,20 @@ export const merchantsService = {
     return created!;
   },
 
-  async unbindProduct(id: number) {
-    await db
-      .update(merchant_products)
+  async updateProductRates(merchantId: number, id: number, rates: { fee_rate: number; fee_fixed: number }) {
+    const [binding] = await db.update(merchant_products)
+      .set({ ...rates, updated_at: new Date() })
+      .where(and(eq(merchant_products.merchant_id, merchantId), eq(merchant_products.id, id), isNull(merchant_products.deleted_at)))
+      .returning({ id: merchant_products.id });
+    return Boolean(binding);
+  },
+
+  async unbindProduct(merchantId: number, id: number) {
+    const [binding] = await db.update(merchant_products)
       .set({ enabled: false, deleted_at: new Date(), updated_at: new Date() })
-      .where(eq(merchant_products.id, id));
+      .where(and(eq(merchant_products.merchant_id, merchantId), eq(merchant_products.id, id), isNull(merchant_products.deleted_at)))
+      .returning({ id: merchant_products.id });
+    return Boolean(binding);
   },
 
   async listProducts(merchantId: number) {
@@ -492,7 +496,7 @@ export const merchantsService = {
           isNull(merchant_products.deleted_at),
         ),
       )
-      .orderBy(desc(merchant_products.id));
+      .orderBy(merchant_products.direction, desc(merchant_products.id));
   },
 };
 

@@ -62,7 +62,7 @@ catalogRouter.get(
         trash: filters.trash,
         enabled: parseBool(filters.enabled),
       }),
-      catalogService.listChannels(),
+      catalogService.listChannels({ enabled: true }),
     ]);
     return c.render(
       <ProductsPage
@@ -73,7 +73,7 @@ catalogRouter.get(
         notice={c.req.query("notice")}
         canWrite={hasPermission(c, "product.manage.write")}
       />,
-      { title: "产品管理", user: c.get("user") },
+      { title: "主通道管理", user: c.get("user") },
     );
   },
 );
@@ -158,8 +158,8 @@ catalogRouter.post(
       );
     }
     try {
-      await catalogService.bindChannel({ product_id: id, ...parsed.data, enabled: true });
-      return c.redirect(noticeRedirect("/admin/products", "通道已绑定"), 303);
+      await catalogService.bindChannel({ product_id: id, ...parsed.data });
+      return c.redirect(noticeRedirect("/admin/products", "子通道关联已保存"), 303);
     } catch (err) {
       return c.redirect(errorRedirect("/admin/products", errorMessage(err)), 303);
     }
@@ -213,7 +213,7 @@ catalogRouter.get(
         notice={c.req.query("notice")}
         canWrite={hasPermission(c, "channel.manage.write")}
       />,
-      { title: "通道管理", user: c.get("user") },
+      { title: "子通道管理", user: c.get("user") },
     );
   },
 );
@@ -299,17 +299,19 @@ catalogRouter.post(
     }
     try {
       const { allowed_amount: rawAllowed, ...rest } = parsed.data;
-      const allowedAmount = rawAllowed
-        .split(/[\s,，]+/)
-        .map((value) => Number(value))
-        .filter((value) => Number.isInteger(value) && value > 0);
+      const allowedAmount = rawAllowed.trim() ? rawAllowed.trim().split(/[\s,，]+/).map(Number) : [];
+      if (allowedAmount.some((amount) => !Number.isInteger(amount) || amount <= 0 || amount > 2_147_483_647)) {
+        return c.redirect(errorRedirect("/admin/channels", "指定金额必须为有效的正整数（分）"), 303);
+      }
+      if (allowedAmount.length === 0 && rest.max_amount > 0 && rest.min_amount > rest.max_amount) {
+        return c.redirect(errorRedirect("/admin/channels", "最小金额不能超过最大金额"), 303);
+      }
       await catalogService.bindGateway({
         channel_id: id,
         ...rest,
-        allowed_amount: allowedAmount.length > 0 ? allowedAmount : null,
-        enabled: true,
+        allowed_amount: allowedAmount.length ? [...new Set(allowedAmount)] : null,
       });
-      return c.redirect(noticeRedirect("/admin/channels", "网关已绑定"), 303);
+      return c.redirect(noticeRedirect("/admin/channels", "网关关联已保存"), 303);
     } catch (err) {
       return c.redirect(errorRedirect("/admin/channels", errorMessage(err)), 303);
     }

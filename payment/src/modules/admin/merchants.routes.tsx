@@ -22,6 +22,7 @@ import {
   appCreateSchema,
   appUpdateSchema,
   bindMerchantProductSchema,
+  merchantProductRatesSchema,
   firstIssue,
   merchantCreateSchema,
   merchantUpdateSchema,
@@ -44,11 +45,12 @@ export const merchantsRouter = new Hono<AuthContext>();
 async function loadMerchantDetail(id: number) {
   const merchant = await merchantsService.findById(id);
   if (!merchant) return null;
-  const [wallets, apps, products, productOptions] = await Promise.all([
+  const [wallets, apps, products, payinOptions, payoutOptions] = await Promise.all([
     walletsService.availableBalances(id),
     merchantsService.listApps(id),
     merchantsService.listProducts(id),
-    catalogService.listProducts(),
+    catalogService.listRoutableProducts(merchant.currency, "payin"),
+    catalogService.listRoutableProducts(merchant.currency, "payout"),
   ]);
   return {
     merchant,
@@ -58,7 +60,7 @@ async function loadMerchantDetail(id: number) {
     })),
     apps,
     products,
-    productOptions,
+    productOptions: { payin: payinOptions, payout: payoutOptions },
   };
 }
 
@@ -339,7 +341,7 @@ merchantsRouter.post(
     try {
       await merchantsService.bindProduct({ merchant_id: id, ...parsed.data, enabled: true });
       return c.redirect(
-        noticeRedirect(`/admin/merchants/${id}`, "产品已绑定"),
+        noticeRedirect(`/admin/merchants/${id}`, "主通道已授权"),
         303,
       );
     } catch (err) {
@@ -352,13 +354,32 @@ merchantsRouter.post(
 );
 
 merchantsRouter.post(
+  "/merchants/:id/products/:pid/rates",
+  requirePermission("merchant.manage.write"),
+  async (c) => {
+    const merchantId = parseId(c.req.param("id"));
+    const bindingId = parseId(c.req.param("pid"));
+    const target = `/admin/merchants/${merchantId ?? ""}`;
+    const parsed = merchantProductRatesSchema.safeParse(formValues(await c.req.parseBody()));
+    if (!parsed.success) return c.redirect(errorRedirect(target, firstIssue(parsed.error)), 303);
+    if (!merchantId || !bindingId || !(await merchantsService.updateProductRates(merchantId, bindingId, parsed.data))) {
+      return c.redirect(errorRedirect(target, "授权不存在"), 303);
+    }
+    return c.redirect(noticeRedirect(target, "授权费率已更新"), 303);
+  },
+);
+
+merchantsRouter.post(
   "/merchants/:id/products/:pid/delete",
   requirePermission("merchant.manage.write"),
   async (c) => {
     const id = Number(c.req.param("id"));
-    await merchantsService.unbindProduct(Number(c.req.param("pid")));
+    const bindingId = parseId(c.req.param("pid"));
+    if (!Number.isInteger(id) || !bindingId || !(await merchantsService.unbindProduct(id, bindingId))) {
+      return c.redirect(errorRedirect(`/admin/merchants/${id}`, "授权不存在"), 303);
+    }
     return c.redirect(
-      noticeRedirect(`/admin/merchants/${id}`, "产品已解绑"),
+      noticeRedirect(`/admin/merchants/${id}`, "主通道已解绑"),
       303,
     );
   },
@@ -623,7 +644,7 @@ async function changeWalletById(
   }
   try {
     await walletsService.changeBalance({
-      merchant_id: wallet.merchant_id,
+      merchant_id: wallet.id,
       currency: wallet.currency,
       amount: parsed.data.amount,
       event_type: eventType,

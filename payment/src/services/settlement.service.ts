@@ -1,15 +1,6 @@
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "#database";
-import {
-  merchant_wallet_ledgers,
-  merchant_wallets,
-  orders,
-} from "#database/schema";
-
-/** 结算互斥锁名（PostgreSQL 会话级咨询锁） */
-const LOCK_NAME = "gateway:settlement";
-
-const SETTLABLE_PAY_STATUS = ["paid", "refunded", "reversed"] as const;
+import { merchant_ledgers, merchants, orders } from "#database/schema";
 
 export interface SettlementOptions {
   batchSize?: number;
@@ -33,253 +24,75 @@ export interface SettlementResult {
   wallets: SettlementWalletResult[];
 }
 
-/**
- * 批量结算：
- * 1. 获取咨询锁，避免多机重复执行
- * 2. FOR UPDATE SKIP LOCKED 抢占 pending 订单
- * 3. 按 merchant + currency 聚合 settlement_amount
- * 4. 更新钱包 + 写流水
- */
+const ready = and(
+  eq(orders.pay_status, "paid"),
+  eq(orders.settlement_status, "processing"),
+  isNull(orders.deleted_at),
+);
+
 export const settlementService = {
-  async execute(options: SettlementOptions = {}): Promise<SettlementResult> {
-    const batchSize = options.batchSize ?? 5000;
-    const dryRun = options.dryRun ?? false;
-
-    const acquired = await tryAcquireLock();
-    if (!acquired) {
-      return {
-        acquired: false,
-        dryRun,
-        processed_orders: 0,
-        failed_orders: 0,
-        wallets: [],
-      };
-    }
-
-    try {
-      return await db.transaction(async (tx) => {
-        const pending = await tx
-          .select({
-            id: orders.id,
-            merchant_id: orders.merchant_id,
-            currency: orders.currency,
-            direction: orders.direction,
-            settlement_amount: orders.settlement_amount,
-          })
-          .from(orders)
-          .where(
-            and(
-              eq(orders.settlement_status, "pending"),
-              inArray(orders.pay_status, SETTLABLE_PAY_STATUS),
-              isNull(orders.deleted_at),
-            ),
-          )
-          .orderBy(asc(orders.id))
-          .limit(batchSize)
-          .for("update", { skipLocked: true });
-
-        if (pending.length === 0) {
+  async retry(id: number) {
+    const [updated] = await db.update(orders)
+      .set({ settlement_status: "processing", updated_at: new Date() })
+      .where(and(
+        eq(orders.id, id), eq(orders.pay_status, "paid"), eq(orders.settlement_status, "failed"), isNull(orders.deleted_at),
+      )).returning({ id: orders.id });
+    return Boolean(updated);
+  },
+  async execute({ batchSize = 5000, dryRun = false }: SettlementOptions = {}): Promise<SettlementResult> {
+    const candidates = await db.selectDistinct({ id: orders.merchant_id }).from(orders).where(ready);
+    const result: SettlementResult = {
+      acquired: true, dryRun, processed_orders: 0, failed_orders: 0, wallets: [],
+    };
+    const errors: unknown[] = [];
+    for (const candidate of candidates) {
+      try {
+        const group = await db.transaction(async (tx) => {
+          const [merchant] = await tx.select().from(merchants)
+            .where(and(eq(merchants.id, candidate.id), isNull(merchants.deleted_at))).for("update", { skipLocked: true });
+          if (!merchant) return;
+          const batch = await tx.select().from(orders).where(and(ready, eq(orders.merchant_id, merchant.id)))
+            .orderBy(asc(orders.id)).limit(batchSize).for("update");
+          if (!batch.length) return;
+          let balance = merchant.balance;
+          const entries = batch.map((order) => {
+            const change = order.direction === "payin" ? order.settlement_amount : -order.settlement_amount;
+            const before = balance;
+            balance += change;
+            return {
+              merchant_id: merchant.id, order_id: order.id, event_type: "settlement" as const,
+              event_amount: change, balance_before: before, balance_after: balance, remark: order.order_no,
+            };
+          });
+          const failed = balance < 0 || batch.some((order) => order.currency !== merchant.currency);
+          if (!dryRun) {
+            const now = new Date();
+            if (!failed) {
+              await tx.insert(merchant_ledgers).values(entries);
+              await tx.update(merchants).set({ balance, updated_at: now }).where(eq(merchants.id, merchant.id));
+            }
+            await tx.update(orders).set({
+              settlement_status: failed ? "failed" : "success",
+              settlement_at: failed ? null : now,
+              updated_at: now,
+            }).where(inArray(orders.id, batch.map((order) => order.id)));
+          }
           return {
-            acquired: true,
-            dryRun,
-            processed_orders: 0,
-            failed_orders: 0,
-            wallets: [],
+            merchant_id: merchant.id, currency: merchant.currency, orders: batch.length,
+            net_amount: balance - merchant.balance, failed,
+            balance_after: failed ? merchant.balance : balance,
           };
-        }
-
-        if (!dryRun) {
-          await tx
-            .update(orders)
-            .set({
-              settlement_status: "success",
-              settlement_at: new Date(),
-              updated_at: new Date(),
-            })
-            .where(
-              inArray(
-                orders.id,
-                pending.map((order) => order.id),
-              ),
-            );
-        }
-
-        const groups = aggregate(pending);
-        const wallets: SettlementWalletResult[] = [];
-        let failedOrders = 0;
-
-        for (const group of groups.values()) {
-          if (dryRun) {
-            wallets.push({
-              merchant_id: group.merchant_id,
-              currency: group.currency,
-              orders: group.orders,
-              net_amount: group.net_amount,
-            });
-            continue;
-          }
-
-          // 代付结算可能扣减余额；余额不足时该商户本批订单标记失败，不影响其他商户
-          const [wallet] = await tx
-            .select()
-            .from(merchant_wallets)
-            .where(
-              and(
-                eq(merchant_wallets.merchant_id, group.merchant_id),
-                eq(merchant_wallets.currency, group.currency),
-              ),
-            )
-            .for("update")
-            .limit(1);
-
-          const balanceBefore = wallet?.balance ?? 0;
-          if (!wallet && group.net_amount < 0) {
-            await markGroupFailed(tx, group.ids);
-            failedOrders += group.ids.length;
-            wallets.push({
-              merchant_id: group.merchant_id,
-              currency: group.currency,
-              orders: group.orders,
-              net_amount: group.net_amount,
-              failed: true,
-            });
-            continue;
-          }
-          if (balanceBefore + group.net_amount < 0) {
-            await markGroupFailed(tx, group.ids);
-            failedOrders += group.ids.length;
-            wallets.push({
-              merchant_id: group.merchant_id,
-              currency: group.currency,
-              orders: group.orders,
-              net_amount: group.net_amount,
-              failed: true,
-            });
-            continue;
-          }
-
-          const [updatedWallet] = await tx
-            .insert(merchant_wallets)
-            .values({
-              merchant_id: group.merchant_id,
-              currency: group.currency,
-              balance: group.net_amount,
-              version: 1,
-              enabled: true,
-            })
-            .onConflictDoUpdate({
-              target: [merchant_wallets.merchant_id, merchant_wallets.currency],
-              set: {
-                balance: sql`${merchant_wallets.balance} + ${group.net_amount}`,
-                version: sql`${merchant_wallets.version} + 1`,
-                updated_at: new Date(),
-              },
-            })
-            .returning();
-
-          const balanceAfter = updatedWallet!.balance;
-          const actualBefore = balanceAfter - group.net_amount;
-
-          await tx.insert(merchant_wallet_ledgers).values({
-            merchant_id: group.merchant_id,
-            merchant_wallet_id: updatedWallet!.id,
-            event_type: "settlement",
-            event_amount: group.net_amount,
-            balance_before: actualBefore,
-            balance_after: balanceAfter,
-            wallet_version: updatedWallet!.version,
-            remark: `批量结算 ${group.orders} 笔`,
-          });
-
-          wallets.push({
-            merchant_id: group.merchant_id,
-            currency: group.currency,
-            orders: group.orders,
-            net_amount: group.net_amount,
-            balance_after: balanceAfter,
-          });
-        }
-
-        return {
-          acquired: true,
-          dryRun,
-          processed_orders: pending.length,
-          failed_orders: failedOrders,
-          wallets,
-        };
-      });
-    } finally {
-      await releaseLock();
+        });
+        if (!group) continue;
+        result.wallets.push(group);
+        result.processed_orders += group.orders;
+        if (group.failed) result.failed_orders += group.orders;
+      } catch (error) {
+        console.error("[settlement] 商户结算事务失败，订单保留待结算", candidate.id, error);
+        errors.push(error);
+      }
     }
+    if (errors.length) throw new AggregateError(errors, "部分商户结算失败");
+    return result;
   },
 };
-
-async function markGroupFailed(
-  tx: Tx,
-  ids: number[],
-): Promise<void> {
-  await tx
-    .update(orders)
-    .set({
-      settlement_status: "failed",
-      settlement_at: null,
-      updated_at: new Date(),
-    })
-    .where(inArray(orders.id, ids));
-}
-
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-type PendingOrder = {
-  id: number;
-  merchant_id: number;
-  currency: string;
-  direction: string;
-  settlement_amount: number;
-};
-
-function aggregate(pending: PendingOrder[]) {
-  const groups = new Map<
-    string,
-    {
-      merchant_id: number;
-      currency: string;
-      orders: number;
-      net_amount: number;
-      ids: number[];
-    }
-  >();
-
-  for (const order of pending) {
-    const key = `${order.merchant_id}:${order.currency}`;
-    const current =
-      groups.get(key) ??
-      {
-        merchant_id: order.merchant_id,
-        currency: order.currency,
-        orders: 0,
-        net_amount: 0,
-        ids: [],
-      };
-
-    // 代收取正，代付取负；冲正/退款的 settlement_amount 已由订单层取反
-    const sign = order.direction === "payin" ? 1 : -1;
-    current.orders += 1;
-    current.net_amount += sign * order.settlement_amount;
-    current.ids.push(order.id);
-    groups.set(key, current);
-  }
-
-  return groups;
-}
-
-async function tryAcquireLock(): Promise<boolean> {
-  const rows = await db.execute<{ locked: boolean }>(
-    sql`select pg_try_advisory_lock(hashtext(${LOCK_NAME})) as locked`,
-  );
-  return Boolean(rows[0]?.locked);
-}
-
-async function releaseLock(): Promise<void> {
-  await db.execute(sql`select pg_advisory_unlock(hashtext(${LOCK_NAME}))`);
-}

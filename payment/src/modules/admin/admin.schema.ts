@@ -5,6 +5,7 @@ const enabledField = z
   .transform((value) => value === "true");
 
 export const merchantCreateSchema = z.object({
+  currency: z.string().regex(/^[A-Z]{3}$/).default("USD"),
   username: z.string().min(3).max(64),
   password: z.string().min(8).max(72),
   full_name: z.string().min(1).max(128),
@@ -14,7 +15,7 @@ export const merchantCreateSchema = z.object({
   legal_email: z.email(),
   legal_idcard: z.string().min(6).max(255),
   legal_address: z.string().min(1).max(255),
-  legal_entity_type: z.enum(["company", "studio", "individual"]),
+  legal_entity_type: z.enum(["company", "individual", "personal"]),
   legal_license: z.string().max(128).optional().default(""),
   legal_idcard_photo: z.string().max(512).optional().default(""),
   legal_license_photo: z.string().max(512).optional().default(""),
@@ -30,7 +31,7 @@ export const merchantUpdateSchema = z.object({
   legal_email: z.email(),
   legal_idcard: z.string().min(6).max(255),
   legal_address: z.string().min(1).max(255),
-  legal_entity_type: z.enum(["company", "studio", "individual"]),
+  legal_entity_type: z.enum(["company", "individual", "personal"]),
   legal_license: z.string().max(128).optional().default(""),
   legal_idcard_photo: z.string().max(512).optional().default(""),
   legal_license_photo: z.string().max(512).optional().default(""),
@@ -152,10 +153,12 @@ export const productUpdateSchema = z.object({
 });
 
 export const bindChannelSchema = z.object({
+  direction: z.enum(["payin", "payout"]),
   channel_id: z.coerce.number().int().positive(),
   strategy: z.enum(["quality", "speed", "fee", "idle", "even"]),
   priority: z.coerce.number().int().min(1),
   weight: z.coerce.number().int().min(1),
+  enabled: enabledField.default(true),
 });
 
 export const channelCreateSchema = z.object({
@@ -168,12 +171,14 @@ export const channelUpdateSchema = channelCreateSchema.extend({
 });
 
 export const bindGatewaySchema = z.object({
+  direction: z.enum(["payin", "payout"]),
   gateway_id: z.coerce.number().int().positive(),
   min_amount: z.coerce.number().int().min(0),
   max_amount: z.coerce.number().int().min(0),
   allowed_amount: z.string().max(512).optional().default(""),
   priority: z.coerce.number().int().min(1),
   weight: z.coerce.number().int().min(1),
+  enabled: enabledField.default(true),
 });
 
 export const interfaceCreateSchema = z.object({
@@ -188,11 +193,14 @@ export const interfaceUpdateSchema = z.object({
   enabled: enabledField,
 });
 
-export const bindMerchantProductSchema = z.object({
-  product_id: z.coerce.number().int().positive(),
-  direction: z.enum(["payin", "payout"]),
+export const merchantProductRatesSchema = z.object({
   fee_rate: z.coerce.number().int().min(0),
   fee_fixed: z.coerce.number().int().min(0),
+});
+
+export const bindMerchantProductSchema = merchantProductRatesSchema.extend({
+  product_id: z.coerce.number().int().positive(),
+  direction: z.enum(["payin", "payout"]),
 });
 
 /** 表单校验失败时取第一条错误，用于页面提示 */

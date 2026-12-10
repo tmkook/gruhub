@@ -52,7 +52,7 @@ export const cleanupService = {
         delete from order_request_logs
         where id in (
           select id from order_request_logs
-          where created_at < ${cutoff.toISOString()}::timestamptz
+          where deleted_at < ${cutoff.toISOString()}::timestamptz
           limit ${size}
         )
         returning id
@@ -65,9 +65,9 @@ export const cleanupService = {
         delete from orders
         where id in (
           select id from orders
-          where created_at < ${cutoff.toISOString()}::timestamptz
+          where deleted_at < ${cutoff.toISOString()}::timestamptz
             and (
-              pay_status in ('failed', 'returned', 'expired')
+              pay_status in ('failed', 'closed', 'reversed')
               or settlement_status = 'success'
             )
           limit ${size}
@@ -105,10 +105,10 @@ export const cleanupService = {
 
       const ledgers = await deleteInBatches(
         sql`
-        delete from merchant_wallet_ledgers
+        delete from merchant_ledgers
         where id in (
-          select id from merchant_wallet_ledgers
-          where created_at < ${cutoff.toISOString()}::timestamptz
+          select id from merchant_ledgers
+          where deleted_at < ${cutoff.toISOString()}::timestamptz
           limit ${size}
         )
         returning id

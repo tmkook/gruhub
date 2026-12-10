@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
   channel_gateways,
@@ -8,7 +8,7 @@ import {
   product_channels,
   products,
 } from "#database/schema";
-import type { RoutingStrategy } from "#database/schema";
+import type { Direction, RoutingStrategy } from "#database/schema";
 
 export class CatalogError extends Error {
   constructor(message: string) {
@@ -44,6 +44,7 @@ export interface ChannelGatewayBinding {
   name: string;
   direction: string;
   currency: string;
+  gateway_enabled: boolean;
   min_amount: number;
   max_amount: number;
   allowed_amount: number[] | null;
@@ -92,7 +93,40 @@ function dayEnd(value: string): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
+function activeGatewayRoutes() {
+  return db.select({ id: gateways.id })
+    .from(channel_gateways)
+    .innerJoin(gateways, eq(gateways.id, channel_gateways.gateway_id));
+}
+
+function activeGatewayConditions(direction?: Direction, currency?: string) {
+  return and(
+    eq(channel_gateways.enabled, true),
+    isNull(channel_gateways.deleted_at),
+    eq(gateways.enabled, true),
+    isNull(gateways.deleted_at),
+    direction ? eq(gateways.direction, direction) : undefined,
+    currency ? eq(gateways.currency, currency) : undefined,
+  );
+}
+
 export const catalogService = {
+  async listRoutableProducts(currency: string, direction: Direction, productId?: number) {
+    const routes = activeGatewayRoutes()
+      .innerJoin(channels, eq(channels.id, channel_gateways.channel_id))
+      .innerJoin(product_channels, eq(product_channels.channel_id, channels.id))
+      .where(and(
+        eq(product_channels.product_id, products.id),
+        eq(product_channels.enabled, true), isNull(product_channels.deleted_at),
+        eq(channels.enabled, true), isNull(channels.deleted_at),
+        activeGatewayConditions(direction, currency),
+      ));
+    return db.select({ id: products.id, code: products.code, name: products.name })
+      .from(products)
+      .where(and(eq(products.enabled, true), isNull(products.deleted_at), exists(routes),
+        productId === undefined ? undefined : eq(products.id, productId)))
+      .orderBy(asc(products.code));
+  },
   async listProducts(
     filter: CatalogListFilter = {},
   ): Promise<ProductRow[]> {
@@ -130,8 +164,8 @@ export const catalogService = {
         enabled: products.enabled,
         created_at: products.created_at,
         channel_count: sql<number>`(
-          select count(*) from product_channels pc
-          where pc.product_id = ${products.id} and pc.deleted_at is null
+          select count(*) from ${product_channels} pc
+          where pc.main_channel_id = ${products.id} and pc.deleted_at is null
         )`,
       })
       .from(products)
@@ -228,11 +262,23 @@ export const catalogService = {
   async bindChannel(input: {
     product_id: number;
     channel_id: number;
+    direction: Direction;
     strategy: RoutingStrategy;
     priority: number;
     weight: number;
     enabled: boolean;
   }) {
+    const [product] = await db.select({ id: products.id }).from(products)
+      .where(and(eq(products.id, input.product_id), isNull(products.deleted_at)));
+    if (!product) throw new CatalogError("主通道不存在");
+    const [channel] = await db.select({ id: channels.id }).from(channels)
+      .where(and(
+        eq(channels.id, input.channel_id), eq(channels.enabled, true), isNull(channels.deleted_at),
+        exists(activeGatewayRoutes().where(and(
+          eq(channel_gateways.channel_id, channels.id), activeGatewayConditions(input.direction),
+        ))),
+      ));
+    if (!channel) throw new CatalogError("子通道没有该方向的可用网关");
     const [created] = await db
       .insert(product_channels)
       .values({
@@ -306,8 +352,8 @@ export const catalogService = {
         enabled: channels.enabled,
         created_at: channels.created_at,
         gateway_count: sql<number>`(
-          select count(*) from channel_gateways cg
-          where cg.channel_id = ${channels.id} and cg.deleted_at is null
+          select count(*) from ${channel_gateways} cg
+          where cg.sub_channel_id = ${channels.id} and cg.deleted_at is null
         )`,
       })
       .from(channels)
@@ -326,6 +372,7 @@ export const catalogService = {
               name: gateways.name,
               direction: gateways.direction,
               currency: gateways.currency,
+              gateway_enabled: gateways.enabled,
               min_amount: channel_gateways.min_amount,
               max_amount: channel_gateways.max_amount,
               allowed_amount: channel_gateways.allowed_amount,
@@ -339,6 +386,7 @@ export const catalogService = {
               and(
                 inArray(channel_gateways.channel_id, channelIds),
                 isNull(channel_gateways.deleted_at),
+                isNull(gateways.deleted_at),
               ),
             )
             .orderBy(asc(channel_gateways.priority), asc(channel_gateways.id));
@@ -401,6 +449,7 @@ export const catalogService = {
   async bindGateway(input: {
     channel_id: number;
     gateway_id: number;
+    direction: Direction;
     min_amount: number;
     max_amount: number;
     allowed_amount: number[] | null;
@@ -408,6 +457,14 @@ export const catalogService = {
     weight: number;
     enabled: boolean;
   }) {
+    const [channel] = await db.select({ id: channels.id }).from(channels)
+      .where(and(eq(channels.id, input.channel_id), isNull(channels.deleted_at)));
+    if (!channel) throw new CatalogError("子通道不存在");
+    const [gateway] = await db.select({ id: gateways.id }).from(gateways).where(and(
+      eq(gateways.id, input.gateway_id), eq(gateways.direction, input.direction),
+      eq(gateways.enabled, true), isNull(gateways.deleted_at),
+    ));
+    if (!gateway) throw new CatalogError("网关方向不匹配或已停用");
     const [created] = await db
       .insert(channel_gateways)
       .values({

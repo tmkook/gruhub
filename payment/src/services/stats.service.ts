@@ -116,33 +116,33 @@ async function queryLeafRows(start: Date, end: Date): Promise<LeafRow[]> {
   const rows = await db.execute(sql`
     select
       merchant_id,
-      product_id,
-      channel_id,
+      main_channel_id as product_id,
+      sub_channel_id as channel_id,
       gateway_id,
       currency,
       direction,
       count(*)::int as order_count,
       count(*) filter (where pay_status = 'paid')::int as success_count,
       count(*) filter (
-        where pay_status in ('failed', 'returned', 'expired', 'reversed')
+        where pay_status in ('failed', 'returned', 'closed', 'reversed')
       )::int as failed_count,
       coalesce(sum(amount) filter (where pay_status = 'paid'), 0)::int as success_amount,
       coalesce(sum(amount) filter (
-        where pay_status in ('failed', 'returned', 'expired', 'reversed')
+        where pay_status in ('failed', 'returned', 'closed', 'reversed')
       ), 0)::int as failed_amount,
       coalesce(sum(fee_amount) filter (where pay_status = 'paid'), 0)::int as success_fee_amount,
       coalesce(sum(fee_amount) filter (
-        where pay_status in ('failed', 'returned', 'expired', 'reversed')
+        where pay_status in ('failed', 'returned', 'closed', 'reversed')
       ), 0)::int as failed_fee_amount,
       coalesce(sum(cost_amount) filter (where pay_status = 'paid'), 0)::int as success_cost_amount,
       coalesce(sum(cost_amount) filter (
-        where pay_status in ('failed', 'returned', 'expired', 'reversed')
+        where pay_status in ('failed', 'returned', 'closed', 'reversed')
       ), 0)::int as failed_cost_amount
     from orders
     where deleted_at is null
       and coalesce(paid_at, failed_at, created_at) >= ${start.toISOString()}::timestamptz
       and coalesce(paid_at, failed_at, created_at) < ${end.toISOString()}::timestamptz
-    group by merchant_id, product_id, channel_id, gateway_id, currency, direction
+    group by merchant_id, main_channel_id, sub_channel_id, gateway_id, currency, direction
   `);
   return (rows as unknown as LeafRow[]).map(normalizeLeafRow);
 }

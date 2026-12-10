@@ -894,6 +894,7 @@ export function FormDialog(props: {
   description?: string;
   action: string;
   submitLabel?: string;
+  submitDisabled?: boolean;
   children: Child;
 }) {
   const formId = `${props.id}-form`;
@@ -923,7 +924,7 @@ export function FormDialog(props: {
           >
             取消
           </button>
-          <button type="submit" form={formId} class="btn">
+          <button type="submit" form={formId} class="btn" disabled={props.submitDisabled}>
             {props.submitLabel ?? "保存"}
           </button>
         </footer>
@@ -1022,16 +1023,18 @@ export function TextField(props: {
 export function SelectField(props: {
   label: string;
   name: string;
+  id?: string;
+  required?: boolean;
   value?: string;
   options: Array<{ value: string; label: string }>;
   class?: string;
 }) {
   return (
     <div role="group" class={`field ${props.class ?? ""}`}>
-      <label class="label" for={props.name}>
+      <label class="label" for={props.id ?? props.name}>
         {props.label}
       </label>
-      <select class="select" id={props.name} name={props.name}>
+      <select class="select" id={props.id ?? props.name} name={props.name} required={props.required}>
         {props.options.map((option) => (
           <option value={option.value} selected={option.value === props.value}>
             {option.label}

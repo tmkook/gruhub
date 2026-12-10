@@ -512,6 +512,7 @@ returned 状态重试时**重新走完整路由匹配**（不从上次选中的�
 | `gateway_id`        | INTEGER      | 是  | NULL      | 网关ID                                                    |
 | `app_id`            | VARCHAR(32)  | 是  | NULL      | 下单应用（通知签名与回调地址按应用定位）                                    |
 | `merchant_no`       | VARCHAR(64)  | 否  | —         | 商户订单号（商户侧唯一）                                            |
+| `gateway_request_no` | VARCHAR(64) | 是 | NULL | 当前网关请求号，每次尝试唯一，用于查单和匹配回调 |
 | `gateway_no`        | VARCHAR(128) | 是  | NULL      | 上游订单号（网关侧唯一）                                            |
 | `order_no`          | VARCHAR(64)  | 否  | —         | 系统订单号（系统唯一）                                             |
 | `currency`          | VARCHAR(3)   | 否  | —         | 币种                                                      |
@@ -680,78 +681,3 @@ log_type 枚举：callback 上游回调 / notify 商户通知；result 枚举：
 | `failed_cost_amount`  | INTEGER    | 否  | 0  | 失败成本手续费         |
 | `success_rate`        | SMALLINT   | 否  | 0  | 成功率（bp，0-10000） |
 | `stat_date`           | INTEGER    | 否  | —  | 统计日期            |
-
-## `agents` 代理人
-
-代收网关的代理人（用于码池代收场景）
-
-| 字段            | 类型                 | 可空 | 默认   | 说明             |
-| ------------- | ------------------ | -- | ---- | -------------- |
-| `id`          | SERIAL PRIMARY KEY | 否  | —    | 主键             |
-| `gateway_id`  | INTEGER            | 否  | —    | 网关ID           |
-| `nickname`    | VARCHAR(64)        | 否  | —    | 代理人名称          |
-| `balance`     | INTEGER            | 否  | 0    | 余额             |
-| `currency`    | VARCHAR(3)         | 否  | —    | 币种             |
-| `min_amount`  | INTEGER            | 否  | 0    | 订单最小金额         |
-| `max_amount`  | INTEGER            | 否  | 0    | 订单最大金额（0 表示不限） |
-| `daily_limit` | INTEGER            | 否  | 0    | 每日最大金额（0 表示不限） |
-| `enabled`     | BOOLEAN            | 否  | true | 是否启用           |
-
-## `agent_proxies` 代理人代理节点设备
-
-代理人网关代理节点设备
-
-| 字段              | 类型                 | 可空 | 默认    | 说明     |
-| --------------- | ------------------ | -- | ----- | ------ |
-| `id`            | SERIAL PRIMARY KEY | 否  | —     | 主键     |
-| `gateway_id`    | INTEGER            | 否  | —     | 网关ID   |
-| `agent_id`      | INTEGER            | 否  | —     | 代理人ID  |
-| `device_name`   | VARCHAR(64)        | 否  | —     | 设备名称   |
-| `device_model`  | VARCHAR(64)        | 否  | —     | 设备型号   |
-| `ping_ms`       | INTEGER            | 否  | 0     | Ping时间 |
-| `priority`      | INTEGER            | 否  | 0     | 优先级    |
-| `weight`        | INTEGER            | 否  | 0     | 权重     |
-| `region`        | VARCHAR(3)         | 否  | —     | 区域     |
-| `city`          | VARCHAR(64)        | 否  | —     | 城市     |
-| `online_status` | BOOLEAN            | 否  | false | 在线状态   |
-| `ready_status`  | BOOLEAN            | 否  | false | 准备状态   |
-| `enabled`       | BOOLEAN            | 否  | true  | 是否启用   |
-
-## `agent_accounts` 代理人账户
-
-代理人网关账户
-
-| 字段           | 类型                 | 可空 | 默认   | 说明          |
-| ------------ | ------------------ | -- | ---- | ----------- |
-| `id`         | SERIAL PRIMARY KEY | 否  | —    | 主键          |
-| `gateway_id` | INTEGER            | 否  | —    | 网关ID        |
-| `agent_id`   | INTEGER            | 否  | —    | 代理人ID       |
-| `proxy_id`   | INTEGER            | 否  | —    | 代理人代理节点设备ID |
-| `nickname`   | VARCHAR(64)        | 否  | —    | 账号名称        |
-| `avatar`     | INTEGER            | 否  | 0    | 头像          |
-| `balance`    | INTEGER            | 否  | 0    | 余额          |
-| `cookie`     | TEXT               | 否  | —    | Cookie      |
-| `extra`      | TEXT               | 否  | —    | 额外信息        |
-| `priority`   | INTEGER            | 否  | 0    | 优先级         |
-| `weight`     | INTEGER            | 否  | 0    | 权重          |
-| `enabled`    | BOOLEAN            | 否  | true | 是否启用        |
-
-## `agent_pay_codes` 代理人支付码池
-
-同一订单重复请求返回已绑定的码（非空 `order_id` 唯一）。在当前网关按金额匹配已启用、未支付、未过期且 `order_id IS NULL` 的预订单，原子绑定订单后才返回支付链接。竞争失败则另选，无可用码时新建并绑定。绑定后每 20 秒查单，直至支付成功或过期。
-
-| 字段            | 类型                 | 可空 | 默认    | 说明                         |
-| ------------- | ------------------ | -- | ----- | -------------------------- |
-| `id`          | SERIAL PRIMARY KEY | 否  | —     | 主键                         |
-| `gateway_id`  | INTEGER            | 否  | —     | 网关ID                       |
-| `account_id`  | INTEGER            | 否  | —     | 代理人账户ID                    |
-| `agent_id`    | INTEGER            | 否  | —     | 代理人ID                      |
-| `proxy_id`    | INTEGER            | 否  | —     | 代理人代理节点设备ID                |
-| `order_id`    | INTEGER            | 是  | NULL  | 关联订单ID；NULL 为预订单（尚未分配正式订单） |
-| `pay_url`     | TEXT               | 否  | —     | 支付URL                      |
-| `pay_params`  | TEXT               | 否  | —     | 支付订单参数                     |
-| `pay_query`   | TEXT               | 否  | —     | 支付查单结果                     |
-| `pay_amount`  | INTEGER            | 否  | —     | 支付金额                       |
-| `pay_expires` | INTEGER            | 否  | —     | 支付过期时间                     |
-| `pay_status`  | BOOLEAN            | 否  | false | 支付状态                       |
-| `enabled`     | BOOLEAN            | 否  | true  | 是否启用(过期关闭)                 |

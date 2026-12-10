@@ -1,3 +1,7 @@
+import { z } from "zod";
+import { adminMenusService } from "../../services/admin-menus.service";
+import { MenusPage } from "../../views/admin/menus";
+import { EDITABLE_ADMIN_MENU } from "../../views/layouts";
 import { Hono } from "hono";
 import {
   hasPermission,
@@ -524,3 +528,28 @@ systemRouter.post(
     );
   },
 );
+
+const menuSchema = z.object({
+  href: z.string(),
+  label: z.string().trim().min(1).max(64),
+  sort_order: z.coerce.number().int().min(0).max(9999),
+  enabled: z.enum(["true", "false"]).transform((value) => value === "true"),
+});
+
+systemRouter.get("/menus", requirePermission("system.menu.view"), async (c) =>
+  c.render(<MenusPage
+    overrides={await adminMenusService.list()}
+    canWrite={hasPermission(c, "system.menu.write")}
+    error={c.req.query("error")}
+  />, { title: "菜单管理", user: c.get("user") }),
+);
+
+systemRouter.post("/menus", requirePermission("system.menu.write"), async (c) => {
+  const parsed = menuSchema.safeParse(formValues(await c.req.parseBody()));
+  if (!parsed.success) return c.redirect(errorRedirect("/admin/menus", firstIssue(parsed.error)), 303);
+  if (!EDITABLE_ADMIN_MENU.some((item) => item.href === parsed.data.href)) {
+    return c.redirect(errorRedirect("/admin/menus", "该菜单不可编辑"), 303);
+  }
+  await adminMenusService.save(parsed.data);
+  return c.redirect(noticeRedirect("/admin/menus", "菜单已保存"), 303);
+});

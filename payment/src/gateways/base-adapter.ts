@@ -104,3 +104,6 @@ export class AdapterUnsupportedError extends Error {
     this.name = "AdapterUnsupportedError";
   }
 }
+
+/** 上游明确拒绝，确认没有受理该请求。 */
+export class GatewayRejectedError extends Error {}

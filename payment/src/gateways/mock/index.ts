@@ -10,7 +10,7 @@ import type {
   RefundParams,
   RefundResult,
 } from "../base-adapter";
-import { CallbackVerificationError } from "../base-adapter";
+import { CallbackVerificationError, GatewayRejectedError } from "../base-adapter";
 import { verifySignature } from "#library/signature";
 
 interface MockConfig {
@@ -18,6 +18,7 @@ interface MockConfig {
   fail?: boolean;
   /** 模拟响应延迟（毫秒） */
   latencyMs?: number;
+  queryStatus?: QueryResult["status"];
   payUrlBase?: string;
   /** 回调验签密钥，默认 "mock-callback-secret" */
   callbackSecret?: string;
@@ -41,7 +42,7 @@ export class MockAdapter implements GatewayAdapter {
   async createPayin(params: PayinParams): Promise<PayinResult> {
     await sleep(this.config.latencyMs ?? 30);
     if (this.config.fail) {
-      throw new Error("mock gateway rejected the order");
+      throw new GatewayRejectedError("mock gateway rejected the order");
     }
     const gatewayNo = `MOCK-${params.orderNo}`;
     const base = this.config.payUrlBase ?? "https://mock.pay.local/pay";
@@ -56,7 +57,7 @@ export class MockAdapter implements GatewayAdapter {
   async createPayout(params: PayoutParams): Promise<PayoutResult> {
     await sleep(this.config.latencyMs ?? 30);
     if (this.config.fail) {
-      throw new Error("mock gateway rejected the payout");
+      throw new GatewayRejectedError("mock gateway rejected the payout");
     }
 
     const bank = params.payload ?? {};
@@ -64,7 +65,7 @@ export class MockAdapter implements GatewayAdapter {
     const bank_account = bank.bank_account;
     const account_name = bank.account_name;
     if (!bank_code || !bank_account || !account_name) {
-      throw new Error("mock gateway: incomplete bank account info");
+      throw new GatewayRejectedError("mock gateway: incomplete bank account info");
     }
 
     return {
@@ -83,7 +84,7 @@ export class MockAdapter implements GatewayAdapter {
 
   async query(orderNo: string): Promise<QueryResult> {
     await sleep(this.config.latencyMs ?? 30);
-    return { status: "pending", gatewayNo: `MOCK-${orderNo}`, raw: { mock: true } };
+    return { status: this.config.queryStatus ?? "pending", raw: { mock: true, orderNo } };
   }
 
   async refund(params: RefundParams): Promise<RefundResult> {

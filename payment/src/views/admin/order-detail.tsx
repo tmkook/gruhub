@@ -38,8 +38,8 @@ export function OrderDetailPage(props: {
 }) {
   const { order } = props;
   const canOperate = props.canOperate ?? true;
-  const canReverse = canOperate && order.pay_status === "failed";
-  const canRefund = canOperate && order.pay_status === "returned";
+  const canReverse = canOperate && order.pay_status === "paid";
+  const canClose = canOperate && ["pending", "processing", "returned"].includes(order.pay_status);
   const canRetry = canOperate && order.pay_status === "returned";
 
   return (
@@ -110,7 +110,7 @@ export function OrderDetailPage(props: {
           ) : null}
         </section>
 
-        {canReverse || canRefund ? (
+        {canReverse || canClose ? (
           <footer class="flex flex-wrap items-center gap-3">
             {canReverse ? (
               <form method="post" action={`/admin/orders/${order.id}/reverse`}>
@@ -120,7 +120,7 @@ export function OrderDetailPage(props: {
                   data-variant="outline"
                   data-size="sm"
                 >
-                  冲正（失败订单）
+                  冲正
                 </button>
               </form>
             ) : null}
@@ -136,21 +136,18 @@ export function OrderDetailPage(props: {
                 </button>
               </form>
             ) : null}
-            {canRefund ? (
-              <form method="post" action={`/admin/orders/${order.id}/refund`}>
+            {canClose ? (
+              <form method="post" action={`/admin/orders/${order.id}/close`}>
                 <button
                   type="submit"
                   class="btn"
                   data-variant="destructive"
                   data-size="sm"
                 >
-                  退款（退单订单）
+                  关闭订单
                 </button>
               </form>
             ) : null}
-            <span class="text-xs text-muted-foreground">
-              冲正/退款会使结算金额取反；重试会重新匹配通道与网关。
-            </span>
           </footer>
         ) : null}
       </div>

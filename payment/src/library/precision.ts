@@ -3,12 +3,12 @@
  * 金额单位：分；费率单位：bp（1bp = 0.01%）。
  */
 
-/** 四舍五入到整数分 */
+/** 向上取整到分 */
 export function calcFee(amount: number, rateBp: number, fixed = 0): number {
   assertInt(amount, "amount");
   assertInt(rateBp, "rateBp");
   assertInt(fixed, "fixed");
-  return Math.round((amount * rateBp) / 10000) + fixed;
+  return Math.ceil((amount * rateBp) / 10000) + fixed;
 }
 
 /** 代收结算金额：商户实际到账 */

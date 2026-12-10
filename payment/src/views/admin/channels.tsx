@@ -1,5 +1,5 @@
 import type { ChannelRow } from "../../services/catalog.service";
-import { fmtTime } from "../shared/orders";
+import { DirectionTag, fmtTime } from "../shared/orders";
 import {
   BulkActions,
   ColumnFilter,
@@ -38,6 +38,8 @@ export function ChannelsPage(props: {
   notice?: string;
   canWrite?: boolean;
 }) {
+  const directions = ["payin", "payout"] as const;
+
   return (
     <>
       {props.error ? <ErrorAlert message={props.error} /> : null}
@@ -47,7 +49,7 @@ export function ChannelsPage(props: {
         breadcrumbs={[
           { label: "首页", href: "/admin" },
           { label: "产品" },
-          { label: "通道管理" },
+          { label: "子通道管理" },
         ]}
       />
 
@@ -150,7 +152,11 @@ export function ChannelsPage(props: {
                               class="badge inline-flex items-center gap-1 bg-muted text-muted-foreground"
                               title={`${gw.direction} / ${gw.currency} · 优先级 ${gw.priority} · 权重 ${gw.weight}`}
                             >
-                              {gw.name}
+                              <DirectionTag direction={gw.direction} /> {gw.name}
+                              {props.canWrite && gw.gateway_enabled && (
+                                <button type="button" class="underline" aria-label={`编辑 ${gw.name} 关联`}
+                                  onclick={`document.getElementById('channel-gateway-${gw.id}').showModal()`}>编辑</button>
+                              )}
                               {props.canWrite ? (
                                 <form
                                   method="post"
@@ -192,10 +198,10 @@ export function ChannelsPage(props: {
                         <RowActions
                           id={`channel-${channel.id}`}
                           items={[
-                            {
-                              label: "添加网关",
-                              dialog: `gateway-channel-${channel.id}`,
-                            },
+                            ...directions.map((direction) => ({
+                              label: direction === "payin" ? "添加代收网关" : "添加代付网关",
+                              dialog: `gateway-channel-${channel.id}-${direction}`,
+                            })),
                             {
                               label: "编辑",
                               dialog: `edit-channel-${channel.id}`,
@@ -204,7 +210,7 @@ export function ChannelsPage(props: {
                             {
                               label: "删除",
                               action: `/admin/channels/${channel.id}/delete`,
-                              confirm: "确定删除该通道？",
+                              confirm: "确定删除该子通道？",
                               tone: "danger",
                             },
                           ]}
@@ -229,12 +235,12 @@ export function ChannelsPage(props: {
         <>
           <FormDialog
             id="create-channel"
-            label="新建通道"
+            label="新建子通道"
             description="通道用于聚合一类网关。"
             action="/admin/channels"
             submitLabel="创建"
           >
-            <TextField label="通道名称" name="name" maxlength={128} required />
+            <TextField label="子通道名称" name="name" maxlength={128} required />
             <TextField label="备注" name="remark" maxlength={255} />
           </FormDialog>
 
@@ -242,11 +248,11 @@ export function ChannelsPage(props: {
             <>
               <FormDialog
                 id={`edit-channel-${channel.id}`}
-                label="编辑通道"
+                label="编辑子通道"
                 action={`/admin/channels/${channel.id}/update`}
                 submitLabel="保存"
               >
-                <TextField label="通道名称" name="name" value={channel.name} required />
+                <TextField label="子通道名称" name="name" value={channel.name} required />
                 <SelectField
                   label="状态"
                   name="enabled"
@@ -264,48 +270,56 @@ export function ChannelsPage(props: {
                 />
               </FormDialog>
 
-              <FormDialog
-                id={`gateway-channel-${channel.id}`}
-                label="添加网关"
-                description="设置金额过滤、优先级与权重；max_amount=0 表示不限。"
-                action={`/admin/channels/${channel.id}/gateways`}
-                submitLabel="绑定网关"
-              >
-                <SelectField
-                  label="网关"
-                  name="gateway_id"
-                  options={[
-                    { value: "", label: "请选择网关" },
-                    ...props.gateways.map((gateway) => ({
-                      value: String(gateway.id),
-                      label: `${gateway.name}（${gateway.direction} / ${gateway.currency}）`,
-                    })),
-                  ]}
-                />
-                <TextField
-                  label="最小金额（分）"
-                  name="min_amount"
-                  type="number"
-                  value="0"
-                />
-                <TextField
-                  label="最大金额（分，0 不限）"
-                  name="max_amount"
-                  type="number"
-                  value="0"
-                />
-                <TextField
-                  label="指定金额（分，逗号分隔，可空）"
-                  name="allowed_amount"
-                  placeholder="10000,20000"
-                />
-                <TextField label="优先级" name="priority" type="number" value="1" required />
-                <TextField label="权重" name="weight" type="number" value="1" />
-              </FormDialog>
+              {directions.map((direction) => {
+                const candidates = props.gateways.filter((gateway) => gateway.direction === direction &&
+                  !channel.gateways.some((binding) => binding.gateway_id === gateway.id));
+                const id = `gateway-channel-${channel.id}-${direction}`;
+                const label = direction === "payin" ? "代收" : "代付";
+                return (
+                  <FormDialog id={id} label={`添加${label}网关`}
+                    action={`/admin/channels/${channel.id}/gateways`} submitLabel="绑定网关"
+                    submitDisabled={!candidates.length}>
+                    <input type="hidden" name="direction" value={direction} />
+                    {candidates.length ? <>
+                      <SelectField id={`${id}-select`} label="网关" name="gateway_id" required
+                        options={[{ value: "", label: "请选择网关" }, ...candidates.map((gateway) => ({
+                          value: String(gateway.id), label: `${gateway.name}（${gateway.currency}）`,
+                        }))]} />
+                      <GatewayBindingFields />
+                    </> : <p class="md:col-span-2">暂无可绑定的{label}网关。请先启用该方向的网关，或编辑已有绑定。</p>}
+                  </FormDialog>
+                );
+              })}
+              {channel.gateways.filter((binding) => binding.gateway_enabled).map((binding) => (
+                <FormDialog id={`channel-gateway-${binding.id}`} label={`编辑网关关联 · ${binding.name}`}
+                  action={`/admin/channels/${channel.id}/gateways`}>
+                  <input type="hidden" name="direction" value={binding.direction} />
+                  <input type="hidden" name="gateway_id" value={binding.gateway_id} />
+                  <GatewayBindingFields binding={binding} />
+                </FormDialog>
+              ))}
             </>
           ))}
         </>
       ) : null}
+    </>
+  );
+}
+
+function GatewayBindingFields(props: { binding?: ChannelRow["gateways"][number] }) {
+  const { binding } = props;
+  return (
+    <>
+      <TextField label="最小金额（分）" name="min_amount" type="number" value={String(binding?.min_amount ?? 0)} />
+      <TextField label="最大金额（分，0 不限）" name="max_amount" type="number" value={String(binding?.max_amount ?? 0)} />
+      <TextField label="指定金额（分，逗号分隔）" name="allowed_amount" value={binding?.allowed_amount?.join(",") ?? ""} />
+      <TextField label="优先级" name="priority" type="number" value={String(binding?.priority ?? 1)} required />
+      <TextField label="权重" name="weight" type="number" value={String(binding?.weight ?? 1)} required />
+      {binding && (
+        <SelectField id={`binding-status-${binding.id}-channels`} label="关联状态" name="enabled"
+          value={binding.enabled ? "true" : "false"}
+          options={[{ value: "true", label: "启用" }, { value: "false", label: "停用" }]} />
+      )}
     </>
   );
 }

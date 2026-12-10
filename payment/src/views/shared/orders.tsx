@@ -23,9 +23,8 @@ const PAY_STATUSES = [
   "paid",
   "failed",
   "returned",
-  "refunded",
   "reversed",
-  "expired",
+  "closed",
 ];
 
 const PAY_STATUS_LABEL: Record<string, string> = {
@@ -34,9 +33,8 @@ const PAY_STATUS_LABEL: Record<string, string> = {
   paid: "已支付",
   failed: "失败",
   returned: "已退单",
-  refunded: "已退款",
   reversed: "已冲正",
-  expired: "已过期",
+  closed: "已关闭",
 };
 
 const SETTLEMENT_STATUS_LABEL: Record<string, string> = {
@@ -57,9 +55,8 @@ const PAY_STATUS_TONE: Record<string, string> = {
   processing: "bg-amber-50 text-amber-700",
   failed: "bg-red-50 text-red-700",
   returned: "bg-red-50 text-red-700",
-  refunded: "bg-red-50 text-red-700",
   reversed: "bg-red-50 text-red-700",
-  expired: "bg-muted text-muted-foreground",
+  closed: "bg-muted text-muted-foreground",
 };
 
 const SETTLEMENT_STATUS_TONE: Record<string, string> = {

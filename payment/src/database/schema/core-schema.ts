@@ -1,10 +1,10 @@
 import {
   boolean,
+  cidr,
   index,
   integer,
   pgTable,
   serial,
-  text,
   timestamp,
   uniqueIndex,
   varchar,
@@ -52,6 +52,8 @@ export const merchants = pgTable(
       .$type<(typeof LEGAL_ENTITY_TYPE)[keyof typeof LEGAL_ENTITY_TYPE]>(),
     legal_idcard_photo: varchar("legal_idcard_photo", { length: 512 }),
     legal_license_photo: varchar("legal_license_photo", { length: 512 }),
+    currency: varchar("currency", { length: 3 }).notNull(),
+    balance: integer("balance").notNull().default(0),
     contract_agreed: boolean("contract_agreed").notNull().default(false),
     enabled: boolean("enabled").notNull().default(true),
     created_at: timestamp("created_at", { withTimezone: true })
@@ -70,7 +72,7 @@ export const merchant_apps = pgTable(
   "merchant_apps",
   {
     id: serial("id").primaryKey(),
-    merchant_id: integer("merchant_id").notNull(),
+    merchant_id: integer("merchant_id").notNull().references(() => merchants.id, { onDelete: "cascade" }),
     app_id: varchar("app_id", { length: 32 }).notNull(),
     /** 明文存储，仅限受控环境；禁止写入日志或接口输出 */
     app_key: varchar("app_key", { length: 255 }).notNull(),
@@ -78,7 +80,7 @@ export const merchant_apps = pgTable(
     remark: varchar("remark", { length: 255 }),
     notify_url: varchar("notify_url", { length: 512 }),
     /** CIDR 列表字符串，如 1.2.3.0/24；为空表示不限制 */
-    allowed_ips: text("allowed_ips").array(),
+    allowed_ips: cidr("allowed_ips").array(),
     enabled: boolean("enabled").notNull().default(true),
     created_at: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -94,41 +96,13 @@ export const merchant_apps = pgTable(
   ],
 );
 
-/** 商户钱包：每个商户每个币种一条 */
-export const merchant_wallets = pgTable(
-  "merchant_wallets",
-  {
-    id: serial("id").primaryKey(),
-    merchant_id: integer("merchant_id").notNull(),
-    currency: varchar("currency", { length: 3 }).notNull(),
-    /** 可用余额，分 */
-    balance: integer("balance").notNull().default(0),
-    /** 乐观锁版本号 */
-    version: integer("version").notNull().default(0),
-    enabled: boolean("enabled").notNull().default(true),
-    created_at: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updated_at: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    deleted_at: timestamp("deleted_at", { withTimezone: true }),
-  },
-  (t) => [
-    uniqueIndex("merchant_wallets_merchant_currency_uq").on(
-      t.merchant_id,
-      t.currency,
-    ),
-  ],
-);
-
 /** 钱包流水：append-only，不做软删除 */
-export const merchant_wallet_ledgers = pgTable(
-  "merchant_wallet_ledgers",
+export const merchant_ledgers = pgTable(
+  "merchant_ledgers",
   {
     id: serial("id").primaryKey(),
-    merchant_id: integer("merchant_id").notNull(),
-    merchant_wallet_id: integer("merchant_wallet_id").notNull(),
+    merchant_id: integer("merchant_id").notNull().references(() => merchants.id, { onDelete: "cascade" }),
+    order_id: integer("order_id"),
     event_type: varchar("event_type", { length: 16 })
       .notNull()
       .$type<WalletEventType>(),
@@ -136,7 +110,6 @@ export const merchant_wallet_ledgers = pgTable(
     event_amount: integer("event_amount").notNull().default(0),
     balance_before: integer("balance_before").notNull().default(0),
     balance_after: integer("balance_after").notNull().default(0),
-    wallet_version: integer("wallet_version").notNull().default(0),
     remark: varchar("remark", { length: 255 }).notNull(),
     created_at: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -147,10 +120,7 @@ export const merchant_wallet_ledgers = pgTable(
     deleted_at: timestamp("deleted_at", { withTimezone: true }),
   },
   (t) => [
-    index("wallet_ledgers_wallet_created_idx").on(
-      t.merchant_wallet_id,
-      t.created_at,
-    ),
+    uniqueIndex("merchant_ledgers_order_event_uq").on(t.order_id, t.event_type),
     index("wallet_ledgers_merchant_created_idx").on(
       t.merchant_id,
       t.created_at,

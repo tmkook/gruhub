@@ -55,3 +55,18 @@
 | --- | --- | --- | --- | --- |
 | `role_id` | INTEGER | 否 | — | 角色ID |
 | `permission_id` | INTEGER | 否 | — | 权限ID |
+
+## 菜单管理
+
+「系统 → 菜单管理」可以调整内置侧栏项的名称、组内顺序和可见性。访问和修改分别需要 `system.menu.view`、`system.menu.write`。主页和菜单管理入口固定显示给有权访问的用户。路由和访问权限沿用代码定义。
+
+### `admin_menu_items` 菜单配置
+
+| 字段 | 类型 | 可空 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `href` | VARCHAR(128) | 否 | — | 内置菜单路由，唯一 |
+| `label` | VARCHAR(64) | 否 | — | 菜单名称 |
+| `sort_order` | INTEGER | 否 | 0 | 组内顺序，小值优先 |
+| `enabled` | BOOLEAN | 否 | true | 是否显示 |
+
+结算重试需要 `order.settlement.operate`，只允许已支付且入账失败的订单重新排队。

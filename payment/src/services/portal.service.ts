@@ -3,7 +3,7 @@ import { db } from "#database";
 import {
   gateways,
   merchant_daily_stats,
-  merchant_wallet_ledgers,
+  merchant_ledgers,
   merchants,
   order_request_logs,
   orders,
@@ -364,9 +364,9 @@ export const portalService = {
   async merchantLedgers(merchantId: number, limit = 20) {
     return db
       .select()
-      .from(merchant_wallet_ledgers)
-      .where(eq(merchant_wallet_ledgers.merchant_id, merchantId))
-      .orderBy(desc(merchant_wallet_ledgers.id))
+      .from(merchant_ledgers)
+      .where(eq(merchant_ledgers.merchant_id, merchantId))
+      .orderBy(desc(merchant_ledgers.id))
       .limit(limit);
   },
 
@@ -374,7 +374,7 @@ export const portalService = {
   async listSettlements(query: SettlementListQuery) {
     const conditions = [
       isNull(orders.deleted_at),
-      sql`${orders.settlement_status} in ('success', 'failed')`,
+      sql`${orders.settlement_status} in ('processing', 'success', 'failed')`,
     ];
     if (query.settlement_status) {
       conditions.push(eq(orders.settlement_status, query.settlement_status));

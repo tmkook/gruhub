@@ -1,5 +1,5 @@
-import type { ProductRow } from "../../services/catalog.service";
-import { fmtTime } from "../shared/orders";
+import type { ChannelRow, ProductRow } from "../../services/catalog.service";
+import { DirectionTag, fmtTime } from "../shared/orders";
 import {
   BulkActions,
   ColumnFilter,
@@ -32,7 +32,7 @@ const STRATEGY_OPTIONS = [
 
 export function ProductsPage(props: {
   products: ProductRow[];
-  channels: Array<{ id: number; name: string }>;
+  channels: ChannelRow[];
   filters: {
     id?: string;
     created_from?: string;
@@ -46,6 +46,13 @@ export function ProductsPage(props: {
   notice?: string;
   canWrite?: boolean;
 }) {
+  const directions = ["payin", "payout"] as const;
+  const channelDirections = new Map(props.channels.map((channel) => [
+    channel.id,
+    directions.filter((direction) => channel.gateways.some((gateway) =>
+      gateway.direction === direction && gateway.enabled && gateway.gateway_enabled)),
+  ]));
+
   return (
     <>
       {props.error ? <ErrorAlert message={props.error} /> : null}
@@ -55,7 +62,7 @@ export function ProductsPage(props: {
         breadcrumbs={[
           { label: "首页", href: "/admin" },
           { label: "产品" },
-          { label: "产品管理" },
+          { label: "主通道管理" },
         ]}
       />
 
@@ -104,7 +111,7 @@ export function ProductsPage(props: {
                 columns={[
                   { key: "id", label: "ID" },
                   { key: "code", label: "编码" },
-                  { key: "channels", label: "已绑定通道" },
+                  { key: "channels", label: "已绑定子通道" },
                   { key: "status", label: "状态" },
                 ]}
               />
@@ -128,7 +135,7 @@ export function ProductsPage(props: {
                 <th data-column="code">编码</th>
                 <th>名称</th>
                 <th>备注</th>
-                <th data-column="channels">已绑定通道</th>
+                <th data-column="channels">已绑定子通道</th>
                 <th data-column="status">状态</th>
                 <th>创建时间</th>
                 <th class="text-right">操作</th>
@@ -164,6 +171,11 @@ export function ProductsPage(props: {
                               title={`策略 ${ch.strategy} · 优先级 ${ch.priority} · 权重 ${ch.weight}`}
                             >
                               {ch.name}
+                              {(channelDirections.get(ch.channel_id) ?? []).map((direction) => <DirectionTag direction={direction} />)}
+                              {props.canWrite && (channelDirections.get(ch.channel_id)?.length ?? 0) > 0 && (
+                                <button type="button" class="underline" aria-label={`编辑 ${ch.name} 关联`}
+                                  onclick={`document.getElementById('product-channel-${ch.id}').showModal()`}>编辑</button>
+                              )}
                               {props.canWrite ? (
                                 <form
                                   method="post"
@@ -205,10 +217,10 @@ export function ProductsPage(props: {
                         <RowActions
                           id={`product-${product.id}`}
                           items={[
-                            {
-                              label: "添加通道",
-                              dialog: `channel-product-${product.id}`,
-                            },
+                            ...directions.map((direction) => ({
+                              label: direction === "payin" ? "添加代收子通道" : "添加代付子通道",
+                              dialog: `channel-product-${product.id}-${direction}`,
+                            })),
                             {
                               label: "编辑",
                               dialog: `edit-product-${product.id}`,
@@ -217,7 +229,7 @@ export function ProductsPage(props: {
                             {
                               label: "删除",
                               action: `/admin/products/${product.id}/delete`,
-                              confirm: "确定删除该产品？",
+                              confirm: "确定删除该主通道？",
                               tone: "danger",
                             },
                           ]}
@@ -242,13 +254,13 @@ export function ProductsPage(props: {
         <>
           <FormDialog
             id="create-product"
-            label="新建产品"
+            label="新建主通道"
             description="产品是商户发起支付的业务入口。"
             action="/admin/products"
             submitLabel="创建"
           >
-            <TextField label="产品编码" name="code" maxlength={64} required />
-            <TextField label="产品名称" name="name" maxlength={128} required />
+            <TextField label="主通道编码" name="code" maxlength={64} required />
+            <TextField label="主通道名称" name="name" maxlength={128} required />
             <TextField label="备注" name="remark" maxlength={255} class="md:col-span-2" />
           </FormDialog>
 
@@ -256,18 +268,18 @@ export function ProductsPage(props: {
             <>
               <FormDialog
                 id={`edit-product-${product.id}`}
-                label="编辑产品"
+                label="编辑主通道"
                 action={`/admin/products/${product.id}/update`}
                 submitLabel="保存"
               >
                 <TextField
-                  label="产品编码（不可修改）"
+                  label="主通道编码（不可修改）"
                   name="code"
                   value={product.code}
                   readonly
                   class="md:col-span-2"
                 />
-                <TextField label="产品名称" name="name" value={product.name} required />
+                <TextField label="主通道名称" name="name" value={product.name} required />
                 <SelectField
                   label="状态"
                   name="enabled"
@@ -285,43 +297,61 @@ export function ProductsPage(props: {
                 />
               </FormDialog>
 
-              <FormDialog
-                id={`channel-product-${product.id}`}
-                label="添加通道"
-                description="为产品绑定通道并设置网关排序策略。"
-                action={`/admin/products/${product.id}/channels`}
-                submitLabel="绑定通道"
-              >
-                <SelectField
-                  label="通道"
-                  name="channel_id"
-                  options={[
-                    { value: "", label: "请选择通道" },
-                    ...props.channels.map((channel) => ({
-                      value: String(channel.id),
-                      label: `${channel.name}（#${channel.id}）`,
-                    })),
-                  ]}
-                />
-                <SelectField
-                  label="网关排序策略"
-                  name="strategy"
-                  value="quality"
-                  options={STRATEGY_OPTIONS}
-                />
-                <TextField
-                  label="通道优先级"
-                  name="priority"
-                  type="number"
-                  value="1"
-                  required
-                />
-                <TextField label="通道权重" name="weight" type="number" value="1" />
-              </FormDialog>
+              {directions.map((direction) => {
+                const candidates = props.channels.filter((channel) =>
+                  channelDirections.get(channel.id)?.includes(direction) &&
+                  !product.channels.some((binding) => binding.channel_id === channel.id));
+                const id = `channel-product-${product.id}-${direction}`;
+                const label = direction === "payin" ? "代收" : "代付";
+                return (
+                  <FormDialog id={id} label={`添加${label}子通道`}
+                    action={`/admin/products/${product.id}/channels`} submitLabel="绑定子通道"
+                    submitDisabled={!candidates.length}>
+                    <input type="hidden" name="direction" value={direction} />
+                    {candidates.length ? <>
+                      <SelectField id={`${id}-select`} label="子通道" name="channel_id" required
+                        options={[{ value: "", label: "请选择子通道" }, ...candidates.map((channel) => ({
+                          value: String(channel.id), label: `${channel.name}（${channelDirections.get(channel.id)?.length === 2 ? "代收/代付 · " : ""}#${channel.id}）`,
+                        }))]} />
+                      <ChannelBindingFields id={id} />
+                    </> : <p class="md:col-span-2">暂无可绑定的{label}子通道。请先配置该方向的网关，或编辑已有绑定。</p>}
+                  </FormDialog>
+                );
+              })}
+              {product.channels.map((binding) => {
+                const [direction] = channelDirections.get(binding.channel_id) ?? [];
+                if (!direction) return null;
+                const id = `product-channel-${binding.id}`;
+                return (
+                  <FormDialog id={id} label={`编辑子通道关联 · ${binding.name}`}
+                    description={channelDirections.get(binding.channel_id)?.length === 2 ? "该关联用于代收和代付，修改会同时生效。" : undefined}
+                    action={`/admin/products/${product.id}/channels`}>
+                    <input type="hidden" name="direction" value={direction} />
+                    <input type="hidden" name="channel_id" value={binding.channel_id} />
+                    <ChannelBindingFields id={id} binding={binding} />
+                  </FormDialog>
+                );
+              })}
             </>
           ))}
         </>
       ) : null}
+    </>
+  );
+}
+
+function ChannelBindingFields(props: { id: string; binding?: ProductRow["channels"][number] }) {
+  return (
+    <>
+      <SelectField id={`${props.id}-strategy`} label="网关排序策略" name="strategy"
+        value={props.binding?.strategy ?? "quality"} options={STRATEGY_OPTIONS} />
+      <TextField label="优先级" name="priority" type="number" value={String(props.binding?.priority ?? 1)} required />
+      <TextField label="权重" name="weight" type="number" value={String(props.binding?.weight ?? 1)} required />
+      {props.binding && (
+        <SelectField id={`binding-status-${props.binding.id}-products`} label="关联状态" name="enabled"
+          value={props.binding.enabled ? "true" : "false"}
+          options={[{ value: "true", label: "启用" }, { value: "false", label: "停用" }]} />
+      )}
     </>
   );
 }

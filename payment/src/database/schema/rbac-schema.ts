@@ -62,8 +62,8 @@ export const role_permissions = pgTable(
   "role_permissions",
   {
     id: serial("id").primaryKey(),
-    role_id: integer("role_id").notNull(),
-    permission_id: integer("permission_id").notNull(),
+    role_id: integer("role_id").notNull().references(() => roles.id, { onDelete: "cascade" }),
+    permission_id: integer("permission_id").notNull().references(() => permissions.id, { onDelete: "cascade" }),
     created_at: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -77,3 +77,14 @@ export const role_permissions = pgTable(
     index("role_permissions_role_idx").on(t.role_id),
   ],
 );
+
+export const admin_menu_items = pgTable("admin_menu_items", {
+  id: serial("id").primaryKey(),
+  href: varchar("href", { length: 128 }).notNull().unique(),
+  label: varchar("label", { length: 64 }).notNull(),
+  sort_order: integer("sort_order").notNull().default(0),
+  enabled: boolean("enabled").notNull().default(true),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  deleted_at: timestamp("deleted_at", { withTimezone: true }),
+});

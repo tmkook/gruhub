@@ -17,6 +17,8 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { code: "system.permission.write", name: "权限管理", group: "系统", description: "新增、编辑、删除权限点" },
   { code: "system.settings.view", name: "配置查看", group: "系统", description: "查看系统配置" },
   { code: "system.settings.write", name: "配置管理", group: "系统", description: "新增、编辑、启停、删除系统配置" },
+  { code: "system.menu.view", name: "菜单查看", group: "系统", description: "查看侧栏菜单配置" },
+  { code: "system.menu.write", name: "菜单管理", group: "系统", description: "编辑侧栏菜单名称、顺序与显示状态" },
   // 看板
   { code: "dashboard.gateway.view", name: "网关看板", group: "看板", description: "查看网关交易与成功率" },
   { code: "dashboard.merchant.view", name: "商户看板", group: "看板", description: "查看商户交易走势" },
@@ -45,6 +47,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { code: "order.payout.view", name: "代付订单查看", group: "订单", description: "查看代付订单" },
   { code: "order.payout.operate", name: "代付订单操作", group: "订单", description: "查单、冲正、退单代付订单" },
   { code: "order.settlement.view", name: "结算管理", group: "订单", description: "查看结算订单" },
+  { code: "order.settlement.operate", name: "结算重试", group: "订单", description: "将失败结算重新排队" },
   { code: "order.callback.view", name: "回调管理", group: "订单", description: "查看回调与通知日志" },
   { code: "order.callback.operate", name: "回调重试", group: "订单", description: "重试商户通知" },
 ];

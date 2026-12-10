@@ -9,6 +9,7 @@ import {
   type AuthContext,
 } from "../../middlewares/auth.middleware";
 import { merchantsService } from "../../services/merchants.service";
+import { settlementService } from "../../services/settlement.service";
 import { notifyService } from "../../services/notify.service";
 import { portalService } from "../../services/portal.service";
 import { OrderStateError, ordersService } from "../orders/orders.service";
@@ -152,10 +153,10 @@ ordersAdminRouter.post(
 );
 
 ordersAdminRouter.post(
-  "/orders/:id/refund",
+  "/orders/:id/close",
   requireAnyPermission(["order.payin.operate", "order.payout.operate"]),
   async (c) => {
-    return operateOrder(c, "refund");
+    return operateOrder(c, "close");
   },
 );
 
@@ -169,7 +170,7 @@ ordersAdminRouter.post(
 
 async function operateOrder(
   c: Context<AuthContext>,
-  action: "reverse" | "refund" | "retry",
+  action: "reverse" | "close" | "retry",
 ) {
   const id = Number(c.req.param("id"));
   const detail = await portalService.orderDetail(id);
@@ -181,15 +182,15 @@ async function operateOrder(
   if (!hasPermission(c, code)) return c.text("Forbidden", 403);
   try {
     if (action === "reverse") await ordersService.reverse(id);
-    else if (action === "refund") await ordersService.refund(id);
+    else if (action === "close") await ordersService.close(id);
     else await ordersService.retryReturned(id);
     return c.redirect(
       noticeRedirect(
         `/admin/orders/${id}`,
         action === "reverse"
           ? "订单已冲正"
-          : action === "refund"
-            ? "订单已退单"
+          : action === "close"
+            ? "订单关闭流程已处理"
             : "订单已重新提交网关",
       ),
       303,
@@ -234,6 +235,7 @@ ordersAdminRouter.get(
     ]);
     return c.render(
       <SettlementsPage
+        canRetry={hasPermission(c, "order.settlement.operate")}
         result={result}
         merchants={merchants}
         filters={filters}
@@ -241,6 +243,18 @@ ordersAdminRouter.get(
       />,
       { title: "结算管理", user: c.get("user") },
     );
+  },
+);
+
+ordersAdminRouter.post(
+  "/settlements/:id/retry",
+  requirePermission("order.settlement.operate"),
+  async (c) => {
+    const id = parseId(c.req.param("id"));
+    if (!id || !(await settlementService.retry(id))) {
+      return c.redirect(errorRedirect("/admin/settlements", "该订单当前不能重试结算"), 303);
+    }
+    return c.redirect(noticeRedirect("/admin/settlements", "已重新排队结算"), 303);
   },
 );
 
@@ -324,25 +338,18 @@ function adminOrderActions(
       action: `/admin/orders/${order.id}/query`,
       confirm: "确定向网关发起查单？",
     });
-    if (order.pay_status === "failed") {
+    if (order.pay_status === "paid") {
       items.push({
         label: "冲正",
         action: `/admin/orders/${order.id}/reverse`,
-        confirm: "确定冲正该失败订单？",
+        confirm: "确定冲正该已支付订单？",
       });
     }
-    if (order.direction === "payout" && order.pay_status === "returned") {
+    if (["pending", "processing", "returned"].includes(order.pay_status)) {
       items.push({
-        label: "退单",
-        action: `/admin/orders/${order.id}/refund`,
-        confirm: "确定对该退单订单执行退款？",
-      });
-    }
-    if (order.direction === "payin" && order.pay_status === "returned") {
-      items.push({
-        label: "退款",
-        action: `/admin/orders/${order.id}/refund`,
-        confirm: "确定对该退单订单执行退款？",
+        label: "关闭",
+        action: `/admin/orders/${order.id}/close`,
+        confirm: "确认检查并关闭订单？",
       });
     }
     if (order.pay_status === "returned") {

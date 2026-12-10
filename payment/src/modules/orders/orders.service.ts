@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
   DIRECTION,
@@ -7,7 +7,8 @@ import {
   PAY_STATUS,
   SETTLEMENT_STATUS,
   gateways,
-  merchant_wallets,
+  merchants,
+  merchant_ledgers,
   order_request_logs,
   orders,
   products,
@@ -19,7 +20,8 @@ import { notifyService } from "../../services/notify.service";
 import { routingService } from "../../services/routing.service";
 import type { RouteMatch } from "../../services/routing.service";
 import { settingsService } from "../../services/settings.service";
-import { AdapterUnsupportedError } from "../../gateways/base-adapter";
+import { GatewayRejectedError } from "../../gateways/base-adapter";
+import { unsettledAmounts } from "../../services/wallets.service";
 import type { CreatePayinInput, CreatePayoutInput, OrderQuery } from "./orders.schema";
 
 export class OrderDuplicateError extends Error {
@@ -76,7 +78,6 @@ const CALLBACK_TARGET_STATUS = new Set<string>([
   PAY_STATUS.PAID,
   PAY_STATUS.FAILED,
   PAY_STATUS.RETURNED,
-  PAY_STATUS.EXPIRED,
 ]);
 
 /** 仅未终态订单接受回调推进 */
@@ -90,13 +91,15 @@ export const ordersService = {
    * 1. 路由匹配（产品 → 通道 → 网关），返回按策略排序的候选链
    * 2. 按首位候选快照费率并落库（pending）
    * 3. 依候选链调用适配器，失败则降级到下一网关/通道
-   * 4. 全部失败标记 failed 并通知商户
+   * 4. 全部明确拒绝后标记 failed
    */
   async createPayin(
     merchantId: number,
     appId: string,
     input: CreatePayinInput,
   ): Promise<Order> {
+    const existing = await ordersService.getByMerchantNo(merchantId, input.merchant_no);
+    if (existing) throw new OrderDuplicateError(input.merchant_no);
     const routes = await routingService.matchRoutes({
       merchant_id: merchantId,
       product_code: input.product_code,
@@ -161,37 +164,7 @@ export const ordersService = {
       throw err;
     }
 
-    let lastError: unknown = null;
-    for (const route of routes) {
-      try {
-        const result = await routingService.requestPayin(route.gateway, {
-          orderNo,
-          merchantNo: input.merchant_no,
-          amount: input.amount,
-          currency: input.currency,
-          notifyUrl: input.notify_url,
-          subject: input.description,
-        });
-        return updateOrderRoute(
-          created.id,
-          route,
-          input.amount,
-          feeAmount,
-          {
-            gateway_no: result.gatewayNo,
-            pay_url: result.payUrl,
-            pay_status: PAY_STATUS.PROCESSING,
-            settlement_amount: settlementAmount,
-          },
-        );
-      } catch (err) {
-        lastError = err;
-      }
-    }
-
-    await markFailed(created.id);
-    fireNotify(created.id);
-    throw new GatewayCallFailedError(orderNo, lastError);
+    return dispatchOrder(created, routes, input.description);
   },
 
   /**
@@ -199,13 +172,15 @@ export const ordersService = {
    * 1. 路由匹配（产品 → 通道 → 网关，方向 payout），返回候选链
    * 2. 可用额度校验（余额 + 未结算代收 − 未结算代付）
    * 3. 按首位候选快照费率落库（pending，payload 为收款方信息）
-   * 4. 依候选链调用适配器，失败降级；全部失败标记 failed 并通知
+   * 4. 依候选链调用适配器，仅明确拒绝才降级
    */
   async createPayout(
     merchantId: number,
     appId: string,
     input: CreatePayoutInput,
   ): Promise<Order> {
+    const existing = await ordersService.getByMerchantNo(merchantId, input.merchant_no);
+    if (existing) throw new OrderDuplicateError(input.merchant_no);
     const routes = await routingService.matchRoutes({
       merchant_id: merchantId,
       product_code: input.product_code,
@@ -229,6 +204,7 @@ export const ordersService = {
     const settlementAmount = payoutSettlementAmount(input.amount, feeAmount);
     const orderNo = generateOrderNo();
 
+    const expiryMinutes = await settingsService.getNumber("order_expiry_minutes", 30);
     let created: Order;
     try {
       created = await db.transaction(async (tx) => {
@@ -236,7 +212,7 @@ export const ordersService = {
           tx,
           merchantId,
           input.currency,
-          settlementAmount,
+          settlementAmount, input.merchant_no,
         );
         const rows = await tx
           .insert(orders)
@@ -264,6 +240,7 @@ export const ordersService = {
             profit_amount: feeAmount - initialCost,
             settlement_amount: settlementAmount,
             settlement_status: SETTLEMENT_STATUS.PENDING,
+            expires_at: new Date(Date.now() + expiryMinutes * 60_000),
           })
           .returning();
         return rows[0]!;
@@ -273,37 +250,7 @@ export const ordersService = {
       throw err;
     }
 
-    let lastError: unknown = null;
-    for (const route of routes) {
-      try {
-        const result = await routingService.requestPayout(route.gateway, {
-          orderNo,
-          merchantNo: input.merchant_no,
-          amount: input.amount,
-          currency: input.currency,
-          notifyUrl: input.notify_url,
-          subject: input.description,
-          payload: { ...input.payload },
-        });
-        return updateOrderRoute(
-          created.id,
-          route,
-          input.amount,
-          feeAmount,
-          {
-            gateway_no: result.gatewayNo,
-            pay_status: PAY_STATUS.PROCESSING,
-            settlement_amount: settlementAmount,
-          },
-        );
-      } catch (err) {
-        lastError = err;
-      }
-    }
-
-    await markFailed(created.id);
-    fireNotify(created.id);
-    throw new GatewayCallFailedError(orderNo, lastError);
+    return dispatchOrder(created, routes, input.description);
   },
 
   /**
@@ -311,7 +258,7 @@ export const ordersService = {
    * 1. 从报文取 order_no，定位订单与网关
    * 2. 交给对应适配器验签并解析为 CallbackEvent
    * 3. 状态机允许时更新（条件更新保证并发/重复回调幂等）
-   * 4. 终态触发商户通知（失败由 notify-retry 命令重试）
+   * 4. 支付成功后触发商户通知（失败由 notify-retry 命令重试）
    * 5. 每次回调落 order_request_logs
    */
   async handleCallback(
@@ -325,7 +272,7 @@ export const ordersService = {
     const [order] = await db
       .select()
       .from(orders)
-      .where(and(eq(orders.order_no, orderNo), isNull(orders.deleted_at)))
+      .where(and(or(eq(orders.gateway_request_no, orderNo), eq(orders.order_no, orderNo)), isNull(orders.deleted_at)))
       .limit(1);
     if (!order) throw new CallbackOrderNotFoundError(orderNo);
     if (order.gateway_id === null) {
@@ -343,14 +290,30 @@ export const ordersService = {
 
     try {
       const event = await routingService.parseCallback(gateway, raw, headers);
+      if (event.orderNo !== order.gateway_request_no && (order.gateway_request_no !== null || event.orderNo !== order.order_no)) {
+        throw new CallbackPayloadError("回调与当前网关请求不匹配");
+      }
+      if ((event.amount !== undefined && event.amount !== order.amount) ||
+          (event.gatewayNo && order.gateway_no && event.gatewayNo !== order.gateway_no)) {
+        throw new CallbackPayloadError("回调金额或网关订单号不匹配");
+      }
 
       if (
         !CALLBACK_TARGET_STATUS.has(event.status) ||
+        (event.status === PAY_STATUS.RETURNED && order.direction !== DIRECTION.PAYOUT) ||
         order.pay_status === event.status ||
-        !isCallbackUpdatable(order.pay_status)
+        order.pay_status !== PAY_STATUS.PROCESSING
       ) {
         await recordCallbackLog(order, meta.url, raw, startedAt, LOG_RESULT.DUPLICATE, null);
         return { order, duplicate: true };
+      }
+
+      if (event.status === PAY_STATUS.PAID) {
+        const confirmation = await routingService.queryGateway(gateway, event.orderNo);
+        if (confirmation.status !== PAY_STATUS.PAID ||
+            (confirmation.gatewayNo && event.gatewayNo && confirmation.gatewayNo !== event.gatewayNo)) {
+          throw new CallbackPayloadError("网关查单尚未确认支付成功");
+        }
       }
 
       const now = new Date();
@@ -361,19 +324,21 @@ export const ordersService = {
       if (event.gatewayNo) patch.gateway_no = event.gatewayNo;
       if (event.status === PAY_STATUS.PAID) {
         patch.paid_at = event.paidAt ?? now;
+        patch.settlement_status = SETTLEMENT_STATUS.PROCESSING;
       }
       if (
         event.status === PAY_STATUS.FAILED ||
         event.status === PAY_STATUS.RETURNED
       ) {
         patch.failed_at = now;
+        patch.settlement_amount = 0;
       }
 
       const [updated] = await db
         .update(orders)
         .set(patch)
         .where(
-          and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status)),
+          and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status), requestMatches(order)),
         )
         .returning();
 
@@ -387,7 +352,7 @@ export const ordersService = {
         duplicate ? LOG_RESULT.DUPLICATE : LOG_RESULT.SUCCESS,
         null,
       );
-      if (!duplicate) fireNotify(settled.id);
+      if (updated?.pay_status === PAY_STATUS.PAID) fireNotify(settled.id);
 
       return { order: settled, duplicate };
     } catch (err) {
@@ -422,20 +387,17 @@ export const ordersService = {
       .limit(1);
     if (!gateway) throw new OrderStateError(orderId, "网关不存在，无法查单");
 
-    const result = await routingService.queryGateway(gateway, order.order_no);
+    const result = await routingService.queryGateway(gateway, order.gateway_request_no ?? order.order_no);
     const terminal = new Set<string>([
       PAY_STATUS.PAID,
       PAY_STATUS.FAILED,
       PAY_STATUS.RETURNED,
-      PAY_STATUS.REFUNDED,
-      PAY_STATUS.REVERSED,
-      PAY_STATUS.EXPIRED,
-    ]);
+        ]);
 
     if (
       terminal.has(result.status) &&
-      !terminal.has(order.pay_status) &&
-      result.status !== "unknown"
+      (result.status !== PAY_STATUS.RETURNED || order.direction === DIRECTION.PAYOUT) && (isCallbackUpdatable(order.pay_status) ||
+        (order.pay_status === PAY_STATUS.FAILED && result.status === PAY_STATUS.PAID))
     ) {
       const now = new Date();
       const patch: Partial<NewOrder> = {
@@ -445,45 +407,65 @@ export const ordersService = {
       if (result.gatewayNo) patch.gateway_no = result.gatewayNo;
       if (result.status === PAY_STATUS.PAID) {
         patch.paid_at = result.paidAt ?? now;
+        patch.settlement_amount = order.direction === DIRECTION.PAYIN
+          ? payinSettlementAmount(order.amount, order.fee_amount)
+          : payoutSettlementAmount(order.amount, order.fee_amount);
+        patch.settlement_status = SETTLEMENT_STATUS.PROCESSING;
       } else {
         patch.failed_at = now;
+        patch.settlement_amount = 0;
       }
 
       const [updated] = await db
         .update(orders)
         .set(patch)
         .where(
-          and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status)),
+          and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status), requestMatches(order)),
         )
         .returning();
-      if (updated) fireNotify(updated.id);
+      if (updated?.pay_status === PAY_STATUS.PAID) fireNotify(updated.id);
       return { order: updated ?? order, upstream_status: result.status };
     }
 
     return { order, upstream_status: result.status };
   },
 
-  /** 冲正：仅失败订单，且未结算；settlement_amount 取反后随下次结算逆向入账 */
   async reverse(orderId: number): Promise<Order> {
-    return negateSettlement(orderId, PAY_STATUS.FAILED, PAY_STATUS.REVERSED);
+    const initial = await findOrder(orderId);
+    return db.transaction(async (tx) => {
+      const [merchant] = await tx.select().from(merchants).where(eq(merchants.id, initial.merchant_id)).for("update");
+      const [order] = await tx.select().from(orders).where(eq(orders.id, orderId)).for("update");
+      if (!merchant || !order || order.deleted_at || order.pay_status !== PAY_STATUS.PAID) {
+        throw new OrderStateError(orderId, "仅支付成功的订单可撤销");
+      }
+      const settled = order.settlement_status === SETTLEMENT_STATUS.SUCCESS;
+      const now = new Date();
+      if (settled) {
+        const [entry] = await tx.select().from(merchant_ledgers)
+          .where(and(eq(merchant_ledgers.order_id, orderId), eq(merchant_ledgers.event_type, "settlement")));
+        if (!entry) throw new OrderStateError(orderId, "缺少原结算流水");
+        const balance = merchant.balance - entry.event_amount;
+        await tx.insert(merchant_ledgers).values({
+          merchant_id: merchant.id, order_id: orderId, event_type: "reversal",
+          event_amount: -entry.event_amount, balance_before: merchant.balance,
+          balance_after: balance, remark: order.order_no,
+        });
+        await tx.update(merchants).set({ balance, updated_at: now }).where(eq(merchants.id, merchant.id));
+      }
+      const [updated] = await tx.update(orders).set({
+        pay_status: PAY_STATUS.REVERSED,
+        settlement_status: settled ? SETTLEMENT_STATUS.SUCCESS : SETTLEMENT_STATUS.PENDING,
+        settlement_amount: settled ? order.settlement_amount : 0,
+        failed_at: now, updated_at: now,
+      }).where(eq(orders.id, orderId)).returning();
+      return updated!;
+    });
   },
 
-  /**
-   * 退单重试：returned 订单重新走完整路由，成功后回到 processing。
-   * 费用快照保留商户费率，上游成本按新网关重新快照。
-   */
   async retryReturned(orderId: number): Promise<Order> {
-    const [order] = await db
-      .select()
-      .from(orders)
-      .where(and(eq(orders.id, orderId), isNull(orders.deleted_at)))
-      .limit(1);
-    if (!order) throw new OrderStateError(orderId, "订单不存在");
-    if (order.pay_status !== PAY_STATUS.RETURNED) {
-      throw new OrderStateError(orderId, "仅退单订单可以重试");
-    }
-    if (order.settlement_status !== SETTLEMENT_STATUS.PENDING) {
-      throw new OrderStateError(orderId, "订单已结算，不能重试");
+    const order = await findOrder(orderId);
+    if (order.pay_status !== PAY_STATUS.RETURNED || order.direction !== DIRECTION.PAYOUT) {
+      throw new OrderStateError(orderId, "仅代付退单可重试");
     }
     if (order.product_id === null) {
       throw new OrderStateError(orderId, "订单缺少产品信息，无法重试");
@@ -503,110 +485,46 @@ export const ordersService = {
       currency: order.currency,
     });
 
-    let lastError: unknown = null;
-    for (const route of routes) {
-      try {
-        if (order.direction === DIRECTION.PAYIN) {
-          const expiryMinutes = await settingsService.getNumber(
-            "order_expiry_minutes",
-            30,
-          );
-          const result = await routingService.requestPayin(route.gateway, {
-            orderNo: order.order_no,
-            merchantNo: order.merchant_no,
-            amount: order.amount,
-            currency: order.currency,
-            notifyUrl: order.notify_url,
-          });
-          return updateOrderRoute(
-            order.id,
-            route,
-            order.amount,
-            order.fee_amount,
-            {
-              gateway_no: result.gatewayNo,
-              pay_url: result.payUrl,
-              pay_status: PAY_STATUS.PROCESSING,
-              failed_at: null,
-              expires_at: new Date(Date.now() + expiryMinutes * 60 * 1000),
-              settlement_amount: order.settlement_amount,
-            },
-          );
-        }
-
-        const result = await routingService.requestPayout(route.gateway, {
-          orderNo: order.order_no,
-          merchantNo: order.merchant_no,
-          amount: order.amount,
-          currency: order.currency,
-          notifyUrl: order.notify_url,
-          payload: order.payload ?? {},
-        });
-        return updateOrderRoute(
-          order.id,
-          route,
-          order.amount,
-          order.fee_amount,
-          {
-            gateway_no: result.gatewayNo,
-            pay_status: PAY_STATUS.PROCESSING,
-            failed_at: null,
-            settlement_amount: order.settlement_amount,
-          },
-        );
-      } catch (err) {
-        lastError = err;
-      }
-    }
-
-    await markFailed(order.id);
-    fireNotify(order.id);
-    throw new GatewayCallFailedError(order.order_no, lastError);
+    const { fee_rate, fee_fixed } = routes[0]!.merchantProduct;
+    const feeAmount = calcFee(order.amount, fee_rate, fee_fixed);
+    const settlementAmount = payoutSettlementAmount(order.amount, feeAmount);
+    const expiryMinutes = await settingsService.getNumber("order_expiry_minutes", 30);
+    const pending = await db.transaction(async (tx) => {
+      await assertPayoutBalance(tx, order.merchant_id, order.currency, settlementAmount);
+      const [updated] = await tx.update(orders).set({
+        pay_status: PAY_STATUS.PENDING, fee_rate, fee_fixed, fee_amount: feeAmount,
+        expires_at: new Date(Date.now() + expiryMinutes * 60_000), settlement_amount: settlementAmount,
+        gateway_request_no: null, gateway_no: null, failed_at: null, updated_at: new Date(),
+      }).where(and(eq(orders.id, orderId), eq(orders.pay_status, PAY_STATUS.RETURNED))).returning();
+      if (!updated) throw new OrderStateError(orderId, "订单状态已变化");
+      return updated;
+    });
+    return dispatchOrder(pending, routes);
   },
 
-  /**
-   * 退款：仅退单订单，且未结算。
-   * 先调用上游退款（网关不支持时返回错误），成功后将 settlement_amount 取反，
-   * 随下次批量结算逆向入账。
-   */
-  async refund(orderId: number): Promise<Order> {
-    const [order] = await db
-      .select()
-      .from(orders)
-      .where(and(eq(orders.id, orderId), isNull(orders.deleted_at)))
-      .limit(1);
-    if (!order) throw new OrderStateError(orderId, "订单不存在");
-    if (order.pay_status !== PAY_STATUS.RETURNED) {
-      throw new OrderStateError(orderId, "仅退单订单可以退款");
-    }
-    if (order.settlement_status !== SETTLEMENT_STATUS.PENDING) {
-      throw new OrderStateError(orderId, "订单已结算，不能直接退款");
-    }
-    if (order.gateway_id === null) {
-      throw new OrderStateError(orderId, "订单没有关联网关，无法退款");
-    }
-    const [gateway] = await db
-      .select()
-      .from(gateways)
-      .where(eq(gateways.id, order.gateway_id))
-      .limit(1);
-    if (!gateway) throw new OrderStateError(orderId, "网关不存在，无法退款");
-
-    try {
-      await routingService.refundGateway(gateway, {
-        orderNo: order.order_no,
-        gatewayNo: order.gateway_no,
-        amount: order.amount,
-        currency: order.currency,
-      });
-    } catch (err) {
-      if (err instanceof AdapterUnsupportedError) {
-        throw new OrderStateError(orderId, "网关不支持退款");
+  async close(orderId: number): Promise<Order> {
+    const order = await findOrder(orderId);
+    if (order.pay_status === PAY_STATUS.PROCESSING) {
+      if (order.gateway_id === null) throw new OrderStateError(orderId, "缺少本次网关");
+      const [gateway] = await db.select().from(gateways).where(eq(gateways.id, order.gateway_id));
+      if (!gateway) throw new OrderStateError(orderId, "网关不存在");
+      const result = await routingService.queryGateway(gateway, order.gateway_request_no ?? order.order_no);
+      if (result.status === PAY_STATUS.PAID) {
+        return (await ordersService.queryOrder(orderId)).order;
       }
-      throw err;
+      if (result.status !== PAY_STATUS.FAILED && result.status !== PAY_STATUS.RETURNED) {
+        throw new OrderStateError(orderId, "尚未确认上游不会付款");
+      }
+    } else if (order.pay_status !== PAY_STATUS.RETURNED && order.pay_status !== PAY_STATUS.PENDING) {
+      throw new OrderStateError(orderId, "当前状态不能关闭");
     }
-
-    return negateSettlement(orderId, PAY_STATUS.RETURNED, PAY_STATUS.REFUNDED);
+    const now = new Date();
+    const [updated] = await db.update(orders).set({
+      pay_status: PAY_STATUS.CLOSED, settlement_amount: 0, failed_at: now, updated_at: now,
+    }).where(and(eq(orders.id, orderId), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
+    if (!updated) throw new OrderStateError(orderId, "订单状态已变化");
+    fireNotify(orderId);
+    return updated;
   },
 
   /** 商户范围内按 merchant_no 或 order_no 查单（二选一） */
@@ -724,142 +642,80 @@ function readCallbackOrderNo(raw: string): string {
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** 成交路由确定后写回订单：通道/网关/成本快照与上游单号 */
-async function updateOrderRoute(
-  orderId: number,
-  route: RouteMatch,
-  amount: number,
-  feeAmount: number,
-  patch: Partial<NewOrder>,
-): Promise<Order> {
-  const costAmount = calcFee(
-    amount,
-    route.gateway.fee_rate,
-    route.gateway.fee_fixed,
-  );
-  const [updated] = await db
-    .update(orders)
-    .set({
-      product_id: route.product.id,
-      channel_id: route.channel.id,
-      gateway_id: route.gateway.id,
-      pay_type: route.gateway.pay_type,
-      cost_rate: route.gateway.fee_rate,
-      cost_fixed: route.gateway.fee_fixed,
-      cost_amount: costAmount,
-      profit_amount: feeAmount - costAmount,
-      ...patch,
+async function findOrder(id: number) {
+  const [order] = await db.select().from(orders).where(and(eq(orders.id, id), isNull(orders.deleted_at)));
+  if (!order) throw new OrderStateError(id, "订单不存在");
+  return order;
+}
+
+function requestMatches(order: Order) {
+  return order.gateway_request_no ? eq(orders.gateway_request_no, order.gateway_request_no) : isNull(orders.gateway_request_no);
+}
+
+async function dispatchOrder(order: Order, routes: RouteMatch[], description?: string): Promise<Order> {
+  let lastError: unknown;
+  for (const route of routes) {
+    const requestNo = generateOrderNo();
+    const costAmount = calcFee(order.amount, route.gateway.fee_rate, route.gateway.fee_fixed);
+    const [attempt] = await db.update(orders).set({
+      product_id: route.product.id, channel_id: route.channel.id, gateway_id: route.gateway.id,
+      gateway_request_no: requestNo, pay_type: route.gateway.pay_type, pay_status: PAY_STATUS.PROCESSING,
+      cost_rate: route.gateway.fee_rate, cost_fixed: route.gateway.fee_fixed,
+      cost_amount: costAmount, profit_amount: order.fee_amount - costAmount, updated_at: new Date(),
+    }).where(and(eq(orders.id, order.id), eq(orders.pay_status, PAY_STATUS.PENDING),
+      isNull(orders.deleted_at), requestMatches(order))).returning();
+    if (!attempt) return findOrder(order.id);
+    const params = {
+      orderNo: requestNo, merchantNo: order.merchant_no, amount: order.amount,
+      currency: order.currency, notifyUrl: order.notify_url, subject: description, payload: order.payload ?? {},
+    };
+    let response;
+    try {
+      response = order.direction === DIRECTION.PAYIN
+        ? await routingService.requestPayin(route.gateway, params)
+        : await routingService.requestPayout(route.gateway, params);
+    } catch (error) {
+      if (!(error instanceof GatewayRejectedError)) {
+        if (order.direction === DIRECTION.PAYIN) throw new GatewayCallFailedError(order.order_no, error);
+        return findOrder(order.id);
+      }
+      lastError = error;
+      const [pending] = await db.update(orders).set({ pay_status: PAY_STATUS.PENDING, updated_at: new Date() })
+        .where(and(eq(orders.id, order.id), eq(orders.pay_status, PAY_STATUS.PROCESSING), requestMatches(attempt))).returning();
+      if (!pending) return findOrder(order.id);
+      order = pending;
+      continue;
+    }
+    const [updated] = await db.update(orders).set({
+      gateway_no: response.gatewayNo,
+      ...("payUrl" in response ? { pay_url: response.payUrl as string } : {}),
       updated_at: new Date(),
-    })
-    .where(eq(orders.id, orderId))
-    .returning();
-  return updated!;
-}
-
-async function markFailed(orderId: number): Promise<void> {
-  await db
-    .update(orders)
-    .set({
-      pay_status: PAY_STATUS.FAILED,
-      failed_at: new Date(),
-      updated_at: new Date(),
-    })
-    .where(eq(orders.id, orderId));
-}
-
-/**
- * 代付可用额度 = 钱包余额 + 未结算代收 − 未结算代付。
- * 未结算 = pay_status=paid 且 settlement_status=pending。
- * 在事务内对钱包行加锁，避免并发建单重复占用。
- * 校验条件：可用额度 > amount + fee_amount。
- */
-async function assertPayoutBalance(
-  tx: Tx,
-  merchantId: number,
-  currency: string,
-  required: number,
-): Promise<void> {
-  const [wallet] = await tx
-    .select()
-    .from(merchant_wallets)
-    .where(
-      and(
-        eq(merchant_wallets.merchant_id, merchantId),
-        eq(merchant_wallets.currency, currency),
-      ),
-    )
-    .for("update")
-    .limit(1);
-
-  if (!wallet || !wallet.enabled) {
-    throw new InsufficientPayoutBalanceError(0, required);
+    }).where(and(eq(orders.id, order.id), requestMatches(attempt))).returning();
+    return updated ?? findOrder(order.id);
   }
-
-  const [unsettled] = await tx
-    .select({
-      payin: sql<number>`coalesce(sum(${orders.settlement_amount}) filter (where ${orders.direction} = ${DIRECTION.PAYIN}), 0)`,
-      payout: sql<number>`coalesce(sum(${orders.settlement_amount}) filter (where ${orders.direction} = ${DIRECTION.PAYOUT}), 0)`,
-    })
-    .from(orders)
-    .where(
-      and(
-        eq(orders.merchant_id, merchantId),
-        eq(orders.currency, currency),
-        eq(orders.pay_status, PAY_STATUS.PAID),
-        eq(orders.settlement_status, SETTLEMENT_STATUS.PENDING),
-        isNull(orders.deleted_at),
-      ),
-    );
-
-  const available =
-    wallet.balance + Number(unsettled?.payin ?? 0) - Number(unsettled?.payout ?? 0);
-  if (available <= required) {
-    throw new InsufficientPayoutBalanceError(available, required);
-  }
+  await db.update(orders).set({
+    pay_status: PAY_STATUS.FAILED, settlement_amount: 0, failed_at: new Date(), updated_at: new Date(),
+  }).where(and(eq(orders.id, order.id), eq(orders.pay_status, PAY_STATUS.PENDING), requestMatches(order)));
+  throw new GatewayCallFailedError(order.order_no, lastError);
 }
 
-/** 回调/退款/冲正后的商户通知：异步触发，失败由 notify-retry 命令兜底 */
+async function assertPayoutBalance(tx: Tx, merchantId: number, currency: string, required: number, merchantNo?: string): Promise<void> {
+  const [merchant] = await tx.select().from(merchants)
+    .where(and(eq(merchants.id, merchantId), eq(merchants.currency, currency), isNull(merchants.deleted_at)))
+    .for("update");
+  if (!merchant || !merchant.enabled) throw new InsufficientPayoutBalanceError(0, required);
+  if (merchantNo) {
+    const [existing] = await tx.select({ id: orders.id }).from(orders)
+      .where(and(eq(orders.merchant_id, merchantId), eq(orders.merchant_no, merchantNo)));
+    if (existing) throw new OrderDuplicateError(merchantNo);
+  }
+  const { payin, payout } = await unsettledAmounts(tx, merchantId, currency);
+  const available = merchant.balance + payin - payout;
+  if (available <= required) throw new InsufficientPayoutBalanceError(available, required);
+}
+
 function fireNotify(orderId: number): void {
-  void notifyService
-    .notify(orderId)
-    .catch((err) => console.error("[notify] 触发失败", err));
-}
-
-/** 退款/冲正共用：校验来源状态 + 未结算，取反 settlement_amount */
-async function negateSettlement(
-  orderId: number,
-  fromStatus: string,
-  toStatus: string,
-): Promise<Order> {
-  const [order] = await db
-    .select()
-    .from(orders)
-    .where(and(eq(orders.id, orderId), isNull(orders.deleted_at)))
-    .limit(1);
-  if (!order) throw new OrderStateError(orderId, "订单不存在");
-  if (order.pay_status !== fromStatus) {
-    throw new OrderStateError(
-      orderId,
-      `当前状态 ${order.pay_status} 不允许流转到 ${toStatus}`,
-    );
-  }
-  if (order.settlement_status !== SETTLEMENT_STATUS.PENDING) {
-    throw new OrderStateError(orderId, "订单已结算，不能直接冲正/退款");
-  }
-
-  const [updated] = await db
-    .update(orders)
-    .set({
-      pay_status: toStatus,
-      settlement_amount: sql`-${orders.settlement_amount}`,
-      settlement_status: SETTLEMENT_STATUS.PENDING,
-      updated_at: new Date(),
-    })
-    .where(and(eq(orders.id, orderId), eq(orders.pay_status, fromStatus)))
-    .returning();
-
-  if (!updated) throw new OrderStateError(orderId, "状态已变化，请重试");
-  fireNotify(updated.id);
-  return updated;
+  void notifyService.notify(orderId).catch((err) => console.error("[notify] 触发失败", err));
 }
 
 /** 回调日志：append-only，写失败不影响回调主流程 */

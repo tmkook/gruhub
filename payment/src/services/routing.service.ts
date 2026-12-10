@@ -6,6 +6,7 @@ import {
   gateways,
   gateway_daily_stats,
   merchant_products,
+  merchants,
   orders,
   product_channels,
   products,
@@ -144,7 +145,7 @@ export const routingService = {
         adapter_uri: gateways.adapter_uri,
       })
       .from(gateways)
-      .where(isNull(gateways.deleted_at))
+      .where(and(isNull(gateways.deleted_at), eq(gateways.enabled, true)))
       .orderBy(asc(gateways.id));
   },
 
@@ -190,12 +191,17 @@ export const routingService = {
       .select({ mp: merchant_products, p: products })
       .from(merchant_products)
       .innerJoin(products, eq(products.id, merchant_products.product_id))
+      .innerJoin(merchants, eq(merchants.id, merchant_products.merchant_id))
       .where(
         and(
           eq(merchant_products.merchant_id, input.merchant_id),
           eq(products.code, input.product_code),
           eq(merchant_products.direction, input.direction),
+          eq(merchants.enabled, true),
+          eq(merchants.currency, input.currency),
+          isNull(merchants.deleted_at),
           eq(merchant_products.enabled, true),
+          isNull(merchant_products.deleted_at),
           eq(products.enabled, true),
           isNull(products.deleted_at),
         ),
@@ -216,6 +222,7 @@ export const routingService = {
         and(
           eq(product_channels.product_id, p.id),
           eq(product_channels.enabled, true),
+          isNull(product_channels.deleted_at),
           eq(channels.enabled, true),
           isNull(channels.deleted_at),
         ),
@@ -237,6 +244,7 @@ export const routingService = {
           and(
             eq(channel_gateways.channel_id, row.ch.id),
             eq(channel_gateways.enabled, true),
+            isNull(channel_gateways.deleted_at),
             eq(gateways.enabled, true),
             eq(gateways.currency, input.currency),
             eq(gateways.direction, input.direction),

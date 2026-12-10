@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, isNotNull, ne, or, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
   LOG_RESULT,
@@ -14,13 +14,7 @@ import {
 import { hmacSha256Hex } from "#library/signature";
 
 /** 需要通知商户的订单状态（见 merchant-docking.md 4.1） */
-const NOTIFIABLE_STATUS = [
-  "paid",
-  "failed",
-  "refunded",
-  "reversed",
-  "expired",
-] as const;
+const NOTIFIABLE_STATUS = ["paid", "closed"] as const;
 
 /** 通知超时：5 秒（商户未及时响应视为失败并重试） */
 const NOTIFY_TIMEOUT_MS = 5000;
@@ -56,7 +50,7 @@ export const notifyService = {
       .where(and(eq(orders.id, orderId), isNull(orders.deleted_at)))
       .limit(1);
     if (!order) return { ok: false, status: null, error: "order not found" };
-    if (!isNotifiable(order.pay_status)) {
+    if (!notificationStatus(order) || order.notify_status === NOTIFY_STATUS.SUCCESS) {
       return { ok: false, skipped: true, status: null };
     }
 
@@ -77,16 +71,19 @@ export const notifyService = {
       return { ok: false, status: null, error: "no notify_url" };
     }
 
-    const notifyTime = new Date().toISOString();
+    const status = notificationStatus(order)!;
+    const notifyTime = (status === "paid" ? order.paid_at : order.failed_at)?.toISOString()
+      ?? order.created_at.toISOString();
     const body = JSON.stringify({
-      event: `order.${order.pay_status}`,
+      event: `order.${status}`,
       order_no: order.order_no,
       merchant_no: order.merchant_no,
-      pay_status: order.pay_status,
+      pay_status: status,
       amount: order.amount,
       fee_amount: order.fee_amount,
-      settlement_amount: order.settlement_amount,
-      settlement_status: order.settlement_status,
+      settlement_amount: status === "closed" ? 0 : order.direction === "payin"
+        ? order.amount - order.fee_amount : order.amount + order.fee_amount,
+      settlement_status: status === "paid" ? "processing" : "pending",
       currency: order.currency,
       paid_at: order.paid_at?.toISOString() ?? null,
       notify_time: notifyTime,
@@ -94,7 +91,7 @@ export const notifyService = {
 
     const stringToSign = [
       order.order_no,
-      order.pay_status,
+      status,
       String(order.amount),
       order.currency,
       notifyTime,
@@ -107,7 +104,7 @@ export const notifyService = {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "x-notify-id": crypto.randomUUID(),
+          "x-notify-id": `${order.order_no}:${status}`,
           "x-notify-signature": signature,
           "x-notify-timestamp": String(startedAt),
         },
@@ -162,7 +159,8 @@ export const notifyService = {
         .from(orders)
         .where(
           and(
-            inArray(orders.pay_status, [...NOTIFIABLE_STATUS]),
+            or(inArray(orders.pay_status, [...NOTIFIABLE_STATUS]),
+              and(eq(orders.pay_status, "reversed"), isNotNull(orders.paid_at))),
             ne(orders.notify_status, NOTIFY_STATUS.SUCCESS),
             sql`${orders.notify_count} < ${maxRetry}`,
             isNull(orders.deleted_at),
@@ -190,8 +188,9 @@ export const notifyService = {
   },
 };
 
-function isNotifiable(status: string): boolean {
-  return (NOTIFIABLE_STATUS as readonly string[]).includes(status);
+function notificationStatus(order: Order) {
+  if (order.pay_status === "closed") return "closed";
+  if (order.pay_status === "paid" || (order.pay_status === "reversed" && order.paid_at)) return "paid";
 }
 
 /** 按重试间隔判断是否到期：15s / 30s / 60s / 120s / 300s */
@@ -236,20 +235,17 @@ async function resolveApp(order: Order) {
 }
 
 async function updateNotifyState(order: Order, ok: boolean): Promise<void> {
-  const nextCount = order.notify_count + 1;
   const maxRetry = await getMaxNotifyRetry();
   await db
     .update(orders)
     .set({
-      notify_count: nextCount,
+      notify_count: sql`${orders.notify_count} + 1`,
       notify_status: ok
         ? NOTIFY_STATUS.SUCCESS
-        : nextCount >= maxRetry
-          ? NOTIFY_STATUS.FAILED
-          : NOTIFY_STATUS.PENDING,
+        : sql`case when ${orders.notify_count} + 1 >= ${maxRetry} then ${NOTIFY_STATUS.FAILED} else ${NOTIFY_STATUS.PENDING} end`,
       updated_at: new Date(),
     })
-    .where(eq(orders.id, order.id));
+    .where(and(eq(orders.id, order.id), ne(orders.notify_status, NOTIFY_STATUS.SUCCESS)));
 }
 
 async function getMaxNotifyRetry(): Promise<number> {

@@ -32,6 +32,7 @@ export function SettlementsPage(props: {
     created_to?: string;
   };
   error?: string;
+  canRetry?: boolean;
 }) {
   const tpl = hrefTemplate("/admin/settlements", {
     merchant_id: props.filters.merchant_id,
@@ -179,6 +180,11 @@ export function SettlementsPage(props: {
                         status={order.settlement_status}
                         kind="settlement"
                       />
+                      {props.canRetry && order.pay_status === "paid" && order.settlement_status === "failed" &&
+                        <form method="post" action={`/admin/settlements/${order.id}/retry`}>
+                          <button type="submit" class="btn" data-size="sm">重试结算</button>
+                        </form>}
+
                     </td>
                     <td data-column="time" class="text-xs text-muted-foreground">
                       {fmtTime(order.settlement_at)}

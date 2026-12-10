@@ -18,8 +18,8 @@ export const merchant_daily_stats = pgTable(
   {
     id: serial("id").primaryKey(),
     merchant_id: integer("merchant_id").notNull(),
-    product_id: integer("product_id"),
-    channel_id: integer("channel_id"),
+    product_id: integer("main_channel_id"),
+    channel_id: integer("sub_channel_id"),
     gateway_id: integer("gateway_id"),
     currency: varchar("currency", { length: 3 }).notNull(),
     direction: varchar("direction", { length: 24 })

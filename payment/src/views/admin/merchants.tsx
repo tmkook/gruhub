@@ -243,6 +243,7 @@ export function MerchantsPage(props: {
             type="email"
             required
           />
+          <TextField label="结算币种" name="currency" value="USD" required />
           <TextField label="法人证件号" name="legal_idcard" required />
           <TextField label="法人地址" name="legal_address" required />
           <TextField label="营业执照号" name="legal_license" />
@@ -254,7 +255,7 @@ export function MerchantsPage(props: {
             value="company"
             options={[
               { value: "company", label: "company" },
-              { value: "studio", label: "studio" },
+              { value: "personal", label: "personal" },
               { value: "individual", label: "individual" },
             ]}
           />

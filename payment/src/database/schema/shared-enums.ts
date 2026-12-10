@@ -12,15 +12,15 @@ export const PAY_STATUS = {
   PAID: "paid",
   FAILED: "failed",
   RETURNED: "returned",
-  REFUNDED: "refunded",
   REVERSED: "reversed",
-  EXPIRED: "expired",
+  CLOSED: "closed",
 } as const;
 export type PayStatus = (typeof PAY_STATUS)[keyof typeof PAY_STATUS];
 
-/** 结算状态：无 processing 中间态 */
+/** 结算状态 */
 export const SETTLEMENT_STATUS = {
   PENDING: "pending",
+  PROCESSING: "processing",
   SUCCESS: "success",
   FAILED: "failed",
 } as const;
@@ -49,7 +49,7 @@ export type RoutingStrategy =
 /** 商户主体类型 */
 export const LEGAL_ENTITY_TYPE = {
   COMPANY: "company",
-  STUDIO: "studio",
+  PERSONAL: "personal",
   INDIVIDUAL: "individual",
 } as const;
 export type LegalEntityType =
