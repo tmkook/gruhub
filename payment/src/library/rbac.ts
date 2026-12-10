@@ -41,6 +41,16 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { code: "gateway.manage.write", name: "网关管理", group: "产品", description: "新增、编辑、删除网关与适配器配置" },
   { code: "interface.manage.view", name: "支付接口查看", group: "产品", description: "查看适配器注册表" },
   { code: "interface.manage.write", name: "支付接口管理", group: "产品", description: "登记、编辑、删除适配器" },
+  // 上游管理
+  { code: "upstream.client.view", name: "核销客户查看", group: "上游管理", description: "查询客户、余额、限额与统计" },
+  { code: "upstream.client.write", name: "核销客户管理", group: "上游管理", description: "管理客户资料、限额与启用状态" },
+  { code: "upstream.client.balance", name: "核销客户调账", group: "上游管理", description: "增加或扣减核销客户余额" },
+  { code: "upstream.device.view", name: "核销设备查看", group: "上游管理", description: "查询设备状态与统计" },
+  { code: "upstream.device.write", name: "核销设备管理", group: "上游管理", description: "管理设备优先级与启用状态" },
+  { code: "upstream.account.view", name: "核销账号查看", group: "上游管理", description: "查询账号授权状态与统计" },
+  { code: "upstream.account.write", name: "核销账号管理", group: "上游管理", description: "管理账号优先级与启用状态" },
+  { code: "upstream.pool.view", name: "核销码池查看", group: "上游管理", description: "查询支付、分配与通知状态" },
+  { code: "upstream.pool.write", name: "核销码池管理", group: "上游管理", description: "管理预订单批量任务和通知异常" },
   // 订单
   { code: "order.payin.view", name: "代收订单查看", group: "订单", description: "查看代收订单" },
   { code: "order.payin.operate", name: "代收订单操作", group: "订单", description: "查单、冲正代收订单" },

@@ -17,7 +17,7 @@ try {
     console.log("已有归档任务在执行，跳过");
   } else {
     console.log(
-      `归档完成（保留 ${result.retention_days} 天）：订单 ${result.orders}，日志 ${result.logs}，统计 ${result.stats}，流水 ${result.ledgers}`,
+      `归档完成（保留 ${result.retention_days} 天）：订单 ${result.orders}，日志 ${result.logs}，统计 ${result.stats}，流水 ${result.ledgers}，已确认过期预订单 ${result.expiredCodes}`,
     );
   }
 

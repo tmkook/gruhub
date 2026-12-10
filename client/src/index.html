@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>GruPay 核销客户端</title>
+    <link rel="stylesheet" href="basecoat.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong>GruPay</strong><span id="connection" role="status">未连接</span>
+    </header>
+    <nav aria-label="主导航">
+      <button data-page="home">首页</button
+      ><button data-page="accounts">账号</button
+      ><button data-page="settings">设置</button>
+    </nav>
+    <main>
+      <p id="notice" role="status" hidden></p>
+      <section id="home">
+        <h1>服务状态</h1>
+        <div class="card summary">
+          <h2 id="service">服务已暂停</h2>
+          <p id="latency">连接延迟 —</p>
+          <button id="toggle" class="btn" disabled>开始服务</button>
+        </div>
+        <div class="metrics">
+          <div class="card">
+            <span>客户余额</span><strong id="balance">—</strong>
+          </div>
+          <div class="card">
+            <span>今日支付金额</span><strong id="today">—</strong>
+          </div>
+        </div>
+      </section>
+      <section id="accounts" hidden>
+        <div class="heading">
+          <h1>设备账号</h1>
+          <button class="btn" id="add" disabled>添加授权</button>
+        </div>
+        <div id="list"></div>
+        <dialog id="authorization" class="card">
+          <form id="grant-form" class="form">
+            <h2>账号授权</h2>
+            <button class="btn-outline" type="button" id="open-auth" hidden>
+              打开渠道授权页</button
+            ><label
+              >渠道签发的授权凭据<input
+                class="input"
+                id="grant"
+                type="password"
+                required
+                maxlength="8192"
+                autocomplete="off"
+            /></label>
+            <div class="actions">
+              <button type="button" class="btn-outline" id="cancel">取消</button
+              ><button class="btn">验证并保存</button>
+            </div>
+            <p id="grant-error" role="alert"></p>
+          </form>
+        </dialog>
+      </section>
+      <section id="settings" hidden>
+        <h1>连接设置</h1>
+        <form id="login" class="card form">
+          <label
+            >服务端地址<input
+              class="input"
+              id="endpoint"
+              type="url"
+              required
+              placeholder="wss://pay.example.com/ws/client" /></label
+          ><label
+            >用户名<input
+              class="input"
+              id="username"
+              required
+              maxlength="128"
+              autocomplete="username"
+          /></label>
+          <label
+            >密码<input
+              class="input"
+              id="password"
+              required
+              maxlength="128"
+              type="password"
+              autocomplete="current-password" /></label
+          ><label
+            >设备名称<input
+              class="input"
+              id="device-name"
+              required
+              maxlength="128" /></label
+          ><small id="device-info"></small>
+          <label id="autostart-row" hidden
+            ><input type="checkbox" id="autostart" /> 开机自启</label
+          >
+          <div class="actions">
+            <button class="btn">保存并连接</button
+            ><button type="button" id="logout" class="btn-outline">
+              退出登录
+            </button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>

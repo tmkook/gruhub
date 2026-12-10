@@ -126,26 +126,6 @@ CREATE TABLE "settings" (
 	"deleted_at" timestamp with time zone
 );
 --> statement-breakpoint
-CREATE TABLE "agent_pay_codes" (
-	"id" serial PRIMARY KEY NOT NULL,
-	"gateway_id" integer NOT NULL,
-	"account_id" integer NOT NULL,
-	"agent_id" integer NOT NULL,
-	"proxy_id" integer NOT NULL,
-	"order_id" integer,
-	"pay_url" text NOT NULL,
-	"pay_params" text NOT NULL,
-	"pay_query" text NOT NULL,
-	"pay_amount" integer NOT NULL,
-	"pay_expires" integer NOT NULL,
-	"pay_status" boolean DEFAULT false NOT NULL,
-	"enabled" boolean DEFAULT true NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"deleted_at" timestamp with time zone,
-	CONSTRAINT "agent_pay_codes_order_id_unique" UNIQUE("order_id")
-);
---> statement-breakpoint
 CREATE TABLE "order_request_logs" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"order_id" integer NOT NULL,
@@ -247,58 +227,6 @@ CREATE TABLE "roles" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"deleted_at" timestamp with time zone
-);
---> statement-breakpoint
-CREATE TABLE "agent_accounts" (
-	"id" serial PRIMARY KEY NOT NULL,
-	"gateway_id" integer NOT NULL,
-	"enabled" boolean DEFAULT true NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"deleted_at" timestamp with time zone,
-	"agent_id" integer NOT NULL,
-	"proxy_id" integer NOT NULL,
-	"nickname" varchar(64) NOT NULL,
-	"avatar" integer DEFAULT 0 NOT NULL,
-	"balance" integer DEFAULT 0 NOT NULL,
-	"cookie" text NOT NULL,
-	"extra" text NOT NULL,
-	"priority" integer DEFAULT 0 NOT NULL,
-	"weight" integer DEFAULT 0 NOT NULL
-);
---> statement-breakpoint
-CREATE TABLE "agent_proxies" (
-	"id" serial PRIMARY KEY NOT NULL,
-	"gateway_id" integer NOT NULL,
-	"enabled" boolean DEFAULT true NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"deleted_at" timestamp with time zone,
-	"agent_id" integer NOT NULL,
-	"device_name" varchar(64) NOT NULL,
-	"device_model" varchar(64) NOT NULL,
-	"ping_ms" integer DEFAULT 0 NOT NULL,
-	"priority" integer DEFAULT 0 NOT NULL,
-	"weight" integer DEFAULT 0 NOT NULL,
-	"region" varchar(3) NOT NULL,
-	"city" varchar(64) NOT NULL,
-	"online_status" boolean DEFAULT false NOT NULL,
-	"ready_status" boolean DEFAULT false NOT NULL
-);
---> statement-breakpoint
-CREATE TABLE "agents" (
-	"id" serial PRIMARY KEY NOT NULL,
-	"gateway_id" integer NOT NULL,
-	"enabled" boolean DEFAULT true NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"deleted_at" timestamp with time zone,
-	"nickname" varchar(64) NOT NULL,
-	"balance" integer DEFAULT 0 NOT NULL,
-	"currency" varchar(3) NOT NULL,
-	"min_amount" integer DEFAULT 0 NOT NULL,
-	"max_amount" integer DEFAULT 0 NOT NULL,
-	"daily_limit" integer DEFAULT 0 NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "sub_channel_gateways" (
@@ -437,16 +365,99 @@ CREATE TABLE "merchant_daily_stats" (
 	"deleted_at" timestamp with time zone
 );
 --> statement-breakpoint
+CREATE TABLE "agent_pay_codes" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"gateway_id" integer NOT NULL,
+	"enabled" boolean DEFAULT true NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"deleted_at" timestamp with time zone,
+	"client_id" integer NOT NULL,
+	"device_id" integer NOT NULL,
+	"account_id" integer NOT NULL,
+	"order_id" integer,
+	"pay_url" text,
+	"pay_params" jsonb,
+	"pay_query" jsonb,
+	"pay_amount" integer NOT NULL,
+	"pay_expires" timestamp with time zone NOT NULL,
+	"pay_status" integer DEFAULT 0 NOT NULL,
+	"paid_at" timestamp with time zone,
+	"notify_status" varchar(24) DEFAULT 'pending' NOT NULL,
+	"notify_count" integer DEFAULT 0 NOT NULL,
+	"notified_at" timestamp with time zone,
+	"next_notify_at" timestamp with time zone,
+	CONSTRAINT "agent_pay_codes_order_id_unique" UNIQUE("order_id")
+);
+--> statement-breakpoint
+CREATE TABLE "client_device_accounts" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"gateway_id" integer NOT NULL,
+	"enabled" boolean DEFAULT true NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"deleted_at" timestamp with time zone,
+	"client_id" integer NOT NULL,
+	"device_id" integer NOT NULL,
+	"external_id" text NOT NULL,
+	"nickname" text NOT NULL,
+	"avatar" text,
+	"balance" integer DEFAULT 0 NOT NULL,
+	"cookie" text,
+	"extra" jsonb,
+	"priority" integer DEFAULT 0 NOT NULL,
+	"ready_status" boolean DEFAULT false NOT NULL,
+	"login_status" boolean DEFAULT false NOT NULL,
+	"last_check_at" timestamp with time zone,
+	CONSTRAINT "client_device_accounts_gateway_id_external_id_unique" UNIQUE("gateway_id","external_id"),
+	CONSTRAINT "client_device_accounts_gateway_id_client_id_device_id_id_unique" UNIQUE("gateway_id","client_id","device_id","id")
+);
+--> statement-breakpoint
+CREATE TABLE "client_devices" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"gateway_id" integer NOT NULL,
+	"enabled" boolean DEFAULT true NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"deleted_at" timestamp with time zone,
+	"client_id" integer NOT NULL,
+	"device_uid" text NOT NULL,
+	"device_name" text NOT NULL,
+	"device_model" text NOT NULL,
+	"ping_ms" integer DEFAULT 0 NOT NULL,
+	"priority" integer DEFAULT 0 NOT NULL,
+	"region" text,
+	"city" text,
+	"online_status" boolean DEFAULT false NOT NULL,
+	"ready_status" boolean DEFAULT false NOT NULL,
+	CONSTRAINT "client_devices_client_id_device_uid_unique" UNIQUE("client_id","device_uid"),
+	CONSTRAINT "client_devices_gateway_id_client_id_id_unique" UNIQUE("gateway_id","client_id","id")
+);
+--> statement-breakpoint
+CREATE TABLE "clients" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"gateway_id" integer NOT NULL,
+	"enabled" boolean DEFAULT true NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"deleted_at" timestamp with time zone,
+	"username" text NOT NULL,
+	"password_hash" text NOT NULL,
+	"balance" integer DEFAULT 0 NOT NULL,
+	"currency" varchar(3) NOT NULL,
+	"nickname" text NOT NULL,
+	"min_amount" integer DEFAULT 0 NOT NULL,
+	"max_amount" integer DEFAULT 0 NOT NULL,
+	"daily_limit" integer DEFAULT 0 NOT NULL,
+	CONSTRAINT "clients_username_unique" UNIQUE("username"),
+	CONSTRAINT "clients_gateway_id_id_unique" UNIQUE("gateway_id","id")
+);
+--> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "two_factor" ADD CONSTRAINT "two_factor_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "merchant_apps" ADD CONSTRAINT "merchant_apps_merchant_id_merchants_id_fk" FOREIGN KEY ("merchant_id") REFERENCES "public"."merchants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "merchant_ledgers" ADD CONSTRAINT "merchant_ledgers_merchant_id_merchants_id_fk" FOREIGN KEY ("merchant_id") REFERENCES "public"."merchants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_pay_codes" ADD CONSTRAINT "agent_pay_codes_gateway_id_gateways_id_fk" FOREIGN KEY ("gateway_id") REFERENCES "public"."gateways"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_pay_codes" ADD CONSTRAINT "agent_pay_codes_account_id_agent_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."agent_accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_pay_codes" ADD CONSTRAINT "agent_pay_codes_agent_id_agents_id_fk" FOREIGN KEY ("agent_id") REFERENCES "public"."agents"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_pay_codes" ADD CONSTRAINT "agent_pay_codes_proxy_id_agent_proxies_id_fk" FOREIGN KEY ("proxy_id") REFERENCES "public"."agent_proxies"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_pay_codes" ADD CONSTRAINT "agent_pay_codes_order_id_orders_id_fk" FOREIGN KEY ("order_id") REFERENCES "public"."orders"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "order_request_logs" ADD CONSTRAINT "order_request_logs_order_id_orders_id_fk" FOREIGN KEY ("order_id") REFERENCES "public"."orders"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "orders" ADD CONSTRAINT "orders_merchant_id_merchants_id_fk" FOREIGN KEY ("merchant_id") REFERENCES "public"."merchants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "orders" ADD CONSTRAINT "orders_main_channel_id_main_channels_id_fk" FOREIGN KEY ("main_channel_id") REFERENCES "public"."main_channels"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -454,18 +465,20 @@ ALTER TABLE "orders" ADD CONSTRAINT "orders_sub_channel_id_sub_channels_id_fk" F
 ALTER TABLE "orders" ADD CONSTRAINT "orders_gateway_id_gateways_id_fk" FOREIGN KEY ("gateway_id") REFERENCES "public"."gateways"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "role_permissions" ADD CONSTRAINT "role_permissions_role_id_roles_id_fk" FOREIGN KEY ("role_id") REFERENCES "public"."roles"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "role_permissions" ADD CONSTRAINT "role_permissions_permission_id_permissions_id_fk" FOREIGN KEY ("permission_id") REFERENCES "public"."permissions"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_accounts" ADD CONSTRAINT "agent_accounts_gateway_id_gateways_id_fk" FOREIGN KEY ("gateway_id") REFERENCES "public"."gateways"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_accounts" ADD CONSTRAINT "agent_accounts_agent_id_agents_id_fk" FOREIGN KEY ("agent_id") REFERENCES "public"."agents"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_accounts" ADD CONSTRAINT "agent_accounts_proxy_id_agent_proxies_id_fk" FOREIGN KEY ("proxy_id") REFERENCES "public"."agent_proxies"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_proxies" ADD CONSTRAINT "agent_proxies_gateway_id_gateways_id_fk" FOREIGN KEY ("gateway_id") REFERENCES "public"."gateways"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_proxies" ADD CONSTRAINT "agent_proxies_agent_id_agents_id_fk" FOREIGN KEY ("agent_id") REFERENCES "public"."agents"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agents" ADD CONSTRAINT "agents_gateway_id_gateways_id_fk" FOREIGN KEY ("gateway_id") REFERENCES "public"."gateways"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "sub_channel_gateways" ADD CONSTRAINT "sub_channel_gateways_sub_channel_id_sub_channels_id_fk" FOREIGN KEY ("sub_channel_id") REFERENCES "public"."sub_channels"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "sub_channel_gateways" ADD CONSTRAINT "sub_channel_gateways_gateway_id_gateways_id_fk" FOREIGN KEY ("gateway_id") REFERENCES "public"."gateways"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "merchant_main_channels" ADD CONSTRAINT "merchant_main_channels_merchant_id_merchants_id_fk" FOREIGN KEY ("merchant_id") REFERENCES "public"."merchants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "merchant_main_channels" ADD CONSTRAINT "merchant_main_channels_main_channel_id_main_channels_id_fk" FOREIGN KEY ("main_channel_id") REFERENCES "public"."main_channels"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "main_sub_channels" ADD CONSTRAINT "main_sub_channels_main_channel_id_main_channels_id_fk" FOREIGN KEY ("main_channel_id") REFERENCES "public"."main_channels"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "main_sub_channels" ADD CONSTRAINT "main_sub_channels_sub_channel_id_sub_channels_id_fk" FOREIGN KEY ("sub_channel_id") REFERENCES "public"."sub_channels"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_pay_codes" ADD CONSTRAINT "agent_pay_codes_gateway_id_gateways_id_fk" FOREIGN KEY ("gateway_id") REFERENCES "public"."gateways"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_pay_codes" ADD CONSTRAINT "agent_pay_codes_order_id_orders_id_fk" FOREIGN KEY ("order_id") REFERENCES "public"."orders"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_pay_codes" ADD CONSTRAINT "pool_account_owner_fk" FOREIGN KEY ("gateway_id","client_id","device_id","account_id") REFERENCES "public"."client_device_accounts"("gateway_id","client_id","device_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "client_device_accounts" ADD CONSTRAINT "client_device_accounts_gateway_id_gateways_id_fk" FOREIGN KEY ("gateway_id") REFERENCES "public"."gateways"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "client_device_accounts" ADD CONSTRAINT "client_device_accounts_gateway_id_client_id_device_id_client_devices_gateway_id_client_id_id_fk" FOREIGN KEY ("gateway_id","client_id","device_id") REFERENCES "public"."client_devices"("gateway_id","client_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "client_devices" ADD CONSTRAINT "client_devices_gateway_id_gateways_id_fk" FOREIGN KEY ("gateway_id") REFERENCES "public"."gateways"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "client_devices" ADD CONSTRAINT "client_devices_gateway_id_client_id_clients_gateway_id_id_fk" FOREIGN KEY ("gateway_id","client_id") REFERENCES "public"."clients"("gateway_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "clients" ADD CONSTRAINT "clients_gateway_id_gateways_id_fk" FOREIGN KEY ("gateway_id") REFERENCES "public"."gateways"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "session_userId_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "twoFactor_secret_idx" ON "two_factor" USING btree ("secret");--> statement-breakpoint
@@ -494,4 +507,7 @@ CREATE UNIQUE INDEX "product_channels_uq" ON "main_sub_channels" USING btree ("m
 CREATE UNIQUE INDEX "products_code_uq" ON "main_channels" USING btree ("code");--> statement-breakpoint
 CREATE INDEX "gateway_stats_gateway_date_idx" ON "gateway_daily_stats" USING btree ("gateway_id","stat_date");--> statement-breakpoint
 CREATE INDEX "merchant_stats_date_idx" ON "merchant_daily_stats" USING btree ("merchant_id","stat_date");--> statement-breakpoint
-CREATE INDEX "merchant_stats_dimensions_idx" ON "merchant_daily_stats" USING btree ("main_channel_id","sub_channel_id","gateway_id");
+CREATE INDEX "merchant_stats_dimensions_idx" ON "merchant_daily_stats" USING btree ("main_channel_id","sub_channel_id","gateway_id");--> statement-breakpoint
+CREATE INDEX "agent_pay_codes_client_id_paid_at_index" ON "agent_pay_codes" USING btree ("client_id","paid_at");--> statement-breakpoint
+CREATE INDEX "agent_pay_codes_device_id_paid_at_index" ON "agent_pay_codes" USING btree ("device_id","paid_at");--> statement-breakpoint
+CREATE INDEX "agent_pay_codes_account_id_paid_at_index" ON "agent_pay_codes" USING btree ("account_id","paid_at");

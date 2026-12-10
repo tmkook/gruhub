@@ -1,5 +1,5 @@
 import { merchants } from "./core-schema";
-import { agent_accounts, agent_proxies, agents, channels, gateways, products } from "./routing-schema";
+import { channels, gateways, products } from "./routing-schema";
 import {
   boolean,
   index,
@@ -124,22 +124,3 @@ export const order_request_logs = pgTable(
     index("request_logs_order_no_idx").on(t.order_no),
   ],
 );
-
-export const agent_pay_codes = pgTable("agent_pay_codes", {
-  id: serial("id").primaryKey(),
-  gateway_id: integer("gateway_id").notNull().references(() => gateways.id, { onDelete: "cascade" }),
-  account_id: integer("account_id").notNull().references(() => agent_accounts.id, { onDelete: "cascade" }),
-  agent_id: integer("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
-  proxy_id: integer("proxy_id").notNull().references(() => agent_proxies.id, { onDelete: "cascade" }),
-  order_id: integer("order_id").unique().references(() => orders.id, { onDelete: "cascade" }),
-  pay_url: text("pay_url").notNull(),
-  pay_params: text("pay_params").notNull(),
-  pay_query: text("pay_query").notNull(),
-  pay_amount: integer("pay_amount").notNull(),
-  pay_expires: integer("pay_expires").notNull(),
-  pay_status: boolean("pay_status").notNull().default(false),
-  enabled: boolean("enabled").notNull().default(true),
-  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  deleted_at: timestamp("deleted_at", { withTimezone: true }),
-});

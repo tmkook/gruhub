@@ -4,6 +4,7 @@ import { env } from "#env";
 export default defineConfig({
   schema: [
     "./src/database/schema/core-schema.ts",
+    "./src/database/schema/upstream-schema.ts",
     "./src/database/schema/auth-schema.ts",
     "./src/database/schema/rbac-schema.ts",
     "./src/database/schema/routing-schema.ts",

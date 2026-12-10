@@ -14,6 +14,8 @@ import { CallbackVerificationError, GatewayRejectedError } from "../base-adapter
 import { verifySignature } from "#library/signature";
 
 interface MockConfig {
+  demoAuthorization?: string;
+  demoExternalId?: string;
   /** 模拟下单失败 */
   fail?: boolean;
   /** 模拟响应延迟（毫秒） */
@@ -37,6 +39,18 @@ export class MockAdapter implements GatewayAdapter {
 
   async init(config: Record<string, unknown>): Promise<void> {
     this.config = config as MockConfig;
+  }
+
+  async getUserInfo(grant: string) {
+    const { demoAuthorization, demoExternalId } = this.config;
+    if (!demoAuthorization || !demoExternalId || grant !== demoAuthorization) return null;
+    return { externalId: demoExternalId, nickname: demoExternalId, balance: 0 };
+  }
+
+  async createPreorder(input: { requestId: string; amount: number; currency: string }) {
+    const ref = `PRE-${input.requestId}`;
+    const result = await this.createPayin({ orderNo: ref, merchantNo: ref, amount: input.amount, currency: input.currency });
+    return { payUrl: result.payUrl, expiresAt: new Date(Date.now() + 15 * 60_000) };
   }
 
   async createPayin(params: PayinParams): Promise<PayinResult> {

@@ -560,6 +560,16 @@ export const ADMIN_NAV: NavGroup[] = [
     ],
   },
   {
+    label: "上游管理",
+    icon: "gateways",
+    items: [
+      { href: "/admin/upstream/clients", label: "核销客户", icon: "users", permission: "upstream.client.view" },
+      { href: "/admin/upstream/devices", label: "核销设备", icon: "grid", permission: "upstream.device.view" },
+      { href: "/admin/upstream/accounts", label: "核销账号", icon: "key", permission: "upstream.account.view" },
+      { href: "/admin/upstream/pool", label: "核销码池", icon: "orders", permission: "upstream.pool.view" },
+    ],
+  },
+  {
     label: "订单",
     icon: "orders",
     items: [

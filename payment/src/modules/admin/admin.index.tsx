@@ -27,6 +27,7 @@ import { catalogRouter } from "./catalog.routes";
 import { dashboardRouter } from "./dashboard.routes";
 import { merchantsRouter } from "./merchants.routes";
 import { ordersAdminRouter } from "./orders.routes";
+import { upstreamRouter } from "./upstream.routes";
 import { systemRouter } from "./system.routes";
 
 const adminRouter = new Hono<AuthContext>();
@@ -380,6 +381,7 @@ adminRouter.post("/profile/password", async (c) => {
 });
 
 adminRouter.route("/", systemRouter);
+adminRouter.route("/", upstreamRouter);
 adminRouter.route("/", dashboardRouter);
 adminRouter.route("/", merchantsRouter);
 adminRouter.route("/", catalogRouter);

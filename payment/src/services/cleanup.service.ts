@@ -10,6 +10,7 @@ const DEFAULT_RETENTION_DAYS = 90;
 export interface CleanupResult {
   acquired: boolean;
   retention_days: number;
+  expiredCodes: number;
   orders: number;
   logs: number;
   stats: number;
@@ -30,6 +31,7 @@ export const cleanupService = {
       return {
         acquired: false,
         retention_days: 0,
+        expiredCodes: 0,
         orders: 0,
         logs: 0,
         stats: 0,
@@ -60,12 +62,22 @@ export const cleanupService = {
         size,
       );
 
+      const expiredCodes = await deleteInBatches(
+        sql`delete from agent_pay_codes where pay_status = 2 and id in (
+          select id from agent_pay_codes where pay_status = 2
+            and greatest(pay_expires, updated_at) < now() - interval '30 days'
+          limit ${size}
+        ) returning id`,
+        size,
+      );
+
       const orders = await deleteInBatches(
         sql`
         delete from orders
         where id in (
           select id from orders
-          where deleted_at < ${cutoff.toISOString()}::timestamptz
+          where not exists (select 1 from agent_pay_codes p where p.order_id = orders.id)
+            and deleted_at < ${cutoff.toISOString()}::timestamptz
             and (
               pay_status in ('failed', 'closed', 'reversed')
               or settlement_status = 'success'
@@ -119,6 +131,7 @@ export const cleanupService = {
       return {
         acquired: true,
         retention_days: retentionDays,
+        expiredCodes,
         orders,
         logs,
         stats,

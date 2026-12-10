@@ -76,6 +76,10 @@ export interface RefundResult {
 
 /** 上游网关适配器统一接口 */
 export interface GatewayAdapter {
+  /** 仅接收渠道正式授权凭据。明确无效返回 null，传输失败抛错。 */
+  getUserInfo?(grant: string): Promise<{ externalId: string; nickname: string; balance: number } | null>;
+  createPreorder?(input: { signal: AbortSignal; requestId: string; deviceId: number; accountId: number; amount: number; currency: string }):
+    Promise<{ payUrl: string; expiresAt: Date }>;
   readonly uri: string;
   init(config: Record<string, unknown>): Promise<void>;
   createPayin(params: PayinParams): Promise<PayinResult>;

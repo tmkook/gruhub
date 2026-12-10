@@ -1,0 +1,13 @@
+{
+  "name": "grupay-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.js",
+    "dev": "tauri dev",
+    "desktop:build": "tauri build"
+  },
+  "dependencies": { "basecoat-css": "1.4.5" },
+  "devDependencies": { "@tauri-apps/cli": "^2" }
+}

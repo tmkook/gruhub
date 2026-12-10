@@ -30,3 +30,13 @@ export const env = {
   DATABASE_URL,
   DATABASE_POOL_MAX,
 } as const;
+
+export function upstreamNotifyKey(gatewayId: number) {
+  return process.env[`UPSTREAM_NOTIFY_KEY_${gatewayId}`];
+}
+
+export function upstreamCredentialKey() {
+  const key = Buffer.from(process.env.UPSTREAM_CREDENTIAL_KEY ?? "", "base64");
+  if (key.length !== 32) throw new Error("缺少授权加密配置");
+  return key;
+}

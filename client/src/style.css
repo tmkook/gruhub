@@ -1,0 +1,131 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #193b36;
+  background: #f6f8f6;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  color: inherit;
+  background: inherit;
+}
+header,
+nav,
+main {
+  max-width: 800px;
+  margin: auto;
+  padding: 20px clamp(16px, 5vw, 40px);
+}
+header,
+.heading,
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+header strong {
+  font-size: 1.4rem;
+  letter-spacing: -0.04em;
+}
+header span {
+  border: 1px solid #bbd0c7;
+  border-radius: 20px;
+  padding: 4px 12px;
+  font-size: 0.85rem;
+}
+nav {
+  display: flex;
+  gap: 8px;
+  padding-block: 0;
+  border-bottom: 1px solid #d4dfda;
+}
+nav button {
+  padding: 9px 16px;
+  cursor: pointer;
+}
+nav button[aria-current="page"] {
+  color: #085d48;
+  border-bottom: 3px solid;
+  font-weight: 600;
+}
+h1 {
+  font-size: 1.6rem;
+  font-weight: 650;
+  margin: 0.5em 0 1em;
+}
+h2 {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+.card {
+  padding: 20px;
+  margin-bottom: 12px;
+  background: white;
+  color: inherit;
+}
+.summary {
+  background: #164c41;
+  color: white;
+}
+.summary p {
+  margin: 8px 0 20px;
+  color: #c5dcd4;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.metrics strong {
+  display: block;
+  font-size: 1.35rem;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.form label {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 14px;
+}
+.form small {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.heading h1 {
+  margin-bottom: 0.5em;
+}
+#notice,
+#grant-error {
+  color: #783c23;
+  overflow-wrap: anywhere;
+}
+#notice {
+  margin-bottom: 12px;
+}
+.account p {
+  margin: 6px 0 12px;
+}
+.account strong {
+  overflow-wrap: anywhere;
+}
+dialog {
+  width: min(92vw, 420px);
+  margin: auto !important;
+  border-radius: 12px;
+}
+dialog::backdrop {
+  background: #12292370;
+}

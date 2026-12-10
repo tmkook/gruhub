@@ -1,0 +1,143 @@
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { db } from "#database";
+import {
+  clients,
+  client_devices,
+  client_device_accounts,
+  agent_pay_codes,
+  gateways,
+} from "#database/schema";
+
+export const upstreamPages = {
+  clients: { title: "核销客户", permission: "upstream.client", table: clients },
+  devices: {
+    title: "核销设备",
+    permission: "upstream.device",
+    table: client_devices,
+  },
+  accounts: {
+    title: "核销账号",
+    permission: "upstream.account",
+    table: client_device_accounts,
+  },
+  pool: {
+    title: "核销码池",
+    permission: "upstream.pool",
+    table: agent_pay_codes,
+  },
+} as const;
+export type Resource = keyof typeof upstreamPages;
+export type AdminRow = Record<
+  string,
+  string | number | boolean | Date | null
+> & { id: number; enabled: boolean };
+
+const owner = {
+  clients: sql`p.client_id = r.id`,
+  devices: sql`p.device_id = r.id`,
+  accounts: sql`p.account_id = r.id`,
+};
+const fields = {
+  clients: sql`r.username, r.nickname, r.balance, r.currency, r.min_amount, r.max_amount, r.daily_limit,
+    (select count(*) from client_devices where client_id=r.id and deleted_at is null) devices,
+    (select count(*) from client_device_accounts where client_id=r.id and deleted_at is null) accounts`,
+  devices: sql`r.client_id, r.device_name, r.device_model, r.device_uid, r.ping_ms, r.priority, r.region, r.city,
+    r.online_status, r.ready_status, (select count(*) from client_device_accounts where device_id=r.id and deleted_at is null) accounts`,
+  accounts: sql`r.client_id, r.device_id, r.external_id, r.nickname, r.balance, r.priority, r.ready_status, r.login_status, r.last_check_at`,
+  pool: sql`r.client_id, r.device_id, r.account_id, r.order_id, r.pay_amount, r.pay_expires, r.pay_status,
+    r.paid_at, r.notify_status, r.notify_count, r.notified_at, r.next_notify_at`,
+};
+
+export async function listUpstream(
+  kind: Resource,
+  query: Record<string, string | undefined>,
+  page: number,
+  limit: number,
+) {
+  const table = upstreamPages[kind].table;
+  const where = [sql`r.deleted_at is null`];
+  if (/^\d+$/.test(query.gateway ?? ""))
+    where.push(sql`r.gateway_id = ${query.gateway}`);
+  if (/^\d+$/.test(query.client ?? "") && kind !== "clients")
+    where.push(sql`r.client_id = ${query.client}`);
+  if (query.enabled === "true" || query.enabled === "false")
+    where.push(sql`r.enabled = ${query.enabled === "true"}`);
+  if (kind === "pool") {
+    if (/^[0-3]$/.test(query.status ?? ""))
+      where.push(sql`r.pay_status = ${query.status}`);
+    if (["success", "failed", "pending"].includes(query.notify ?? ""))
+      where.push(sql`r.notify_status = ${query.notify}`);
+    if (query.bound === "true") where.push(sql`r.order_id is not null`);
+    if (query.bound === "false") where.push(sql`r.order_id is null`);
+  }
+  const filter = sql.join(where, sql` and `);
+  const stats =
+    kind === "pool" ? sql.empty() : sql`, totals.today, totals.lifetime`;
+  const join =
+    kind === "pool"
+      ? sql.empty()
+      : sql`left join lateral (
+    select coalesce(sum(p.pay_amount),0) lifetime, coalesce(sum(p.pay_amount) filter (
+      where p.paid_at >= (date_trunc('day',now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')),0) today
+    from agent_pay_codes p where ${owner[kind]} and p.pay_status=1) totals on true`;
+  const sort = query.sort === "oldest" ? sql`r.id asc` : sql`r.id desc`;
+  const [items, count] = await Promise.all([
+    db.execute<AdminRow>(sql`select r.id,r.enabled,g.name gateway,g.currency,${fields[kind]} ${stats}
+      from ${table} r join gateways g on g.id=r.gateway_id ${join}
+      where ${filter} order by ${sort} limit ${limit} offset ${(page - 1) * limit}`),
+    db.execute<{ n: number }>(
+      sql`select count(*) n from ${table} r where ${filter}`,
+    ),
+  ]);
+  return { items, total: Number(count[0]?.n ?? 0) };
+}
+
+export async function removeUpstream(
+  kind: Exclude<Resource, "pool">,
+  id: number,
+) {
+  const table = upstreamPages[kind].table;
+  await db.transaction(async (tx) => {
+    const now = new Date();
+    const removed = await tx
+      .update(table)
+      .set({ deleted_at: now, enabled: false, updated_at: now })
+      .where(and(eq(table.id, id), isNull(table.deleted_at)))
+      .returning({ id: table.id });
+    if (!removed.length) throw new Error("记录不存在");
+    const account = client_device_accounts;
+    const parent =
+      kind === "clients"
+        ? account.client_id
+        : kind === "devices"
+          ? account.device_id
+          : account.id;
+    await tx
+      .update(account)
+      .set({
+        cookie: null,
+        extra: null,
+        login_status: false,
+        ready_status: false,
+        updated_at: now,
+      })
+      .where(eq(parent, id));
+  });
+}
+
+export function gatewayOptions() {
+  return db
+    .select({
+      id: gateways.id,
+      name: gateways.name,
+      currency: gateways.currency,
+    })
+    .from(gateways)
+    .where(
+      and(
+        isNull(gateways.deleted_at),
+        eq(gateways.direction, "payin"),
+        eq(gateways.enabled, true),
+      ),
+    );
+}
