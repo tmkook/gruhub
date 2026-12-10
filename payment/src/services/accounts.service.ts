@@ -1,3 +1,4 @@
+import { containsText } from "#library/list-search";
 import { and, asc, desc, eq, inArray, ne, isNull } from "drizzle-orm";
 import { db } from "#database";
 import { user } from "#database/schema";
@@ -20,8 +21,9 @@ export interface StaffAccountRow {
 }
 
 export const accountsService = {
-  async list(filter: { role?: string; enabled?: boolean }): Promise<StaffAccountRow[]> {
+  async list(filter: { q?: string; role?: string; enabled?: boolean }): Promise<StaffAccountRow[]> {
     const conditions = [ne(user.role, "merchant"), isNull(user.merchant_id)];
+    if (filter.q) conditions.push(containsText(filter.q, user.email, user.name));
     if (filter.role) conditions.push(eq(user.role, filter.role));
     if (filter.enabled !== undefined) {
       conditions.push(eq(user.enabled, filter.enabled));

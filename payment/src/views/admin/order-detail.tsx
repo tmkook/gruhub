@@ -4,6 +4,8 @@ import {
   DirectionTag,
   fmtAmount,
   fmtTime,
+  notificationLabel,
+  fmtPercentBp,
   StatusBadge,
 } from "../shared/orders";
 import {
@@ -50,7 +52,7 @@ export function OrderDetailPage(props: {
         <header>
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p class="text-xs text-muted-foreground">系统订单号</p>
+              <p class="text-xs text-muted-foreground">平台单号</p>
               <h2 class="font-mono text-lg">{order.order_no}</h2>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -77,13 +79,13 @@ export function OrderDetailPage(props: {
               {`${fmtAmount(order.amount)} ${order.currency}`}
             </Field>
             <Field label="支付方式">{order.pay_type}</Field>
-            <Field label="商户费率">{`${order.fee_rate} bp + ${order.fee_fixed}`}</Field>
+            <Field label="商户费率">{`${fmtPercentBp(order.fee_rate)} + ${fmtAmount(order.fee_fixed)} ${order.currency}`}</Field>
             <Field label="手续费">{fmtAmount(order.fee_amount)}</Field>
             <Field label="上游成本">{fmtAmount(order.cost_amount)}</Field>
-            <Field label="平台利润">{fmtAmount(order.profit_amount)}</Field>
+            <Field label="平台利润">{order.pay_status === "paid" ? fmtAmount(order.profit_amount) : "—"}</Field>
             <Field label="结算金额">{fmtAmount(order.settlement_amount)}</Field>
             <Field label="通知状态">
-              {`${order.notify_status}（${order.notify_count} 次）`}
+              {`${notificationLabel(order)}（${order.notify_count} 次）`}
             </Field>
             <Field label="创建时间">{fmtTime(order.created_at)}</Field>
             <Field label="过期时间">{fmtTime(order.expires_at)}</Field>
@@ -95,13 +97,13 @@ export function OrderDetailPage(props: {
           {order.payload || order.extra ? (
             <div class="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
-                <div class="text-xs text-muted-foreground">payload</div>
+                <div class="text-xs text-muted-foreground">下单参数</div>
                 <pre class="mt-1 overflow-x-auto rounded-md bg-muted/40 p-3 text-xs">
                   {JSON.stringify(order.payload ?? {}, null, 2)}
                 </pre>
               </div>
               <div>
-                <div class="text-xs text-muted-foreground">extra</div>
+                <div class="text-xs text-muted-foreground">扩展信息</div>
                 <pre class="mt-1 overflow-x-auto rounded-md bg-muted/40 p-3 text-xs">
                   {JSON.stringify(order.extra ?? {}, null, 2)}
                 </pre>

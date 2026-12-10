@@ -1,3 +1,4 @@
+import { env } from "#env";
 import { and, eq } from "drizzle-orm";
 import { auth } from "../auth";
 import { client, db } from "./index";
@@ -24,7 +25,7 @@ import { PERMISSION_CATALOG, ROLE_SEEDS } from "#library/rbac";
  *
  * - 只维护配置类数据：商户、应用、产品、通道、网关及关联关系
  * - 不清空 orders，可反复执行
- * - 运行：bun run seed
+ * - 运行：bun run seed:system / seed:business / seed:demo
  */
 
 const DEMO_MERCHANT = {
@@ -54,6 +55,7 @@ const DEMO_APP = {
 
 const DEMO_PRODUCT = { code: "888", name: "标准代收" } as const;
 const DEMO_PAYOUT_PRODUCT = { code: "999", name: "标准代付" } as const;
+const DEMO_TEST_PRODUCT = { code: "886", name: "测试收银台" } as const;
 const DEMO_CHANNEL = { name: "mock-channel", remark: "本地模拟通道" } as const;
 
 type GatewaySeed = {
@@ -140,6 +142,39 @@ const DEFAULT_SETTINGS = [
 ] as const;
 
 async function main() {
+  const profile = process.argv[2];
+  switch (profile) {
+    case "system":
+      await seedSystem();
+      break;
+    case "business":
+      await ensurePaymentInterfaces();
+      break;
+    case "demo":
+      if (env.NODE_ENV === "production") throw new Error("生产环境不能初始化演示数据");
+      await seedSystem();
+      await ensurePaymentInterfaces();
+      await seedDemo();
+      break;
+    default:
+      throw new Error("种子数据类型应为 system、business 或 demo");
+  }
+  console.log(`seed ${profile} 完成`);
+}
+
+async function seedSystem() {
+  const email = process.env.SEED_ADMIN_EMAIL?.trim();
+  const password = process.env.SEED_ADMIN_PASSWORD;
+  if ((email || password) && (!email || !password || password.length < 12))
+    throw new Error("请同时设置管理员邮箱和至少 12 个字符的密码");
+  await ensureSettings();
+  await ensureRbac();
+  if (email && password) {
+    await ensureUser({ email, password, name: "系统管理员", role: "admin", merchantId: null });
+  }
+}
+
+async function seedDemo() {
   const merchant = await ensureMerchant();
   const app = await ensureApp(merchant.id);
   const product = await ensureProduct(DEMO_PRODUCT);
@@ -148,6 +183,11 @@ async function main() {
   const gatewayA = await ensureGateway(DEMO_GATEWAYS[0]);
   const gatewayB = await ensureGateway(DEMO_GATEWAYS[1]);
   const payoutGateway = await ensureGateway(DEMO_PAYOUT_GATEWAY);
+  const testProduct = await ensureProduct(DEMO_TEST_PRODUCT);
+  const testChannel = await ensureChannel({ name: "Mock 收银台通道", remark: "测试订单专用" });
+  const testGateway = await ensureGateway({
+    ...DEMO_GATEWAYS[0], name: "Mock 收银台网关", adapter_config: {},
+  });
 
   await ensureMerchantProduct(merchant.id, product.id, "payin", 100);
   await ensureMerchantProduct(merchant.id, payoutProduct.id, "payout", 150);
@@ -156,17 +196,17 @@ async function main() {
   await ensureChannelGateway(channel.id, gatewayA.id, 1, 10);
   await ensureChannelGateway(channel.id, gatewayB.id, 2, 1);
   await ensureChannelGateway(channel.id, payoutGateway.id, 1, 1);
-  await ensureSettings();
-  await ensureRbac();
-  await ensurePaymentInterfaces();
+  await ensureMerchantProduct(merchant.id, testProduct.id, "payin", 100);
+  await ensureProductChannel(testProduct.id, testChannel.id);
+  await ensureChannelGateway(testChannel.id, testGateway.id, 1, 1);
   await ensureUsers(merchant.id);
 
   console.log("seed ok（幂等，可重复执行）");
   console.log({
     merchant_id: merchant.id,
     app_id: app.app_id,
-    app_key: app.app_key,
     product_code: product.code,
+    checkout_product_code: testProduct.code,
     payout_product_code: payoutProduct.code,
     channel: channel.name,
     gateways: [gatewayA.name, gatewayB.name, payoutGateway.name],
@@ -184,15 +224,9 @@ async function ensureMerchant() {
     .from(merchants)
     .where(eq(merchants.username, DEMO_MERCHANT.username))
     .limit(1);
+  if (existing) return existing;
   const context = await auth.$context;
   const passwordHash = await context.password.hash(DEMO_MERCHANT.password);
-  if (existing) {
-    await db
-      .update(merchants)
-      .set({ password: passwordHash })
-      .where(eq(merchants.id, existing.id));
-    return existing;
-  }
 
   const [created] = await db
     .insert(merchants)
@@ -232,17 +266,17 @@ async function ensureProduct(product: { code: string; name: string }) {
 }
 
 /** channels 没有唯一键，按名称去重 */
-async function ensureChannel() {
+async function ensureChannel(values: { name: string; remark: string } = DEMO_CHANNEL) {
   const [existing] = await db
     .select()
     .from(channels)
-    .where(eq(channels.name, DEMO_CHANNEL.name))
+    .where(eq(channels.name, values.name))
     .limit(1);
   if (existing) return existing;
 
   const [created] = await db
     .insert(channels)
-    .values({ ...DEMO_CHANNEL, enabled: true })
+    .values({ ...values, enabled: true })
     .returning();
   return created!;
 }
@@ -302,7 +336,7 @@ async function ensureMerchantProduct(
 }
 
 async function ensureProductChannel(productId: number, channelId: number) {
-  const [created] = await db
+  await db
     .insert(product_channels)
     .values({
       product_id: productId,
@@ -312,12 +346,7 @@ async function ensureProductChannel(productId: number, channelId: number) {
       weight: 1,
       enabled: true,
     })
-    .onConflictDoUpdate({
-      target: [product_channels.product_id, product_channels.channel_id],
-      set: { strategy: "fee", priority: 1, weight: 1, enabled: true },
-    })
-    .returning();
-  return created!;
+    .onConflictDoNothing({ target: [product_channels.product_id, product_channels.channel_id] });
 }
 
 async function ensureChannelGateway(
@@ -326,7 +355,7 @@ async function ensureChannelGateway(
   priority: number,
   weight: number,
 ) {
-  const [created] = await db
+  await db
     .insert(channel_gateways)
     .values({
       channel_id: channelId,
@@ -337,12 +366,7 @@ async function ensureChannelGateway(
       weight,
       enabled: true,
     })
-    .onConflictDoUpdate({
-      target: [channel_gateways.channel_id, channel_gateways.gateway_id],
-      set: { priority, weight, enabled: true },
-    })
-    .returning();
-  return created!;
+    .onConflictDoNothing({ target: [channel_gateways.channel_id, channel_gateways.gateway_id] });
 }
 
 main()
@@ -399,10 +423,8 @@ async function ensureUser(values: {
     .limit(1);
 
   if (existing) {
-    await db
-      .update(user)
-      .set({ role: values.role, merchant_id: values.merchantId, enabled: true })
-      .where(eq(user.id, existing.id));
+    if (existing.role !== values.role || existing.merchant_id !== values.merchantId)
+      throw new Error("初始化邮箱已被其他角色或商户占用");
     return;
   }
 
@@ -425,10 +447,7 @@ async function ensureSettings() {
     await db
       .insert(settings)
       .values({ ...item, enabled: true })
-      .onConflictDoUpdate({
-        target: settings.key,
-        set: { name: item.name, value: item.value, remark: item.remark, enabled: true },
-      });
+      .onConflictDoNothing({ target: settings.key });
   }
 }
 
@@ -468,20 +487,9 @@ async function ensureRbac() {
         builtin: seed.builtin,
         enabled: true,
       })
-      .onConflictDoUpdate({
-        target: roles.code,
-        set: {
-          name: seed.name,
-          description: seed.description,
-          builtin: seed.builtin,
-          enabled: true,
-          deleted_at: null,
-        },
-      })
+      .onConflictDoNothing({ target: roles.code })
       .returning();
     if (!role) continue;
-
-    await db.delete(role_permissions).where(eq(role_permissions.role_id, role.id));
     const codes =
       seed.permissions === "*"
         ? PERMISSION_CATALOG.map((item) => item.code)
@@ -513,8 +521,5 @@ async function ensurePaymentInterfaces() {
       builtin: true,
       enabled: true,
     })
-    .onConflictDoUpdate({
-      target: payment_interfaces.uri,
-      set: { name: "Mock 适配器", builtin: true, enabled: true, deleted_at: null },
-    });
+    .onConflictDoNothing({ target: payment_interfaces.uri });
 }

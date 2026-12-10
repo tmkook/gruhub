@@ -63,7 +63,7 @@ for (const kind of Object.keys(upstreamPages) as Resource[]) {
       const write = hasPermission(c, permission + ".write");
       const [result, options, devices] = await Promise.all([
         listUpstream(kind, query, page, limit),
-        write && kind === "clients" ? gatewayOptions() : [],
+        gatewayOptions(),
         write && kind === "pool"
           ? db
               .select({

@@ -1,4 +1,4 @@
-import { and, inArray, ne, or, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, inArray, ne, or, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
   DIRECTION,
@@ -16,7 +16,7 @@ export class WalletError extends Error {
   }
 }
 
-export interface WalletRow {
+interface WalletRow {
   id: number;
   merchant_id: number;
   merchant_name: string | null;
@@ -33,6 +33,9 @@ export type WalletAvailableRow = WalletRow & {
 };
 
 export interface LedgerRow {
+  currency: string | null;
+  order_no: string | null;
+  merchant_no: string | null;
   id: number;
   merchant_id: number;
   merchant_name: string | null;
@@ -52,6 +55,8 @@ export interface LedgerListResult {  total: number;
 }
 
 export interface LedgerQuery {
+  order_no?: string;
+  merchant_no?: string;
   page: number;
   limit: number;
   merchant_id?: number;
@@ -61,65 +66,6 @@ export interface LedgerQuery {
 }
 
 export const walletsService = {
-  async list(filter: {
-    merchant_id?: number;
-    enabled?: boolean;
-    currency?: string;
-    id?: number;
-    created_from?: string;
-    created_to?: string;
-    updated_from?: string;
-    updated_to?: string;
-    trash?: string;
-  }): Promise<WalletRow[]> {
-    const conditions = [
-      filter.trash === "1"
-        ? isNotNull(merchants.deleted_at)
-        : isNull(merchants.deleted_at),
-    ];
-    if (filter.merchant_id !== undefined) {
-      conditions.push(eq(merchants.id, filter.merchant_id));
-    }
-    if (filter.enabled !== undefined) {
-      conditions.push(eq(merchants.enabled, filter.enabled));
-    }
-    if (filter.currency) {
-      conditions.push(eq(merchants.currency, filter.currency));
-    }
-    if (filter.id !== undefined && !Number.isNaN(filter.id)) {
-      conditions.push(eq(merchants.id, filter.id));
-    }
-    if (filter.created_from) {
-      const from = dayStart(filter.created_from);
-      if (from) conditions.push(gte(merchants.created_at, from));
-    }
-    if (filter.created_to) {
-      const to = dayEnd(filter.created_to);
-      if (to) conditions.push(lte(merchants.created_at, to));
-    }
-    if (filter.updated_from) {
-      const from = dayStart(filter.updated_from);
-      if (from) conditions.push(gte(merchants.updated_at, from));
-    }
-    if (filter.updated_to) {
-      const to = dayEnd(filter.updated_to);
-      if (to) conditions.push(lte(merchants.updated_at, to));
-    }
-    return db
-      .select({
-        id: merchants.id,
-        merchant_id: merchants.id,
-        merchant_name: merchants.full_name,
-        currency: merchants.currency,
-        balance: merchants.balance,
-        enabled: merchants.enabled,
-        updated_at: merchants.updated_at,
-      })
-      .from(merchants)
-      .where(and(...conditions))
-      .orderBy(desc(merchants.id));
-  },
-
   /** 充值/调账：正数入账，负数扣减；写钱包流水 */
   async changeBalance(input: {
     merchant_id: number;
@@ -174,30 +120,13 @@ export const walletsService = {
     });
   },
 
-  async setEnabled(id: number, enabled: boolean) {
-    const [updated] = await db
-      .update(merchants)
-      .set({ enabled, updated_at: new Date() })
-      .where(eq(merchants.id, id))
-      .returning();
-    if (!updated) throw new WalletError("钱包不存在");
-    return updated;
-  },
-
-  async findById(id: number) {
-    const [row] = await db
-      .select()
-      .from(merchants)
-      .where(eq(merchants.id, id))
-      .limit(1);
-    return row;
-  },
-
   async listLedgers(query: LedgerQuery): Promise<LedgerListResult> {
     const conditions = [isNull(merchant_ledgers.deleted_at)];
     if (query.merchant_id !== undefined) {
       conditions.push(eq(merchant_ledgers.merchant_id, query.merchant_id));
     }
+    if (query.merchant_no) conditions.push(eq(orders.merchant_no, query.merchant_no));
+    if (query.order_no) conditions.push(eq(orders.order_no, query.order_no));
     if (query.event_type) {
       conditions.push(eq(merchant_ledgers.event_type, query.event_type as never));
     }
@@ -216,10 +145,14 @@ export const walletsService = {
       db
         .select({ total: sql<number>`count(*)` })
         .from(merchant_ledgers)
+        .leftJoin(orders, eq(orders.id, merchant_ledgers.order_id))
         .where(where),
       db
         .select({
           id: merchant_ledgers.id,
+          currency: merchants.currency,
+          order_no: orders.order_no,
+          merchant_no: orders.merchant_no,
           merchant_id: merchant_ledgers.merchant_id,
           merchant_name: merchants.full_name,
           event_type: merchant_ledgers.event_type,
@@ -230,6 +163,7 @@ export const walletsService = {
           created_at: merchant_ledgers.created_at,
         })
         .from(merchant_ledgers)
+        .leftJoin(orders, eq(orders.id, merchant_ledgers.order_id))
         .leftJoin(merchants, eq(merchants.id, merchant_ledgers.merchant_id))
         .where(where)
         .orderBy(desc(merchant_ledgers.id))

@@ -29,8 +29,6 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { code: "merchant.app.view", name: "商户应用查看", group: "商户", description: "查看商户应用" },
   { code: "merchant.app.write", name: "商户应用管理", group: "商户", description: "新增、编辑、删除应用与重置密钥" },
   { code: "merchant.stats.view", name: "商户统计", group: "商户", description: "查看商户日统计" },
-  { code: "merchant.wallet.view", name: "商户钱包查看", group: "商户", description: "查看商户钱包余额" },
-  { code: "merchant.wallet.write", name: "商户钱包管理", group: "商户", description: "充值、调账、停用、启用钱包" },
   { code: "merchant.bill.view", name: "商户账单", group: "商户", description: "查看商户钱包流水账单" },
   // 产品
   { code: "product.manage.view", name: "产品查看", group: "产品", description: "查看产品列表" },
@@ -52,6 +50,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { code: "upstream.pool.view", name: "核销码池查看", group: "上游管理", description: "查询支付、分配与通知状态" },
   { code: "upstream.pool.write", name: "核销码池管理", group: "上游管理", description: "管理预订单批量任务和通知异常" },
   // 订单
+  { code: "order.test.create", name: "测试订单", group: "订单", description: "通过 Mock 通道创建测试代收订单" },
   { code: "order.payin.view", name: "代收订单查看", group: "订单", description: "查看代收订单" },
   { code: "order.payin.operate", name: "代收订单操作", group: "订单", description: "查单、冲正代收订单" },
   { code: "order.payout.view", name: "代付订单查看", group: "订单", description: "查看代付订单" },
@@ -116,7 +115,6 @@ export const ROLE_SEEDS: RoleSeed[] = [
       "dashboard.system.view",
       "merchant.manage.view",
       "merchant.stats.view",
-      "merchant.wallet.view",
       "merchant.bill.view",
       "order.settlement.view",
     ],

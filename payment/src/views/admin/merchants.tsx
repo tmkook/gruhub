@@ -1,5 +1,5 @@
 import type { MerchantListResult } from "../../services/portal.service";
-import { fmtTime } from "../shared/orders";
+import { fmtTime, fmtAmount } from "../shared/orders";
 import {
   BulkActions,
   ColumnFilter,
@@ -7,6 +7,7 @@ import {
   ErrorAlert,
   FilterBar,
   FilterSelect,
+  FilterInput,
   FormDialog,
   ListHeader,
   ListPanel,
@@ -23,6 +24,7 @@ import {
 } from "../shared/ui";
 
 export interface MerchantFilters {
+  q?: string;
   id?: string;
   created_from?: string;
   created_to?: string;
@@ -39,6 +41,7 @@ export function MerchantsPage(props: {
   canWrite?: boolean;
 }) {
   const tpl = hrefTemplate("/admin/merchants", {
+    q: props.filters.q,
     id: props.filters.id,
     created_from: props.filters.created_from,
     created_to: props.filters.created_to,
@@ -63,6 +66,7 @@ export function MerchantsPage(props: {
 
       <ListPanel>
         <FilterBar
+          primary={<FilterInput label="商户名称 / 登录名" name="q" value={props.filters.q} />}
           action="/admin/merchants"
           resetHref="/admin/merchants"
           id={props.filters.id}
@@ -107,7 +111,8 @@ export function MerchantsPage(props: {
                 columns={[
                   { key: "id", label: "ID" },
                   { key: "username", label: "登录名" },
-                  { key: "full_name", label: "名称" },
+                  { key: "full_name", label: "全称 / 简称" },
+                  { key: "balance", label: "账面余额" },
                   { key: "status", label: "状态" },
                   { key: "created_at", label: "创建时间" },
                 ]}
@@ -132,7 +137,8 @@ export function MerchantsPage(props: {
               </th>
               <th data-column="id">ID</th>
               <th data-column="username">登录名</th>
-              <th data-column="full_name">名称</th>
+              <th data-column="full_name">全称 / 简称</th>
+              <th data-column="balance" class="text-right">账面余额</th>
               <th data-column="status">状态</th>
               <th data-column="created_at">创建时间</th>
               <th class="text-right">操作</th>
@@ -140,7 +146,7 @@ export function MerchantsPage(props: {
           </thead>
           <tbody>
             {props.result.items.length === 0 ? (
-              <EmptyRow colSpan={7} text="暂无商户" />
+              <EmptyRow colSpan={8} text="暂无商户" />
             ) : (
               props.result.items.map((row) => (
                 <tr>
@@ -149,7 +155,8 @@ export function MerchantsPage(props: {
                   </td>
                   <td data-column="id" class="text-muted-foreground">{row.id}</td>
                   <td data-column="username" class="font-medium">{row.username}</td>
-                  <td data-column="full_name">{row.full_name}</td>
+                  <td data-column="full_name"><div>{row.full_name}</div><small>{row.short_name}</small></td>
+                  <td data-column="balance" class="text-right tabular-nums">{fmtAmount(row.balance)} {row.currency}</td>
                   <td data-column="status">
                     <span
                       class={

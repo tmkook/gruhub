@@ -1,3 +1,4 @@
+import { containsText } from "#library/list-search";
 import { and, asc, desc, eq, exists, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
@@ -75,6 +76,8 @@ export interface InterfaceRow {
 }
 
 export interface CatalogListFilter {
+  direction?: Direction;
+  q?: string;
   enabled?: boolean;
   id?: number;
   created_from?: string;
@@ -110,17 +113,21 @@ function activeGatewayConditions(direction?: Direction, currency?: string) {
   );
 }
 
+function productGatewayRoutes(direction: Direction, currency?: string) {
+  return activeGatewayRoutes()
+    .innerJoin(channels, eq(channels.id, channel_gateways.channel_id))
+    .innerJoin(product_channels, eq(product_channels.channel_id, channels.id))
+    .where(and(
+      eq(product_channels.product_id, products.id),
+      eq(product_channels.enabled, true), isNull(product_channels.deleted_at),
+      eq(channels.enabled, true), isNull(channels.deleted_at),
+      activeGatewayConditions(direction, currency),
+    ));
+}
+
 export const catalogService = {
   async listRoutableProducts(currency: string, direction: Direction, productId?: number) {
-    const routes = activeGatewayRoutes()
-      .innerJoin(channels, eq(channels.id, channel_gateways.channel_id))
-      .innerJoin(product_channels, eq(product_channels.channel_id, channels.id))
-      .where(and(
-        eq(product_channels.product_id, products.id),
-        eq(product_channels.enabled, true), isNull(product_channels.deleted_at),
-        eq(channels.enabled, true), isNull(channels.deleted_at),
-        activeGatewayConditions(direction, currency),
-      ));
+    const routes = productGatewayRoutes(direction, currency);
     return db.select({ id: products.id, code: products.code, name: products.name })
       .from(products)
       .where(and(eq(products.enabled, true), isNull(products.deleted_at), exists(routes),
@@ -133,6 +140,8 @@ export const catalogService = {
     const conditions = [
       filter.trash === "1" ? isNotNull(products.deleted_at) : isNull(products.deleted_at),
     ];
+    if (filter.direction) conditions.push(exists(productGatewayRoutes(filter.direction)));
+    if (filter.q) conditions.push(containsText(filter.q, products.name, products.code));
     if (filter.enabled !== undefined) {
       conditions.push(eq(products.enabled, filter.enabled));
     }
@@ -322,6 +331,10 @@ export const catalogService = {
     const conditions = [
       filter.trash === "1" ? isNotNull(channels.deleted_at) : isNull(channels.deleted_at),
     ];
+    if (filter.direction) conditions.push(exists(activeGatewayRoutes().where(and(
+      eq(channel_gateways.channel_id, channels.id), activeGatewayConditions(filter.direction),
+    ))));
+    if (filter.q) conditions.push(containsText(filter.q, channels.name));
     if (filter.enabled !== undefined) {
       conditions.push(eq(channels.enabled, filter.enabled));
     }
@@ -514,6 +527,7 @@ export const catalogService = {
         ? isNotNull(payment_interfaces.deleted_at)
         : isNull(payment_interfaces.deleted_at),
     ];
+    if (filter.q) conditions.push(containsText(filter.q, payment_interfaces.name, payment_interfaces.uri));
     if (filter.enabled !== undefined) {
       conditions.push(eq(payment_interfaces.enabled, filter.enabled));
     }

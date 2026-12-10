@@ -22,8 +22,9 @@ const NOTIFY_TIMEOUT_MS = 5000;
 
 const LOCK_NAME = "gateway:notify-retry";
 
-/** 重试间隔（秒），下标为已尝试次数 */
-const RETRY_INTERVALS_SECONDS = [15, 30, 60, 120, 300];
+// Apply the retry window before LIMIT so newer due notifications cannot be starved.
+const retryDue = sql`${orders.updated_at} <= now() - interval '1 second' *
+  (array[15, 30, 60, 120, 300])[least(${orders.notify_count} + 1, 5)]`;
 
 export interface NotifyAttemptResult {
   ok: boolean;
@@ -165,6 +166,7 @@ export const notifyService = {
             ne(orders.notify_status, NOTIFY_STATUS.SUCCESS),
             sql`${orders.notify_count} < ${maxRetry}`,
             isNull(orders.deleted_at),
+            retryDue,
           ),
         )
         .orderBy(asc(orders.id))
@@ -175,7 +177,6 @@ export const notifyService = {
       let failed = 0;
 
       for (const order of candidates) {
-        if (!isRetryDue(order)) continue;
         processed += 1;
         const result = await notifyService.notify(order.id);
         if (result.ok) succeeded += 1;
@@ -192,16 +193,6 @@ export const notifyService = {
 function notificationStatus(order: Order) {
   if (order.pay_status === "closed") return "closed";
   if (order.pay_status === "paid" || (order.pay_status === "reversed" && order.paid_at)) return "paid";
-}
-
-/** 按重试间隔判断是否到期：15s / 30s / 60s / 120s / 300s */
-function isRetryDue(order: Order): boolean {
-  const index = Math.min(
-    order.notify_count,
-    RETRY_INTERVALS_SECONDS.length - 1,
-  );
-  const intervalMs = RETRY_INTERVALS_SECONDS[index]! * 1000;
-  return Date.now() - order.updated_at.getTime() >= intervalMs;
 }
 
 /** 订单记录的下单应用优先；历史订单回退到商户首个启用应用 */

@@ -297,12 +297,6 @@ export const routingService = {
     return routes;
   },
 
-  /** 兼容入口：返回首个候选 */
-  async matchRoute(input: MatchRouteInput): Promise<RouteMatch> {
-    const routes = await this.matchRoutes(input);
-    return routes[0]!;
-  },
-
   /** 通过命中的网关适配器发起代收下单（modules 不得直接依赖 gateways） */
   async requestPayin(
     gateway: typeof gateways.$inferSelect,

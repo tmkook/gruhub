@@ -44,6 +44,8 @@ catalogRouter.get(
   requirePermission("product.manage.view"),
   async (c) => {
     const filters = {
+      direction: c.req.query("direction"),
+      q: c.req.query("q")?.trim() || undefined,
       id: c.req.query("id") || undefined,
       created_from: c.req.query("created_from") || undefined,
       created_to: c.req.query("created_to") || undefined,
@@ -54,6 +56,8 @@ catalogRouter.get(
     };
     const [products, channels] = await Promise.all([
       catalogService.listProducts({
+        q: filters.q,
+        direction: filters.direction === "payin" || filters.direction === "payout" ? filters.direction : undefined,
         id: parseId(filters.id),
         created_from: filters.created_from,
         created_to: filters.created_to,
@@ -184,6 +188,8 @@ catalogRouter.get(
   requirePermission("channel.manage.view"),
   async (c) => {
     const filters = {
+      direction: c.req.query("direction"),
+      q: c.req.query("q")?.trim() || undefined,
       id: c.req.query("id") || undefined,
       created_from: c.req.query("created_from") || undefined,
       created_to: c.req.query("created_to") || undefined,
@@ -194,6 +200,8 @@ catalogRouter.get(
     };
     const [channels, gateways] = await Promise.all([
       catalogService.listChannels({
+        q: filters.q,
+        direction: filters.direction === "payin" || filters.direction === "payout" ? filters.direction : undefined,
         id: parseId(filters.id),
         created_from: filters.created_from,
         created_to: filters.created_to,
@@ -336,6 +344,7 @@ catalogRouter.get(
   requirePermission("gateway.manage.view"),
   async (c) => {
     const filters = {
+      q: c.req.query("q")?.trim() || undefined,
       id: c.req.query("id") || undefined,
       created_from: c.req.query("created_from") || undefined,
       created_to: c.req.query("created_to") || undefined,
@@ -348,6 +357,7 @@ catalogRouter.get(
     const { page, limit } = parsePagination(c.req.query());
     const [result, interfaces] = await Promise.all([
       portalService.listGateways({
+        q: filters.q,
         page,
         limit,
         id: parseId(filters.id),
@@ -517,6 +527,7 @@ catalogRouter.get(
   requirePermission("interface.manage.view"),
   async (c) => {
     const filters = {
+      q: c.req.query("q")?.trim() || undefined,
       id: c.req.query("id") || undefined,
       created_from: c.req.query("created_from") || undefined,
       created_to: c.req.query("created_to") || undefined,
@@ -526,6 +537,7 @@ catalogRouter.get(
       enabled: c.req.query("enabled") || undefined,
     };
     const interfaces = await catalogService.listInterfaces({
+      q: filters.q,
       id: parseId(filters.id),
       created_from: filters.created_from,
       created_to: filters.created_to,

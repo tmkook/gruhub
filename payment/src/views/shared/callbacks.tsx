@@ -4,6 +4,7 @@ import {
   EmptyRow,
   ErrorAlert,
   FilterBar,
+  FilterInput,
   FilterSelect,
   ListHeader,
   ListPanel,
@@ -19,6 +20,7 @@ export interface CallbackLogRow {
   id: number;
   order_id: number;
   order_no: string;
+  merchant_no: string | null;
   log_type: string;
   request_url: string;
   response_code: number | null;
@@ -45,10 +47,12 @@ const LOG_TYPE_LABEL: Record<string, string> = {
 
 export function CallbacksPage(props: {
   result: CallbackListResult;
+  merchantView?: boolean;
   filters: {
     log_type?: string;
     result?: string;
     order_no?: string;
+    merchant_no?: string;
     created_from?: string;
     created_to?: string;
   };
@@ -56,12 +60,10 @@ export function CallbacksPage(props: {
   notice?: string;
   canRetry?: boolean;
 }) {
-  const tpl = hrefTemplate("/admin/callbacks", {
-    log_type: props.filters.log_type,
-    result: props.filters.result,
-    order_no: props.filters.order_no,
-    created_from: props.filters.created_from,
-    created_to: props.filters.created_to,
+  const prefix = props.merchantView ? "/merchant" : "/admin";
+  const path = `${prefix}/callbacks`;
+  const tpl = hrefTemplate(path, {
+    ...props.filters,
     limit: String(props.result.limit),
   });
 
@@ -72,7 +74,7 @@ export function CallbacksPage(props: {
 
       <ListHeader
         breadcrumbs={[
-          { label: "首页", href: "/admin" },
+          { label: "首页", href: prefix },
           { label: "订单" },
           { label: "回调管理" },
         ]}
@@ -80,19 +82,21 @@ export function CallbacksPage(props: {
 
       <ListPanel>
         <FilterBar
-          action="/admin/callbacks"
-          resetHref="/admin/callbacks"
+          action={path}
+          resetHref={path}
+          hideId hideTrash
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           limit={props.result.limit}
-          extraActive={Boolean(
+          extraActive={Boolean(props.filters.merchant_no ||
             props.filters.log_type || props.filters.result || props.filters.order_no,
           )}
           extra={
             <>
+              <FilterInput label="商户单号" name="merchant_no" value={props.filters.merchant_no} />
               <div class="flex items-center gap-2">
                 <label class="shrink-0 text-sm text-foreground" for="filter-order-no">
-                  订单号
+                  平台单号
                 </label>
                 <input
                   class="input h-9 w-64"
@@ -145,21 +149,21 @@ export function CallbacksPage(props: {
           <table class="table data-table" data-column-scope="callbacks">
             <thead>
               <tr>
-                <th>时间</th>
-                <th data-column="order">订单</th>
-                <th>商户</th>
+                <th data-column="time">时间</th>
+                <th data-column="order">平台单号 / 商户单号</th>
+                {!props.merchantView && <th>商户</th>}
                 <th>方向</th>
                 <th data-column="type">类型</th>
                 <th data-column="result">结果</th>
                 <th class="text-right">HTTP</th>
                 <th class="text-right">耗时(ms)</th>
                 <th>错误</th>
-                <th class="text-right">操作</th>
+                {props.canRetry && <th class="text-right">操作</th>}
               </tr>
             </thead>
             <tbody>
               {props.result.items.length === 0 ? (
-                <EmptyRow colSpan={10} text="暂无回调/通知日志" />
+                <EmptyRow colSpan={8 + Number(!props.merchantView) + Number(Boolean(props.canRetry))} text="暂无回调/通知日志" />
               ) : (
                 props.result.items.map((log) => (
                   <tr>
@@ -169,12 +173,12 @@ export function CallbacksPage(props: {
                     <td data-column="order" class="font-mono text-xs">
                       <a
                         class="text-primary hover:underline"
-                        href={`/admin/orders/${log.order_id}`}
+                        href={`${prefix}/orders/${log.order_id}`}
                       >
                         {log.order_no}
-                      </a>
+                      </a><div>{log.merchant_no ?? "—"}</div>
                     </td>
-                    <td>{log.merchant_id ?? "-"}</td>
+                    {!props.merchantView && <td>{log.merchant_id ?? "-"}</td>}
                     <td>
                       {log.direction ? (
                         <DirectionTag direction={log.direction} />
@@ -199,8 +203,8 @@ export function CallbacksPage(props: {
                     <td class="max-w-56 truncate text-xs text-red-600" title={log.error ?? ""}>
                       {log.error ?? "-"}
                     </td>
-                    <td class="text-right">
-                      {props.canRetry &&
+                    {props.canRetry && <td class="text-right">
+                      {
                       log.log_type === "notify" &&
                       log.result !== "success" ? (
                         <RowActions
@@ -216,7 +220,7 @@ export function CallbacksPage(props: {
                       ) : (
                         <span class="text-xs text-muted-foreground">-</span>
                       )}
-                    </td>
+                    </td>}
                   </tr>
                 ))
               )}

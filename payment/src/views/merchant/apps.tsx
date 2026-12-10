@@ -2,6 +2,9 @@ import type { merchant_apps } from "#database/schema";
 import { fmtTime } from "../shared/orders";
 import {
   ColumnFilter,
+  SimpleFilterBar,
+  FilterInput,
+  FilterSelect,
   EmptyRow,
   ErrorAlert,
   FormDialog,
@@ -16,7 +19,7 @@ import {
   TextField,
 } from "../shared/ui";
 
-export function MerchantAppsPage(props: {
+export function MerchantAppsPage(props: { filters?: { q?: string; enabled?: string; direction?: string };
   apps: Array<typeof merchant_apps.$inferSelect>;
   secret?: { app_id: string; app_key: string } | null;
   error?: string;
@@ -39,6 +42,12 @@ export function MerchantAppsPage(props: {
         ]}
       />
       <ListPanel>
+        <SimpleFilterBar action="/merchant/apps" resetHref="/merchant/apps">
+          <FilterInput label="应用名称 / ID" name="q" value={props.filters?.q} />
+          <FilterSelect label="状态" name="enabled" value={props.filters?.enabled ?? ""} options={[
+            {value: "", label: "全部状态"}, {value: "true", label: "启用"}, {value: "false", label: "停用"},
+          ]} />
+        </SimpleFilterBar>
         <TableToolbar
           left={
             <ColumnFilter

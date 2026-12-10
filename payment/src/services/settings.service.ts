@@ -1,3 +1,4 @@
+import { containsText } from "#library/list-search";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "#database";
 import { settings } from "#database/schema";
@@ -29,8 +30,9 @@ export const settingsService = {
     return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
   },
 
-  async list(filter: { enabled?: boolean } = {}): Promise<SettingRow[]> {
+  async list(filter: { q?: string; enabled?: boolean } = {}): Promise<SettingRow[]> {
     const conditions = [isNull(settings.deleted_at)];
+    if (filter.q) conditions.push(containsText(filter.q, settings.key, settings.name));
     if (filter.enabled !== undefined) {
       conditions.push(eq(settings.enabled, filter.enabled));
     }

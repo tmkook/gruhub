@@ -7,6 +7,7 @@ import {
   ErrorAlert,
   FilterBar,
   FilterSelect,
+  FilterInput,
   FormDialog,
   ListFooter,
   ListHeader,
@@ -34,6 +35,8 @@ export function ProductsPage(props: {
   products: ProductRow[];
   channels: ChannelRow[];
   filters: {
+    q?: string;
+    direction?: string;
     id?: string;
     created_from?: string;
     created_to?: string;
@@ -68,14 +71,18 @@ export function ProductsPage(props: {
 
       <ListPanel>
         <FilterBar
+          primary={<FilterInput label="主通道名称 / 编码" name="q" value={props.filters.q} />}
           action="/admin/products"
           resetHref="/admin/products"
           id={props.filters.id}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           trash={props.filters.trash}
-          extraActive={Boolean(props.filters.enabled)}
-          extra={
+          extraActive={Boolean(props.filters.enabled || props.filters.direction)}
+          extra={<>
+            <FilterSelect label="关联方向" name="direction" value={props.filters.direction ?? ""} options={[
+              {value: "", label: "全部方向"}, {value: "payin", label: "代收"}, {value: "payout", label: "代付"},
+            ]} />
             <FilterSelect
               label="状态"
               name="enabled"
@@ -87,7 +94,7 @@ export function ProductsPage(props: {
               ]}
               class="w-36"
             />
-          }
+          </>}
         />
 
         <TableToolbar
@@ -143,7 +150,7 @@ export function ProductsPage(props: {
             </thead>
             <tbody>
               {props.products.length === 0 ? (
-                <EmptyRow colSpan={9} text="暂无产品" />
+                <EmptyRow colSpan={9} text="暂无主通道" />
               ) : (
                 props.products.map((product) => (
                   <tr>
@@ -170,7 +177,7 @@ export function ProductsPage(props: {
                               class="badge inline-flex items-center gap-1 bg-muted text-muted-foreground"
                               title={`策略 ${ch.strategy} · 优先级 ${ch.priority} · 权重 ${ch.weight}`}
                             >
-                              {ch.name}
+                              {ch.name}{!ch.enabled && "（关联已停用）"}
                               {(channelDirections.get(ch.channel_id) ?? []).map((direction) => <DirectionTag direction={direction} />)}
                               {props.canWrite && (channelDirections.get(ch.channel_id)?.length ?? 0) > 0 && (
                                 <button type="button" class="underline" aria-label={`编辑 ${ch.name} 关联`}

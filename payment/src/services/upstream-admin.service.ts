@@ -62,6 +62,21 @@ export async function listUpstream(
     where.push(sql`r.client_id = ${query.client}`);
   if (query.enabled === "true" || query.enabled === "false")
     where.push(sql`r.enabled = ${query.enabled === "true"}`);
+  if (/^\d+$/.test(query.id ?? "")) where.push(sql`r.id = ${query.id}`);
+  if ((kind === "accounts" || kind === "pool") && /^\d+$/.test(query.device ?? ""))
+    where.push(sql`r.device_id = ${query.device}`);
+  if (kind === "pool" && /^\d+$/.test(query.order ?? "")) where.push(sql`r.order_id = ${query.order}`);
+  if (kind === "pool" && /^\d+$/.test(query.account ?? "")) where.push(sql`r.account_id = ${query.account}`);
+  if (kind === "devices" && ["true", "false"].includes(query.online ?? ""))
+    where.push(sql`r.online_status = ${query.online === "true"}`);
+  if ((kind === "devices" || kind === "accounts") && ["true", "false"].includes(query.ready ?? ""))
+    where.push(sql`r.ready_status = ${query.ready === "true"}`);
+  if (query.q?.trim() && kind !== "pool") {
+    const text = { clients: sql`concat_ws(' ', r.username, r.nickname)`,
+      devices: sql`concat_ws(' ', r.device_name, r.device_model, r.device_uid)`,
+      accounts: sql`concat_ws(' ', r.external_id, r.nickname)` };
+    where.push(sql`strpos(lower(${text[kind]}), lower(${query.q.trim()}::text)) > 0`);
+  }
   if (kind === "pool") {
     if (/^[0-3]$/.test(query.status ?? ""))
       where.push(sql`r.pay_status = ${query.status}`);
@@ -131,13 +146,13 @@ export function gatewayOptions() {
       id: gateways.id,
       name: gateways.name,
       currency: gateways.currency,
+      enabled: gateways.enabled,
     })
     .from(gateways)
     .where(
       and(
         isNull(gateways.deleted_at),
         eq(gateways.direction, "payin"),
-        eq(gateways.enabled, true),
       ),
-    );
+    ).orderBy(gateways.name, gateways.id);
 }

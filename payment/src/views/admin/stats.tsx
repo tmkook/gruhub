@@ -2,6 +2,9 @@ import { merchant_daily_stats } from "#database/schema";
 import { DirectionTag, fmtAmount } from "../shared/orders";
 import {
   EmptyRow,
+  SimpleFilterBar,
+  FilterSelect,
+  FilterInput,
   ListFooter,
   ListHeader,
   ListPanel,
@@ -13,7 +16,7 @@ export type StatsRow = typeof merchant_daily_stats.$inferSelect & {
   merchant_name?: string | null;
 };
 
-export function StatsPage(props: { statDate: number | null; rows: StatsRow[] }) {
+export function StatsPage(props: { filters: Record<string, string | undefined>; statDate: number | null; rows: StatsRow[] }) {
   return (
     <>
       <ListHeader
@@ -25,6 +28,14 @@ export function StatsPage(props: { statDate: number | null; rows: StatsRow[] }) 
       />
 
       <ListPanel>
+        <SimpleFilterBar action="/admin/stats" resetHref="/admin/stats">
+          <label>统计日期（UTC） <input class="input" type="date" name="date" value={props.filters.date} /></label>
+          <FilterInput label="商户 ID" name="merchant_id" value={props.filters.merchant_id} numeric />
+          <FilterInput label="币种" name="currency" value={props.filters.currency} />
+          <FilterSelect label="方向" name="direction" value={props.filters.direction ?? ""} options={[
+            {value: "", label: "全部方向"}, {value: "payin", label: "代收"}, {value: "payout", label: "代付"},
+          ]} />
+        </SimpleFilterBar>
         <TableToolbar
           left={
             <span class="badge" data-variant="secondary">
@@ -51,7 +62,7 @@ export function StatsPage(props: { statDate: number | null; rows: StatsRow[] }) 
             {props.rows.length === 0 ? (
               <EmptyRow
                 colSpan={8}
-                text="暂无统计数据，请先执行 stats-daily 命令"
+                text="当前条件下暂无统计数据"
               />
             ) : (
               props.rows.map((row) => (

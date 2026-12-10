@@ -6,6 +6,7 @@ import {
   EmptyRow,
   ErrorAlert,
   FilterSelect,
+  FilterInput,
   FormDialog,
   ListFooter,
   ListHeader,
@@ -23,7 +24,7 @@ import {
 
 export function SettingsPage(props: {
   settings: SettingRow[];
-  filters: { enabled?: string };
+  filters: { q?: string; enabled?: string };
   error?: string;
   canWrite?: boolean;
 }) {
@@ -41,6 +42,7 @@ export function SettingsPage(props: {
 
       <ListPanel>
         <SimpleFilterBar action="/admin/settings" resetHref="/admin/settings">
+          <FilterInput label="配置键 / 名称" name="q" value={props.filters.q} />
           <FilterSelect
             label="状态"
             name="enabled"

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { adminMenusService } from "../../services/admin-menus.service";
+import { adminMenusService, MenuError } from "../../services/admin-menus.service";
 import { MenusPage } from "../../views/admin/menus";
-import { EDITABLE_ADMIN_MENU } from "../../views/layouts";
+import { ADMIN_MENU_ROUTES } from "../../views/layouts";
 import { Hono } from "hono";
 import {
   hasPermission,
@@ -44,11 +44,13 @@ systemRouter.get(
   requirePermission("system.account.view"),
   async (c) => {
     const filters = {
+      q: c.req.query("q")?.trim() || undefined,
       role: c.req.query("role") || undefined,
       enabled: c.req.query("enabled") || undefined,
     };
     const [accounts, roles] = await Promise.all([
       accountsService.list({
+        q: filters.q,
         role: filters.role,
         enabled: parseBool(filters.enabled),
       }),
@@ -181,6 +183,7 @@ systemRouter.get(
   requirePermission("system.role.view"),
   async (c) => {
     const filters = {
+      q: c.req.query("q")?.trim() || undefined,
       enabled: c.req.query("enabled") || undefined,
       id: c.req.query("id") || undefined,
       created_from: c.req.query("created_from") || undefined,
@@ -191,6 +194,7 @@ systemRouter.get(
     };
     const [roles, permissions, matrix] = await Promise.all([
       rbacService.listRoles({
+        q: filters.q,
         enabled: parseBool(filters.enabled),
         id: parseId(filters.id),
         created_from: filters.created_from,
@@ -304,6 +308,7 @@ systemRouter.get(
   requirePermission("system.permission.view"),
   async (c) => {
     const filters = {
+      q: c.req.query("q")?.trim() || undefined,
       enabled: c.req.query("enabled") || undefined,
       id: c.req.query("id") || undefined,
       created_from: c.req.query("created_from") || undefined,
@@ -313,6 +318,7 @@ systemRouter.get(
       trash: c.req.query("trash") || undefined,
     };
     const permissions = await rbacService.listPermissions({
+      q: filters.q,
       enabled: parseBool(filters.enabled),
       id: parseId(filters.id),
       created_from: filters.created_from,
@@ -419,8 +425,10 @@ systemRouter.get(
   "/settings",
   requirePermission("system.settings.view"),
   async (c) => {
-    const filters = { enabled: c.req.query("enabled") || undefined };
+    const filters = {
+      q: c.req.query("q")?.trim() || undefined, enabled: c.req.query("enabled") || undefined };
     const settings = await settingsService.list({
+      q: filters.q,
       enabled: parseBool(filters.enabled),
     });
     return c.render(
@@ -529,8 +537,11 @@ systemRouter.post(
   },
 );
 
+const menuId = z.coerce.number().int().min(1).max(2147483647);
 const menuSchema = z.object({
-  href: z.string(),
+  id: z.literal("").transform(() => undefined).or(menuId).optional(),
+  parent_id: z.literal("").transform(() => null).or(menuId),
+  href: z.string().max(128).transform((value) => value || null),
   label: z.string().trim().min(1).max(64),
   sort_order: z.coerce.number().int().min(0).max(9999),
   enabled: z.enum(["true", "false"]).transform((value) => value === "true"),
@@ -538,18 +549,37 @@ const menuSchema = z.object({
 
 systemRouter.get("/menus", requirePermission("system.menu.view"), async (c) =>
   c.render(<MenusPage
-    overrides={await adminMenusService.list()}
+    menus={await adminMenusService.list()}
+    edit={parseId(c.req.query("edit"))}
     canWrite={hasPermission(c, "system.menu.write")}
     error={c.req.query("error")}
+    notice={c.req.query("notice")}
   />, { title: "菜单管理", user: c.get("user") }),
 );
 
 systemRouter.post("/menus", requirePermission("system.menu.write"), async (c) => {
   const parsed = menuSchema.safeParse(formValues(await c.req.parseBody()));
   if (!parsed.success) return c.redirect(errorRedirect("/admin/menus", firstIssue(parsed.error)), 303);
-  if (!EDITABLE_ADMIN_MENU.some((item) => item.href === parsed.data.href)) {
-    return c.redirect(errorRedirect("/admin/menus", "该菜单不可编辑"), 303);
+  const { id, ...menu } = parsed.data;
+  if (menu.href && !ADMIN_MENU_ROUTES.some((item) => item.href === menu.href))
+    return c.redirect(errorRedirect("/admin/menus", "请选择有效的后台页面"), 303);
+  try {
+    await adminMenusService.save(menu, id);
+    return c.redirect(noticeRedirect("/admin/menus", "菜单已保存"), 303);
+  } catch (error) {
+    if (!(error instanceof MenuError)) throw error;
+    return c.redirect(errorRedirect(id ? `/admin/menus?edit=${id}` : "/admin/menus", error.message), 303);
   }
-  await adminMenusService.save(parsed.data);
-  return c.redirect(noticeRedirect("/admin/menus", "菜单已保存"), 303);
+});
+
+systemRouter.post("/menus/:id/delete", requirePermission("system.menu.write"), async (c) => {
+  const id = menuId.safeParse(c.req.param("id"));
+  if (!id.success) return c.redirect(errorRedirect("/admin/menus", "菜单无效"), 303);
+  try {
+    await adminMenusService.remove(id.data);
+    return c.redirect(noticeRedirect("/admin/menus", "菜单已删除"), 303);
+  } catch (error) {
+    if (!(error instanceof MenuError)) throw error;
+    return c.redirect(errorRedirect("/admin/menus", error.message), 303);
+  }
 });

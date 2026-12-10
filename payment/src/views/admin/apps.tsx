@@ -7,6 +7,7 @@ import {
   ErrorAlert,
   FilterBar,
   FilterSelect,
+  FilterInput,
   FormDialog,
   ListFooter,
   ListHeader,
@@ -25,7 +26,7 @@ import {
 export function AppsPage(props: {
   apps: AppRow[];
   merchants: Array<{ id: number; name: string }>;
-  filters: {
+  filters: { q?: string; id?: string;
     merchant_id?: string;
     app_id?: string;
     enabled?: string;
@@ -60,12 +61,14 @@ export function AppsPage(props: {
 
       <ListPanel>
         <FilterBar
+          primary={<FilterInput label="应用名称 / ID" name="q" value={props.filters.q} />}
           action="/admin/apps"
           resetHref="/admin/apps"
+          id={props.filters.id}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           trash={props.filters.trash}
-          extraActive={Boolean(props.filters.merchant_id || props.filters.enabled)}
+          extraActive={Boolean(props.filters.merchant_id || props.filters.enabled || props.filters.app_id)}
           extra={
             <>
               <FilterSelect

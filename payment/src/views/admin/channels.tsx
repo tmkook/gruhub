@@ -7,6 +7,7 @@ import {
   ErrorAlert,
   FilterBar,
   FilterSelect,
+  FilterInput,
   FormDialog,
   ListFooter,
   ListHeader,
@@ -26,6 +27,8 @@ export function ChannelsPage(props: {
   channels: ChannelRow[];
   gateways: Array<{ id: number; name: string; direction: string; currency: string }>;
   filters: {
+    q?: string;
+    direction?: string;
     id?: string;
     created_from?: string;
     created_to?: string;
@@ -55,14 +58,18 @@ export function ChannelsPage(props: {
 
       <ListPanel>
         <FilterBar
+          primary={<FilterInput label="子通道名称" name="q" value={props.filters.q} />}
           action="/admin/channels"
           resetHref="/admin/channels"
           id={props.filters.id}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           trash={props.filters.trash}
-          extraActive={Boolean(props.filters.enabled)}
-          extra={
+          extraActive={Boolean(props.filters.enabled || props.filters.direction)}
+          extra={<>
+            <FilterSelect label="关联方向" name="direction" value={props.filters.direction ?? ""} options={[
+              {value: "", label: "全部方向"}, {value: "payin", label: "代收"}, {value: "payout", label: "代付"},
+            ]} />
             <FilterSelect
               label="状态"
               name="enabled"
@@ -74,7 +81,7 @@ export function ChannelsPage(props: {
               ]}
               class="w-36"
             />
-          }
+          </>}
         />
 
         <TableToolbar
@@ -152,7 +159,7 @@ export function ChannelsPage(props: {
                               class="badge inline-flex items-center gap-1 bg-muted text-muted-foreground"
                               title={`${gw.direction} / ${gw.currency} · 优先级 ${gw.priority} · 权重 ${gw.weight}`}
                             >
-                              <DirectionTag direction={gw.direction} /> {gw.name}
+                              <DirectionTag direction={gw.direction} /> {gw.name} · {gw.currency}{(!gw.enabled || !gw.gateway_enabled) && "（已停用）"}
                               {props.canWrite && gw.gateway_enabled && (
                                 <button type="button" class="underline" aria-label={`编辑 ${gw.name} 关联`}
                                   onclick={`document.getElementById('channel-gateway-${gw.id}').showModal()`}>编辑</button>

@@ -1,5 +1,5 @@
 import type { GatewayListResult } from "../../services/portal.service";
-import { DirectionTag } from "../shared/orders";
+import { DirectionTag, fmtPercentBp, fmtAmount, fmtTime } from "../shared/orders";
 import {
   BulkActions,
   ColumnFilter,
@@ -7,6 +7,7 @@ import {
   ErrorAlert,
   FilterBar,
   FilterSelect,
+  FilterInput,
   FormDialog,
   ListHeader,
   ListPanel,
@@ -25,6 +26,7 @@ import {
 } from "../shared/ui";
 
 export interface GatewayFilters {
+  q?: string;
   id?: string;
   created_from?: string;
   created_to?: string;
@@ -44,6 +46,7 @@ export function GatewaysPage(props: {
   canWrite?: boolean;
 }) {
   const tpl = hrefTemplate("/admin/gateways", {
+    q: props.filters.q,
     id: props.filters.id,
     created_from: props.filters.created_from,
     created_to: props.filters.created_to,
@@ -74,6 +77,7 @@ export function GatewaysPage(props: {
 
       <ListPanel>
         <FilterBar
+          primary={<FilterInput label="网关名称 / 币种 / 接口" name="q" value={props.filters.q} />}
           action="/admin/gateways"
           resetHref="/admin/gateways"
           id={props.filters.id}
@@ -101,7 +105,7 @@ export function GatewaysPage(props: {
                 value={props.filters.direction ?? ""}
                 options={[
                   { value: "", label: "全部方向" },
-                  { value: "payin", label: "收款" },
+                  { value: "payin", label: "代收" },
                   { value: "payout", label: "代付" },
                 ]}
                 class="w-36"
@@ -134,7 +138,7 @@ export function GatewaysPage(props: {
                   { key: "direction", label: "方向" },
                   { key: "currency", label: "币种" },
                   { key: "adapter", label: "适配器" },
-                  { key: "fee", label: "成本费率" },
+                  { key: "fee", label: "成本费率 / 固定费用" },
                   { key: "status", label: "状态" },
                 ]}
               />
@@ -158,15 +162,16 @@ export function GatewaysPage(props: {
                 <th data-column="name">名称</th>
                 <th data-column="direction">方向</th>
                 <th data-column="currency">币种</th>
-                <th data-column="adapter">适配器</th>
-                <th data-column="fee" class="text-right">成本费率</th>
+                <th data-column="adapter">适配器 / 支付方式</th>
+                <th data-column="fee" class="text-right">成本费率 / 固定费用</th>
                 <th data-column="status">状态</th>
+                <th>更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
             <tbody>
               {props.result.items.length === 0 ? (
-                <EmptyRow colSpan={9} text="暂无网关" />
+                <EmptyRow colSpan={10} text="暂无网关" />
               ) : (
                 props.result.items.map((row) => (
                   <tr>
@@ -177,17 +182,17 @@ export function GatewaysPage(props: {
                       {row.id}
                     </td>
                     <td data-column="name" class="font-medium">
-                      {row.name}
+                      {row.name}<div class="text-xs text-muted-foreground">{row.remark}</div>
                     </td>
                     <td data-column="direction">
                       <DirectionTag direction={row.direction} />
                     </td>
                     <td data-column="currency">{row.currency}</td>
                     <td data-column="adapter" class="font-mono text-xs">
-                      {row.adapter_uri}
+                      {row.adapter_uri}<div>{row.pay_type}</div>
                     </td>
                     <td data-column="fee" class="text-right tabular-nums">
-                      {row.fee_rate} bp
+                      <div>{fmtPercentBp(row.fee_rate)}</div><small>{fmtAmount(row.fee_fixed)} {row.currency}</small>
                     </td>
                     <td data-column="status">
                       <span
@@ -204,6 +209,7 @@ export function GatewaysPage(props: {
                         {row.enabled ? "启用" : "停用"}
                       </span>
                     </td>
+                    <td class="text-xs">{fmtTime(row.updated_at)}</td>
                     <td class="text-right">
                       {props.canWrite ? (
                         <RowActions
@@ -272,7 +278,7 @@ export function GatewaysPage(props: {
               name="direction"
               value="payin"
               options={[
-                { value: "payin", label: "收款（payin）" },
+                { value: "payin", label: "代收（payin）" },
                 { value: "payout", label: "代付（payout）" },
               ]}
             />
@@ -317,7 +323,7 @@ export function GatewaysPage(props: {
                   name="direction"
                   value={row.direction}
                   options={[
-                    { value: "payin", label: "收款（payin）" },
+                    { value: "payin", label: "代收（payin）" },
                     { value: "payout", label: "代付（payout）" },
                   ]}
                 />

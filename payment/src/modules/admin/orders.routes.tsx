@@ -13,9 +13,9 @@ import { settlementService } from "../../services/settlement.service";
 import { notifyService } from "../../services/notify.service";
 import { portalService } from "../../services/portal.service";
 import { OrderStateError, ordersService } from "../orders/orders.service";
-import { CallbacksPage } from "../../views/admin/callbacks";
+import { CallbacksPage } from "../../views/shared/callbacks";
 import { OrderDetailPage } from "../../views/admin/order-detail";
-import { SettlementsPage } from "../../views/admin/settlements";
+import { SettlementsPage } from "../../views/shared/settlements";
 import { OrdersView } from "../../views/shared/orders";
 import type { RowActionItem } from "../../views/shared/ui";
 import {
@@ -45,6 +45,20 @@ ordersAdminRouter.get(
 
     const filters = {
       id: query.id || undefined,
+      paid_from: query.paid_from,
+      paid_to: query.paid_to,
+      amount: query.amount?.trim() || undefined,
+      order_no: query.order_no?.trim() || undefined,
+      merchant_no: query.merchant_no?.trim() || undefined,
+      app_id: query.app_id?.trim() || undefined,
+      product_code: query.product_code?.trim() || undefined,
+      currency: query.currency?.trim() || undefined,
+      settlement_status: query.settlement_status?.trim() || undefined,
+      notify_status: query.notify_status?.trim() || undefined,
+      merchant_id: query.merchant_id?.trim() || undefined,
+      channel_id: query.channel_id?.trim() || undefined,
+      gateway_id: query.gateway_id?.trim() || undefined,
+      gateway_no: query.gateway_no?.trim() || undefined,
       created_from: query.created_from || undefined,
       created_to: query.created_to || undefined,
       updated_from: query.updated_from || undefined,
@@ -57,14 +71,11 @@ ordersAdminRouter.get(
     const result = await portalService.listOrders({
       page,
       limit,
+      ...filters,
       id: parseId(filters.id),
-      created_from: filters.created_from,
-      created_to: filters.created_to,
-      updated_from: filters.updated_from,
-      updated_to: filters.updated_to,
-      trash: filters.trash,
-      pay_status: filters.pay_status,
-      direction: filters.direction,
+      merchant_id: parseId(filters.merchant_id),
+      channel_id: parseId(filters.channel_id),
+      gateway_id: parseId(filters.gateway_id),
     });
     const title =
       direction === "payin" ? "代收订单" : direction === "payout" ? "代付订单" : "订单";
@@ -212,6 +223,9 @@ ordersAdminRouter.get(
   async (c) => {
     const query = c.req.query();
     const filters = {
+      settled_from: query.settled_from, settled_to: query.settled_to,
+      merchant_no: c.req.query("merchant_no")?.trim() || undefined,
+      order_no: c.req.query("order_no")?.trim() || undefined,
       merchant_id: query.merchant_id || undefined,
       settlement_status: query.settlement_status || undefined,
       direction: query.direction || undefined,
@@ -225,7 +239,10 @@ ordersAdminRouter.get(
         page,
         limit,
         merchant_id: parseId(filters.merchant_id),
+        merchant_no: filters.merchant_no,
+        order_no: filters.order_no,
         settlement_status: filters.settlement_status,
+        settled_from: filters.settled_from, settled_to: filters.settled_to,
         direction: filters.direction,
         currency: filters.currency,
         created_from: filters.created_from,
@@ -266,6 +283,7 @@ ordersAdminRouter.get(
     const filters = {
       log_type: query.log_type || undefined,
       result: query.result || undefined,
+      merchant_no: query.merchant_no?.trim() || undefined,
       order_no: query.order_no || undefined,
       created_from: query.created_from || undefined,
       created_to: query.created_to || undefined,
@@ -276,7 +294,8 @@ ordersAdminRouter.get(
       limit,
       log_type: filters.log_type,
       result: filters.result,
-      order_no: filters.order_no,
+      merchant_no: filters.merchant_no,
+        order_no: filters.order_no,
       created_from: filters.created_from,
       created_to: filters.created_to,
     });

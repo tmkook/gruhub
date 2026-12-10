@@ -1,3 +1,4 @@
+import { containsText } from "#library/list-search";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";import { db } from "#database";
 import {
   permissions,
@@ -36,6 +37,7 @@ export interface PermissionRow {
 }
 
 export interface RbacListFilter {
+  q?: string;
   enabled?: boolean;
   id?: number;
   created_from?: string;
@@ -99,6 +101,7 @@ export const rbacService = {
     const conditions = [
       filter.trash === "1" ? isNotNull(roles.deleted_at) : isNull(roles.deleted_at),
     ];
+    if (filter.q) conditions.push(containsText(filter.q, roles.name, roles.code));
     if (filter.enabled !== undefined) {
       conditions.push(eq(roles.enabled, filter.enabled));
     }
@@ -288,6 +291,7 @@ export const rbacService = {
     const conditions = [
       filter.trash === "1" ? isNotNull(permissions.deleted_at) : isNull(permissions.deleted_at),
     ];
+    if (filter.q) conditions.push(containsText(filter.q, permissions.name, permissions.code, permissions.group_name));
     if (filter.enabled !== undefined) {
       conditions.push(eq(permissions.enabled, filter.enabled));
     }

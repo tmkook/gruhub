@@ -1,14 +1,13 @@
 export function parsePagination(query: Record<string, string | undefined>) {
-  const page = Math.max(1, Number(query.page ?? 1) || 1);
-  const rawLimit = Number(query.limit ?? 20) || 20;
-  const limit = Math.min(100, Math.max(1, rawLimit));
+  const page = Math.min(parseId(query.page) ?? 1, 2147483647);
+  const limit = Math.min(parseId(query.limit) ?? 20, 100);
   return { page, limit };
 }
 
 export function parseId(value?: string): number | undefined {
   if (!value) return undefined;
   const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 export function parseBool(value?: string): boolean | undefined {

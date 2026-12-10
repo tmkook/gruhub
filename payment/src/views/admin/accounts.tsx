@@ -6,6 +6,7 @@ import {
   EmptyRow,
   ErrorAlert,
   FilterSelect,
+  FilterInput,
   FormDialog,
   ListFooter,
   ListHeader,
@@ -25,7 +26,7 @@ export function AccountsPage(props: {
   accounts: StaffAccountRow[];
   roles: Array<{ code: string; name: string }>;
   currentUserId: string;
-  filters: { role?: string; enabled?: string };
+  filters: { q?: string; role?: string; enabled?: string };
   error?: string;
   canWrite?: boolean;
 }) {
@@ -48,6 +49,7 @@ export function AccountsPage(props: {
 
       <ListPanel>
         <SimpleFilterBar action="/admin/users" resetHref="/admin/users">
+          <FilterInput label="邮箱 / 昵称" name="q" value={props.filters.q} />
           <FilterSelect
             label="角色"
             name="role"

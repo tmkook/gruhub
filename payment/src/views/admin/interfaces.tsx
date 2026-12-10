@@ -7,6 +7,7 @@ import {
   ErrorAlert,
   FilterBar,
   FilterSelect,
+  FilterInput,
   FormDialog,
   ListFooter,
   ListHeader,
@@ -24,7 +25,7 @@ import {
 
 export function InterfacesPage(props: {
   interfaces: InterfaceRow[];
-  filters: {
+  filters: { q?: string;
     id?: string;
     created_from?: string;
     created_to?: string;
@@ -52,6 +53,7 @@ export function InterfacesPage(props: {
 
       <ListPanel>
         <FilterBar
+          primary={<FilterInput label="接口名称 / 标识" name="q" value={props.filters.q} />}
           action="/admin/interfaces"
           resetHref="/admin/interfaces"
           id={props.filters.id}

@@ -11,6 +11,8 @@ import {
   EmptyRow,
   ErrorAlert,
   FilterBar,
+  DateRangeField,
+  FilterInput,
   FilterSelect,
   ListHeader,
   ListPanel,
@@ -23,8 +25,13 @@ import {
 export function SettlementsPage(props: {
   result: OrderListResult;
   merchants: Array<{ id: number; name: string }>;
+  merchantView?: boolean;
   filters: {
     merchant_id?: string;
+    settled_from?: string;
+    settled_to?: string;
+    order_no?: string;
+    merchant_no?: string;
     settlement_status?: string;
     direction?: string;
     currency?: string;
@@ -34,13 +41,10 @@ export function SettlementsPage(props: {
   error?: string;
   canRetry?: boolean;
 }) {
-  const tpl = hrefTemplate("/admin/settlements", {
-    merchant_id: props.filters.merchant_id,
-    settlement_status: props.filters.settlement_status,
-    direction: props.filters.direction,
-    currency: props.filters.currency,
-    created_from: props.filters.created_from,
-    created_to: props.filters.created_to,
+  const prefix = props.merchantView ? "/merchant" : "/admin";
+  const path = `${prefix}/settlements`;
+  const tpl = hrefTemplate(path, {
+    ...props.filters,
     limit: String(props.result.limit),
   });
 
@@ -50,7 +54,7 @@ export function SettlementsPage(props: {
 
       <ListHeader
         breadcrumbs={[
-          { label: "首页", href: "/admin" },
+          { label: "首页", href: prefix },
           { label: "订单" },
           { label: "结算管理" },
         ]}
@@ -58,12 +62,14 @@ export function SettlementsPage(props: {
 
       <ListPanel>
         <FilterBar
-          action="/admin/settlements"
-          resetHref="/admin/settlements"
+          action={path}
+          resetHref={path}
+          hideId hideTrash
+          primary={<FilterInput label="平台单号" name="order_no" value={props.filters.order_no} />}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           limit={props.result.limit}
-          extraActive={Boolean(
+          extraActive={Boolean(props.filters.settled_from || props.filters.settled_to || props.filters.merchant_no ||
             props.filters.merchant_id ||
               props.filters.settlement_status ||
               props.filters.direction ||
@@ -71,7 +77,9 @@ export function SettlementsPage(props: {
           )}
           extra={
             <>
-              <FilterSelect
+              <DateRangeField label="结算时间（UTC）" name="settled" inputId="filter-settled-range" from={props.filters.settled_from} to={props.filters.settled_to} />
+              <FilterInput label="商户单号" name="merchant_no" value={props.filters.merchant_no} />
+              {!props.merchantView && <FilterSelect
                 label="商户"
                 name="merchant_id"
                 value={props.filters.merchant_id ?? ""}
@@ -82,13 +90,14 @@ export function SettlementsPage(props: {
                     label: merchant.name,
                   })),
                 ]}
-              />
+              />}
               <FilterSelect
                 label="结算状态"
                 name="settlement_status"
                 value={props.filters.settlement_status ?? ""}
                 options={[
                   { value: "", label: "全部状态" },
+                  { value: "processing", label: "结算中" },
                   { value: "success", label: "已结算" },
                   { value: "failed", label: "结算失败" },
                 ]}
@@ -103,17 +112,7 @@ export function SettlementsPage(props: {
                   { value: "payout", label: "代付" },
                 ]}
               />
-              <FilterSelect
-                label="币种"
-                name="currency"
-                value={props.filters.currency ?? ""}
-                options={[
-                  { value: "", label: "全部币种" },
-                  { value: "USD", label: "USD" },
-                  { value: "CNY", label: "CNY" },
-                  { value: "EUR", label: "EUR" },
-                ]}
-              />
+              <FilterInput label="币种" name="currency" value={props.filters.currency} />
             </>
           }
         />
@@ -123,7 +122,7 @@ export function SettlementsPage(props: {
             <ColumnFilter
               id="settlements"
               columns={[
-                { key: "merchant", label: "商户" },
+                ...(props.merchantView ? [] : [{ key: "merchant", label: "商户" }]),
                 { key: "amount", label: "金额" },
                 { key: "settlement", label: "结算" },
                 { key: "time", label: "结算时间" },
@@ -136,38 +135,39 @@ export function SettlementsPage(props: {
           <table class="table data-table" data-column-scope="settlements">
             <thead>
               <tr>
-                <th>订单号</th>
-                <th data-column="merchant">商户</th>
+                <th>平台单号 / 商户单号</th>
+                {!props.merchantView && <th data-column="merchant">商户</th>}
                 <th>方向</th>
                 <th data-column="amount" class="text-right">订单金额</th>
                 <th class="text-right">结算金额</th>
                 <th>支付状态</th>
                 <th data-column="settlement">结算状态</th>
-                <th data-column="time">结算时间</th>
+                <th data-column="time">结算 / 创建时间</th>
               </tr>
             </thead>
             <tbody>
               {props.result.items.length === 0 ? (
-                <EmptyRow colSpan={8} text="暂无结算订单" />
+                <EmptyRow colSpan={props.merchantView ? 7 : 8} text="暂无结算订单" />
               ) : (
                 props.result.items.map((order: Order) => (
                   <tr>
                     <td class="font-mono text-xs">
                       <a
                         class="font-medium text-primary hover:underline"
-                        href={`/admin/orders/${order.id}`}
+                        href={`${prefix}/orders/${order.id}`}
                       >
                         {order.order_no}
                       </a>
+                      <div>{order.merchant_no}</div>
                     </td>
-                    <td data-column="merchant">
+                    {!props.merchantView && <td data-column="merchant">
                       {order.merchant_id}
-                    </td>
+                    </td>}
                     <td>
                       <DirectionTag direction={order.direction} />
                     </td>
                     <td data-column="amount" class="text-right tabular-nums">
-                      {fmtAmount(order.amount)}
+                      {fmtAmount(order.amount)} {order.currency}
                     </td>
                     <td class="text-right tabular-nums font-medium">
                       {fmtAmount(order.settlement_amount)}
@@ -187,7 +187,7 @@ export function SettlementsPage(props: {
 
                     </td>
                     <td data-column="time" class="text-xs text-muted-foreground">
-                      {fmtTime(order.settlement_at)}
+                      <div>{fmtTime(order.settlement_at)}</div><small>{fmtTime(order.created_at)}</small>
                     </td>
                   </tr>
                 ))

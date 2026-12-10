@@ -12,7 +12,6 @@ import {
   TextField,
 } from "../shared/ui";
 
-export type MerchantWalletRow = WalletAvailableRow;
 
 export interface MerchantProductRow {
   id: number;
@@ -27,7 +26,7 @@ export interface MerchantProductRow {
 
 export function MerchantDetailPage(props: {
   merchant: typeof merchants.$inferSelect;
-  wallets: MerchantWalletRow[];
+  wallets: WalletAvailableRow[];
   apps: Array<typeof merchant_apps.$inferSelect>;
   products: MerchantProductRow[];
   productOptions: Record<Direction, Array<{ id: number; code: string; name: string }>>;
@@ -195,10 +194,10 @@ export function MerchantDetailPage(props: {
         </>
       ) : null}
 
-      <div class="card">
+      <div id="wallet" class="card scroll-mt-20">
         <header>
           <h2>钱包</h2>
-          <p>充值 / 调账由管理员操作，金额单位为分。</p>
+          <p>查看账面余额、未结算金额和可用额度。</p>
         </header>
         <section>
           <TableWrap plain>
@@ -206,7 +205,7 @@ export function MerchantDetailPage(props: {
               <thead>
                 <tr>
                   <th>币种</th>
-                  <th class="text-right">可用余额</th>
+                  <th class="text-right">账面余额</th>
                   <th class="text-right">未结算代收</th>
                   <th class="text-right">未结算代付</th>
                   <th class="text-right">可用额度</th>

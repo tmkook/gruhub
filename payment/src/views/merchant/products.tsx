@@ -1,6 +1,9 @@
 import { fmtAmount } from "../shared/orders";
 import {
   ColumnFilter,
+  SimpleFilterBar,
+  FilterInput,
+  FilterSelect,
   EmptyRow,
   ListFooter,
   ListHeader,
@@ -20,22 +23,31 @@ export interface MerchantProductRow {
   enabled: boolean;
 }
 
-export function MerchantProductsPage(props: { products: MerchantProductRow[] }) {
+export function MerchantProductsPage(props: { filters?: { q?: string; enabled?: string; direction?: string }; products: MerchantProductRow[] }) {
   return (
     <>
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/merchant" },
-          { label: "产品授权" },
+          { label: "主通道授权" },
         ]}
       />
       <ListPanel>
+        <SimpleFilterBar action="/merchant/products" resetHref="/merchant/products">
+          <FilterInput label="主通道名称 / 编码" name="q" value={props.filters?.q} />
+          <FilterSelect label="状态" name="enabled" value={props.filters?.enabled ?? ""} options={[
+            {value: "", label: "全部状态"}, {value: "true", label: "启用"}, {value: "false", label: "停用"},
+          ]} />
+          <FilterSelect label="方向" name="direction" value={props.filters?.direction ?? ""} options={[
+            {value: "", label: "全部方向"}, {value: "payin", label: "代收"}, {value: "payout", label: "代付"},
+          ]} />
+        </SimpleFilterBar>
         <TableToolbar
           left={
             <ColumnFilter
               id="merchant-products"
               columns={[
-                { key: "code", label: "产品编码" },
+                { key: "code", label: "主通道编码" },
                 { key: "fee", label: "费率" },
                 { key: "status", label: "状态" },
               ]}
@@ -51,8 +63,8 @@ export function MerchantProductsPage(props: { products: MerchantProductRow[] }) 
           <table class="table data-table" data-column-scope="merchant-products">
             <thead>
               <tr>
-                <th data-column="code">产品编码</th>
-                <th>产品名称</th>
+                <th data-column="code">主通道编码</th>
+                <th>主通道名称</th>
                 <th>方向</th>
                 <th data-column="fee" class="text-right">费率（bp）</th>
                 <th class="text-right">固定费</th>
@@ -61,7 +73,7 @@ export function MerchantProductsPage(props: { products: MerchantProductRow[] }) 
             </thead>
             <tbody>
               {props.products.length === 0 ? (
-                <EmptyRow colSpan={6} text="暂无授权产品" />
+                <EmptyRow colSpan={6} text="暂无已授权的主通道" />
               ) : (
                 props.products.map((product) => (
                   <tr>

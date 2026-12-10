@@ -104,20 +104,28 @@
     color: var(--foreground);
   }
 
-  .data-table thead th {
+  main .table thead th {
     @apply h-11 bg-muted/40 px-4 text-xs font-medium tracking-wide text-muted-foreground;
   }
 
-  .data-table tbody td {
-    @apply px-4 py-3.5;
+  main .table tbody td {
+    @apply px-4 py-3 align-middle;
   }
 
-  .data-table tbody tr {
+  main .table tbody tr {
     @apply transition-colors hover:bg-muted/40;
   }
 
-  .data-table tbody tr:last-child td {
+  main .table tbody tr:last-child td {
     @apply border-b-0;
+  }
+
+  main .table-container {
+    @apply overflow-x-auto;
+  }
+
+  .sidebar details details > ul {
+    padding-inline-start: 0.75rem;
   }
 
   .form-grid {

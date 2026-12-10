@@ -7,6 +7,7 @@ import {
   ErrorAlert,
   FilterBar,
   FilterSelect,
+  FilterInput,
   FormDialog,
   ListFooter,
   ListHeader,
@@ -24,7 +25,7 @@ import {
 
 export function PermissionsPage(props: {
   permissions: PermissionRow[];
-  filters: {
+  filters: { q?: string;
     enabled?: string;
     id?: string;
     created_from?: string;
@@ -50,6 +51,7 @@ export function PermissionsPage(props: {
 
       <ListPanel>
         <FilterBar
+          primary={<FilterInput label="权限名称 / 编码 / 分组" name="q" value={props.filters.q} />}
           action="/admin/permissions"
           resetHref="/admin/permissions"
           id={props.filters.id}

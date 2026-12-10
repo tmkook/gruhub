@@ -1,3 +1,4 @@
+import { containsText } from "#library/list-search";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
@@ -216,13 +217,15 @@ export const merchantsService = {
       .orderBy(desc(merchants.id));
   },
 
-  async listApps(merchantId: number) {
+  async listApps(merchantId: number, filter: { q?: string; enabled?: boolean; } = {}) {
     return db
       .select()
       .from(merchant_apps)
       .where(
         and(
           eq(merchant_apps.merchant_id, merchantId),
+          filter.q ? containsText(filter.q, merchant_apps.app_name, merchant_apps.app_id) : undefined,
+          filter.enabled === undefined ? undefined : eq(merchant_apps.enabled, filter.enabled),
           isNull(merchant_apps.deleted_at),
         ),
       )
@@ -231,6 +234,7 @@ export const merchantsService = {
 
   /** 管理后台：全部商户应用 */
   async listAllApps(filter: {
+    q?: string;
     merchant_id?: number;
     app_id?: string;
     enabled?: boolean;
@@ -246,6 +250,7 @@ export const merchantsService = {
         ? isNotNull(merchant_apps.deleted_at)
         : isNull(merchant_apps.deleted_at),
     ];
+    if (filter.q) conditions.push(containsText(filter.q, merchant_apps.app_name, merchant_apps.app_id));
     if (filter.merchant_id !== undefined) {
       conditions.push(eq(merchant_apps.merchant_id, filter.merchant_id));
     }
@@ -476,7 +481,7 @@ export const merchantsService = {
     return Boolean(binding);
   },
 
-  async listProducts(merchantId: number) {
+  async listProducts(merchantId: number, filter: { q?: string; enabled?: boolean; direction?: string; } = {}) {
     return db
       .select({
         id: merchant_products.id,
@@ -493,6 +498,9 @@ export const merchantsService = {
       .where(
         and(
           eq(merchant_products.merchant_id, merchantId),
+          filter.q ? containsText(filter.q, products.name, products.code) : undefined,
+          filter.enabled === undefined ? undefined : eq(merchant_products.enabled, filter.enabled),
+          filter.direction ? eq(merchant_products.direction, filter.direction) : undefined,
           isNull(merchant_products.deleted_at),
         ),
       )

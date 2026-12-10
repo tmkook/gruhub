@@ -18,7 +18,7 @@ import type { LogResult, NewOrder, Order } from "#database/schema";
 import { generateOrderNo } from "#library/random-ids";
 import { calcFee, payinSettlementAmount, payoutSettlementAmount } from "#library/precision";
 import { notifyService } from "../../services/notify.service";
-import { routingService } from "../../services/routing.service";
+import { NoRouteAvailableError, routingService } from "../../services/routing.service";
 import type { RouteMatch } from "../../services/routing.service";
 import { settingsService } from "../../services/settings.service";
 import { GatewayRejectedError } from "../../gateways/base-adapter";
@@ -101,7 +101,7 @@ export const ordersService = {
   ): Promise<Order> {
     const existing = await ordersService.getByMerchantNo(merchantId, input.merchant_no);
     if (existing) throw new OrderDuplicateError(input.merchant_no);
-    const routes = await routingService.matchRoutes({
+    const candidates = await routingService.matchRoutes({
       merchant_id: merchantId,
       product_code: input.product_code,
       direction: DIRECTION.PAYIN,
@@ -109,6 +109,8 @@ export const ordersService = {
       currency: input.currency,
       pay_type: input.pay_type,
     });
+    if (!candidates.length) throw new NoRouteAvailableError(input.product_code, input.currency, input.amount);
+    const routes = candidates;
     const first = routes[0]!;
 
     const feeAmount = calcFee(
@@ -342,7 +344,7 @@ export const ordersService = {
         return row;
       });
 
-      const settled = updated ?? order;
+      const settled = updated ?? await findOrder(order.id);
       const duplicate = !updated;
       await recordCallbackLog(
         order,
@@ -392,7 +394,7 @@ export const ordersService = {
       PAY_STATUS.PAID,
       PAY_STATUS.FAILED,
       PAY_STATUS.RETURNED,
-        ]);
+    ]);
 
     if (
       terminal.has(result.status) &&
@@ -423,7 +425,7 @@ export const ordersService = {
         return row;
       });
       if (updated?.pay_status === PAY_STATUS.PAID) fireNotify(updated.id);
-      return { order: updated ?? order, upstream_status: result.status };
+      return { order: updated ?? await findOrder(order.id), upstream_status: result.status };
     }
 
     return { order, upstream_status: result.status };

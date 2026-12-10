@@ -1,3 +1,4 @@
+import { testOrdersRouter } from "../orders/test-orders.routes";
 import { Hono } from "hono";
 import { defineMiddleware } from "hono/handler";
 import { jsxRenderer } from "hono/jsx-renderer";
@@ -17,12 +18,12 @@ import { portalService } from "../../services/portal.service";
 import { walletsService } from "../../services/wallets.service";
 import { LoginPage, OtpLoginPage } from "../../views/auth/login";
 import { MerchantAppsPage } from "../../views/merchant/apps";
-import { MerchantBillsPage } from "../../views/merchant/bills";
-import { MerchantCallbacksPage } from "../../views/merchant/callbacks";
+import { BillsPage } from "../../views/shared/bills";
+import { CallbacksPage } from "../../views/shared/callbacks";
 import { OverviewPage } from "../../views/merchant/overview";
 import { MerchantProductsPage } from "../../views/merchant/products";
 import { MerchantStatsPage } from "../../views/merchant/stats";
-import { MerchantSettlementsPage } from "../../views/merchant/settlements";
+import { SettlementsPage } from "../../views/shared/settlements";
 import { WalletPage } from "../../views/merchant/wallet";
 import { OrderDetailPage } from "../../views/admin/order-detail";
 import { ProfilePage } from "../../views/shared/profile";
@@ -42,6 +43,9 @@ import {
   formValues,
   noticeRedirect,
   parseIpList,
+  parseId,
+  parseBool,
+  parsePagination,
 } from "../admin/admin.utils";
 
 const merchantRouter = new Hono<AuthContext>();
@@ -407,9 +411,10 @@ merchantRouter.post("/profile/password", async (c) => {
 
 merchantRouter.get("/apps", async (c) => {
   const merchantId = c.get("user").merchant_id as number;
-  const apps = await merchantsService.listApps(merchantId);
+  const filters = { q: c.req.query("q")?.trim(), enabled: c.req.query("enabled"), };
+  const apps = await merchantsService.listApps(merchantId, { ...filters, enabled: parseBool(filters.enabled) });
   return c.render(
-    <MerchantAppsPage
+    <MerchantAppsPage filters={filters}
       apps={apps}
       error={c.req.query("error")}
       notice={c.req.query("notice")}
@@ -494,9 +499,10 @@ merchantRouter.post("/apps/:id/toggle", async (c) => {
 
 merchantRouter.get("/products", async (c) => {
   const merchantId = c.get("user").merchant_id as number;
-  const products = await merchantsService.listProducts(merchantId);
-  return c.render(<MerchantProductsPage products={products} />, {
-    title: "产品授权",
+  const filters = { q: c.req.query("q")?.trim(), enabled: c.req.query("enabled"), direction: c.req.query("direction"), };
+  const products = await merchantsService.listProducts(merchantId, { ...filters, enabled: parseBool(filters.enabled) });
+  return c.render(<MerchantProductsPage filters={filters} products={products} />, {
+    title: "主通道授权",
     user: c.get("user"),
   });
 });
@@ -515,34 +521,35 @@ merchantRouter.get("/stats", async (c) => {
 
 merchantRouter.get("/orders", async (c) => {
   const merchantId = c.get("user").merchant_id as number;
+  const query = c.req.query();
   const filters = {
-    id: c.req.query("id") || undefined,
-    created_from: c.req.query("created_from") || undefined,
-    created_to: c.req.query("created_to") || undefined,
-    updated_from: c.req.query("updated_from") || undefined,
-    updated_to: c.req.query("updated_to") || undefined,
-    trash: c.req.query("trash") || undefined,
-    pay_status: c.req.query("pay_status") || undefined,
-    direction: c.req.query("direction") || undefined,
+    id: query.id || undefined,
+    paid_from: query.paid_from,
+    paid_to: query.paid_to,
+    amount: query.amount?.trim() || undefined,
+    order_no: query.order_no?.trim() || undefined,
+    merchant_no: query.merchant_no?.trim() || undefined,
+    app_id: query.app_id?.trim() || undefined,
+    product_code: query.product_code?.trim() || undefined,
+    currency: query.currency?.trim() || undefined,
+    settlement_status: query.settlement_status?.trim() || undefined,
+    notify_status: query.notify_status?.trim() || undefined,
+
+    created_from: query.created_from || undefined,
+    created_to: query.created_to || undefined,
+    updated_from: query.updated_from || undefined,
+    updated_to: query.updated_to || undefined,
+    trash: query.trash || undefined,
+    pay_status: query.pay_status || undefined,
+    direction: query.direction || undefined,
   };
-  const page = Math.max(1, Number(c.req.query("page") ?? 1) || 1);
-  const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? 20) || 20));
-  const parsedId = filters.id ? Number(filters.id) : undefined;
+  const { page, limit } = parsePagination(query);
   const result = await portalService.listOrders(
     {
       page,
       limit,
-      id:
-        parsedId && Number.isInteger(parsedId) && parsedId > 0
-          ? parsedId
-          : undefined,
-      created_from: filters.created_from,
-      created_to: filters.created_to,
-      updated_from: filters.updated_from,
-      updated_to: filters.updated_to,
-      trash: filters.trash,
-      pay_status: filters.pay_status,
-      direction: filters.direction,
+      ...filters,
+      id: parseId(filters.id),
     },
     merchantId,
   );
@@ -604,53 +611,63 @@ merchantRouter.get("/wallet", async (c) => {
 });
 
 merchantRouter.get("/bills", async (c) => {
-  const merchantId = c.get("user").merchant_id as number;
-  const page = Math.max(1, Number(c.req.query("page") ?? 1) || 1);
-  const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? 20) || 20));
+  const query = c.req.query();
+  const filters = {
+    event_type: query.event_type?.trim() || undefined,
+    merchant_no: query.merchant_no?.trim() || undefined,
+      order_no: query.order_no?.trim() || undefined,
+    created_from: query.created_from?.trim() || undefined,
+    created_to: query.created_to?.trim() || undefined,
+  };
   const result = await walletsService.listLedgers({
-    page,
-    limit,
-    merchant_id: merchantId,
+    ...parsePagination(query),
+    ...filters,
+    merchant_id: c.get("user").merchant_id as number,
   });
-  return c.render(<MerchantBillsPage result={result} />, {
-    title: "账单",
-    user: c.get("user"),
+  return c.render(<BillsPage merchantView merchants={[]} result={result} filters={filters} />, {
+    title: "账单", user: c.get("user"),
   });
 });
 
 merchantRouter.get("/settlements", async (c) => {
-  const merchantId = c.get("user").merchant_id as number;
-  const page = Math.max(1, Number(c.req.query("page") ?? 1) || 1);
-  const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? 20) || 20));
-  const direction = c.req.query("direction") || undefined;
-  const settlementStatus = c.req.query("settlement_status") || undefined;
+  const query = c.req.query();
+  const filters = {
+      settled_from: query.settled_from, settled_to: query.settled_to,
+    settlement_status: query.settlement_status?.trim() || undefined,
+    direction: query.direction?.trim() || undefined,
+    currency: query.currency?.trim() || undefined,
+    merchant_no: query.merchant_no?.trim() || undefined,
+      order_no: query.order_no?.trim() || undefined,
+    created_from: query.created_from?.trim() || undefined,
+    created_to: query.created_to?.trim() || undefined,
+  };
   const result = await portalService.listSettlements({
-    page,
-    limit,
-    merchant_id: merchantId,
-    direction,
-    settlement_status: settlementStatus,
+    ...parsePagination(query),
+    ...filters,
+    merchant_id: c.get("user").merchant_id as number,
   });
-  return c.render(
-    <MerchantSettlementsPage
-      result={result}
-      direction={direction}
-      settlementStatus={settlementStatus}
-    />,
-    { title: "结算", user: c.get("user") },
-  );
+  return c.render(<SettlementsPage merchantView merchants={[]} result={result} filters={filters} />, {
+    title: "结算", user: c.get("user"),
+  });
 });
 
 merchantRouter.get("/callbacks", async (c) => {
-  const merchantId = c.get("user").merchant_id as number;
+  const query = c.req.query();
+  const filters = {
+    log_type: query.log_type?.trim() || undefined,
+    result: query.result?.trim() || undefined,
+    merchant_no: query.merchant_no?.trim() || undefined,
+      order_no: query.order_no?.trim() || undefined,
+    created_from: query.created_from?.trim() || undefined,
+    created_to: query.created_to?.trim() || undefined,
+  };
   const result = await portalService.listCallbackLogs({
-    page: 1,
-    limit: 50,
-    merchant_id: merchantId,
+    ...parsePagination(query),
+    ...filters,
+    merchant_id: c.get("user").merchant_id as number,
   });
-  return c.render(<MerchantCallbacksPage items={result.items} />, {
-    title: "回调通知",
-    user: c.get("user"),
+  return c.render(<CallbacksPage merchantView result={result} filters={filters} />, {
+    title: "回调通知", user: c.get("user"),
   });
 });
 
@@ -665,4 +682,5 @@ function requireMerchant() {
   });
 }
 
+merchantRouter.route("/", testOrdersRouter("merchant"));
 export { merchantRouter };

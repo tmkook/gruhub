@@ -7,6 +7,7 @@ import {
   ErrorAlert,
   FilterBar,
   FilterSelect,
+  FilterInput,
   FormDialog,
   ListFooter,
   ListHeader,
@@ -66,7 +67,7 @@ export function RolesPage(props: {
   roles: RoleRow[];
   permissions: PermissionRow[];
   matrix: Map<string, string[]>;
-  filters: {
+  filters: { q?: string;
     enabled?: string;
     id?: string;
     created_from?: string;
@@ -92,6 +93,7 @@ export function RolesPage(props: {
 
       <ListPanel>
         <FilterBar
+          primary={<FilterInput label="角色名称 / 编码" name="q" value={props.filters.q} />}
           action="/admin/roles"
           resetHref="/admin/roles"
           id={props.filters.id}

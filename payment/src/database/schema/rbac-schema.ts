@@ -1,4 +1,5 @@
 import {
+  type AnyPgColumn,
   boolean,
   index,
   integer,
@@ -80,14 +81,13 @@ export const role_permissions = pgTable(
 
 export const admin_menu_items = pgTable("admin_menu_items", {
   id: serial("id").primaryKey(),
-  parent_id: integer("parent_id"),
-  href: varchar("href", { length: 128 }),
+  parent_id: integer("parent_id").references((): AnyPgColumn => admin_menu_items.id),
+  href: varchar("href", { length: 128 }).unique(),
   label: varchar("label", { length: 64 }).notNull(),
   icon: varchar("icon", { length: 32 }).notNull().default("grid"),
-  permission: varchar("permission", { length: 128 }),
   sort_order: integer("sort_order").notNull().default(0),
   enabled: boolean("enabled").notNull().default(true),
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   deleted_at: timestamp("deleted_at", { withTimezone: true }),
-});
+}, (t) => [index("admin_menu_items_parent_idx").on(t.parent_id)]);

@@ -391,7 +391,7 @@ createPayout: async (input: CreatePayoutInput) => {
   const available = await merchantService.checkAvailableBalance(input.merchant_id, input.currency);
   if (available < required) throw new InsufficientBalanceError(available, required);
 
-  const match = await routingService.matchRoute({ ... });   // 网关金额/币种规则在这一层
+  const [match] = await routingService.matchRoutes({ ... });   // 网关金额/币种规则在这一层
   ...
 }
 ```

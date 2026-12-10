@@ -18,7 +18,9 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "seed": "bun src/database/seed.ts",
+    "seed:system": "bun src/database/seed.ts system",
+    "seed:business": "bun src/database/seed.ts business",
+    "seed:demo": "bun src/database/seed.ts demo",
     "test": "bun test"
   },
   "dependencies": {

@@ -1,20 +1,19 @@
-import { merchant_ledgers } from "#database/schema";
+import type { merchant_ledgers } from "#database/schema";
 import type { WalletAvailableRow } from "../../services/wallets.service";
 import { fmtAmount, fmtTime } from "../shared/orders";
 import { EmptyRow, ListHeader, PageToolbar, StatCard, TableWrap } from "../shared/ui";
 
-export type WalletRow = WalletAvailableRow;
 export type LedgerRow = typeof merchant_ledgers.$inferSelect;
 
 const EVENT_TYPE_LABEL: Record<string, string> = {
   deposit: "充值",
-  settlement: "结算入账",
+  settlement: "订单结算",
   reversal: "冲正",
   adjustment: "人工调整",
 };
 
 export function WalletPage(props: {
-  wallets: WalletRow[];
+  wallets: WalletAvailableRow[];
   ledgers: LedgerRow[];
 }) {
   return (
@@ -31,7 +30,7 @@ export function WalletPage(props: {
         ) : (
           props.wallets.map((wallet) => (
             <StatCard
-              label={`可用余额 · ${wallet.currency}`}
+              label={`账面余额 · ${wallet.currency}`}
               value={fmtAmount(wallet.balance)}
               hint={`可用额度 ${fmtAmount(wallet.available)}`}
             />
@@ -42,7 +41,7 @@ export function WalletPage(props: {
       <div class="card">
         <header>
           <h2>额度明细</h2>
-          <p>可用额度 = 钱包余额 + 未结算代收 − 未结算代付</p>
+          <p>可用额度 = 钱包余额 + 未结算代收 − 已占用代付</p>
         </header>
         <section>
           <TableWrap plain>
@@ -50,9 +49,9 @@ export function WalletPage(props: {
               <thead>
                 <tr>
                   <th>币种</th>
-                  <th class="text-right">可用余额</th>
+                  <th class="text-right">账面余额</th>
                   <th class="text-right">未结算代收</th>
-                  <th class="text-right">未结算代付</th>
+                  <th class="text-right">已占用代付</th>
                   <th class="text-right">可用额度</th>
                   <th>状态</th>
                 </tr>

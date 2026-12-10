@@ -13,11 +13,10 @@ import {
 import { portalService } from "../../services/portal.service";
 import { walletsService } from "../../services/wallets.service";
 import { AppsPage } from "../../views/admin/apps";
-import { BillsPage } from "../../views/admin/bills";
+import { BillsPage } from "../../views/shared/bills";
 import { MerchantDetailPage } from "../../views/admin/merchant-detail";
 import { MerchantsPage } from "../../views/admin/merchants";
 import { StatsPage } from "../../views/admin/stats";
-import { WalletsPage } from "../../views/admin/wallets";
 import {
   appCreateSchema,
   appUpdateSchema,
@@ -69,6 +68,7 @@ merchantsRouter.get(
   requirePermission("merchant.manage.view"),
   async (c) => {
     const filters = {
+      q: c.req.query("q")?.trim() || undefined,
       id: c.req.query("id") || undefined,
       created_from: c.req.query("created_from") || undefined,
       created_to: c.req.query("created_to") || undefined,
@@ -79,6 +79,7 @@ merchantsRouter.get(
     };
     const { page, limit } = parsePagination(c.req.query());
     const result = await portalService.listMerchants({
+      q: filters.q,
       page,
       limit,
       id: parseId(filters.id),
@@ -390,6 +391,7 @@ merchantsRouter.get(
   requirePermission("merchant.app.view"),
   async (c) => {
     const filters = {
+      q: c.req.query("q")?.trim() || undefined,
       merchant_id: c.req.query("merchant_id") || undefined,
       app_id: c.req.query("app_id") || undefined,
       enabled: c.req.query("enabled") || undefined,
@@ -402,6 +404,7 @@ merchantsRouter.get(
     };
     const [apps, merchants] = await Promise.all([
       merchantsService.listAllApps({
+        q: filters.q,
         merchant_id: parseId(filters.merchant_id),
         app_id: filters.app_id,
         enabled: parseBool(filters.enabled),
@@ -562,114 +565,16 @@ merchantsRouter.get(
   "/stats",
   requirePermission("merchant.stats.view"),
   async (c) => {
-    const stats = await portalService.latestStats();
-    return c.render(<StatsPage statDate={stats.stat_date} rows={stats.rows} />, {
+    const query = c.req.query();
+    const date = query.date?.replaceAll("-", "");
+    const stats = await portalService.dailyStats({
+      date: date && /^\d{8}$/.test(date) ? Number(date) : undefined,
+      merchant_id: parseId(query.merchant_id), direction: query.direction, currency: query.currency,
+    });
+    return c.render(<StatsPage filters={query} statDate={stats.stat_date} rows={stats.rows} />, {
       title: "商户统计",
       user: c.get("user"),
     });
-  },
-);
-
-merchantsRouter.get(
-  "/wallets",
-  requirePermission("merchant.wallet.view"),
-  async (c) => {
-    const filters = {
-      merchant_id: c.req.query("merchant_id") || undefined,
-      enabled: c.req.query("enabled") || undefined,
-      currency: c.req.query("currency") || undefined,
-      updated_from: c.req.query("updated_from") || undefined,
-      updated_to: c.req.query("updated_to") || undefined,
-      trash: c.req.query("trash") || undefined,
-    };
-    const [wallets, merchants] = await Promise.all([
-      walletsService.list({
-        merchant_id: parseId(filters.merchant_id),
-        enabled: parseBool(filters.enabled),
-        currency: filters.currency,
-        updated_from: filters.updated_from,
-        updated_to: filters.updated_to,
-        trash: filters.trash,
-      }),
-      merchantsService.options(),
-    ]);
-    return c.render(
-      <WalletsPage
-        wallets={wallets}
-        merchants={merchants}
-        filters={filters}
-        error={c.req.query("error")}
-        notice={c.req.query("notice")}
-        canWrite={hasPermission(c, "merchant.wallet.write")}
-      />,
-      { title: "商户钱包", user: c.get("user") },
-    );
-  },
-);
-
-merchantsRouter.post(
-  "/wallets/:id/recharge",
-  requirePermission("merchant.wallet.write"),
-  async (c) => {
-    return changeWalletById(c, "deposit");
-  },
-);
-
-merchantsRouter.post(
-  "/wallets/:id/adjust",
-  requirePermission("merchant.wallet.write"),
-  async (c) => {
-    return changeWalletById(c, "adjustment");
-  },
-);
-
-async function changeWalletById(
-  c: Context<AuthContext>,
-  eventType: "deposit" | "adjustment",
-) {
-  const wallet = await walletsService.findById(Number(c.req.param("id")));
-  if (!wallet) {
-    return c.redirect(errorRedirect("/admin/wallets", "钱包不存在"), 303);
-  }
-  const body = formValues(await c.req.parseBody());
-  const parsed = walletChangeSchema.safeParse({
-    amount: body.amount,
-    remark: body.remark,
-  });
-  if (!parsed.success) {
-    return c.redirect(
-      errorRedirect("/admin/wallets", firstIssue(parsed.error)),
-      303,
-    );
-  }
-  try {
-    await walletsService.changeBalance({
-      merchant_id: wallet.id,
-      currency: wallet.currency,
-      amount: parsed.data.amount,
-      event_type: eventType,
-      remark: parsed.data.remark || (eventType === "deposit" ? "后台充值" : "人工调整"),
-    });
-    return c.redirect(noticeRedirect("/admin/wallets", "钱包余额已更新"), 303);
-  } catch (err) {
-    return c.redirect(errorRedirect("/admin/wallets", errorMessage(err)), 303);
-  }
-}
-
-merchantsRouter.post(
-  "/wallets/:id/toggle",
-  requirePermission("merchant.wallet.write"),
-  async (c) => {
-    const body = await c.req.parseBody();
-    try {
-      await walletsService.setEnabled(
-        Number(c.req.param("id")),
-        String(body.enabled) === "true",
-      );
-      return c.redirect("/admin/wallets", 303);
-    } catch (err) {
-      return c.redirect(errorRedirect("/admin/wallets", errorMessage(err)), 303);
-    }
   },
 );
 
@@ -678,6 +583,8 @@ merchantsRouter.get(
   requirePermission("merchant.bill.view"),
   async (c) => {
     const filters = {
+      merchant_no: c.req.query("merchant_no")?.trim() || undefined,
+      order_no: c.req.query("order_no")?.trim() || undefined,
       merchant_id: c.req.query("merchant_id") || undefined,
       event_type: c.req.query("event_type") || undefined,
       created_from: c.req.query("created_from") || undefined,
@@ -689,6 +596,8 @@ merchantsRouter.get(
         page,
         limit,
         merchant_id: parseId(filters.merchant_id),
+        merchant_no: filters.merchant_no,
+        order_no: filters.order_no,
         event_type: filters.event_type,
         created_from: filters.created_from,
         created_to: filters.created_to,

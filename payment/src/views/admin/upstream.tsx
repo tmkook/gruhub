@@ -9,6 +9,10 @@ import {
   NoticeAlert,
   ListHeader,
   ListPanel,
+  TableToolbar,
+  SimpleFilterBar,
+  FilterInput,
+  FilterSelect,
   TableWrap,
   FormDialog,
   OpenDialogButton,
@@ -35,6 +39,7 @@ const columns: Record<Resource, Record<string, string>> = {
     client_id: "客户 ID",
     device_name: "设备",
     device_model: "型号",
+    device_uid: "设备标识",
     online_status: "在线",
     ready_status: "就绪",
     ping_ms: "延迟(ms)",
@@ -58,7 +63,7 @@ const columns: Record<Resource, Record<string, string>> = {
     client_id: "客户 ID",
     device_id: "设备 ID",
     account_id: "账号 ID",
-    order_id: "关联订单",
+    order_id: "订单 ID",
     pay_amount: "金额",
     currency: "币种",
     pay_status: "支付状态",
@@ -145,7 +150,7 @@ export function UpstreamPage(props: {
   query: Record<string, string | undefined>;
   write: boolean;
   adjust: boolean;
-  gateways: { id: number; name: string; currency: string }[];
+  gateways: { id: number; name: string; currency: string; enabled: boolean }[];
   devices: { id: number; device_name: string; gateway_id: number }[];
   batches: BatchProgress[];
 }) {
@@ -164,14 +169,31 @@ export function UpstreamPage(props: {
       {query.error && <ErrorAlert message={query.error} />}
       {query.notice && <NoticeAlert message={query.notice} />}
       <ListPanel>
-        <form action={path} class="flex flex-wrap items-end gap-2 p-3">
-          <Input
-            name="gateway"
-            label="网关 ID"
-            min={1}
-            value={query.gateway}
-            required={false}
-          />
+        <SimpleFilterBar action={path} resetHref={path}>
+          <FilterInput label="ID" name="id" value={query.id} numeric />
+          {kind !== "pool" && <FilterInput label={{clients: "登录名 / 昵称", devices: "名称 / 型号 / 标识", accounts: "外部账号 / 昵称"}[kind]} name="q" value={query.q} />}
+          {(kind === "accounts" || kind === "pool") && <FilterInput label="设备 ID" name="device" value={query.device} numeric />}
+          {kind === "pool" && <>
+            <FilterInput label="订单 ID" name="order" value={query.order} numeric />
+            <FilterInput label="账号 ID" name="account" value={query.account} numeric />
+          </>}
+          {kind === "devices" && <FilterSelect label="连接状态" name="online" value={query.online ?? ""} options={[
+            {value: "", label: "全部"}, {value: "true", label: "在线"}, {value: "false", label: "离线"}
+          ]} />}
+          {(kind === "devices" || kind === "accounts") && <FilterSelect label="就绪状态" name="ready" value={query.ready ?? ""} options={[
+            {value: "", label: "全部"}, {value: "true", label: "就绪"}, {value: "false", label: "未就绪"}
+          ]} />}
+          <label class="flex items-center gap-2 text-sm">
+            网关
+            <select class="select h-9" name="gateway">
+              <option value="">全部</option>
+              {props.gateways.map((gateway) => (
+                <option value={gateway.id} selected={query.gateway === String(gateway.id)}>
+                  {gateway.name} · {gateway.currency}{gateway.enabled ? "" : "（停用）"}
+                </option>
+              ))}
+            </select>
+          </label>
           {kind !== "clients" && (
             <Input
               name="client"
@@ -181,9 +203,9 @@ export function UpstreamPage(props: {
               required={false}
             />
           )}
-          <label>
+          <label class="flex items-center gap-2 text-sm">
             启用状态
-            <select class="select" name="enabled">
+            <select class="select h-9" name="enabled">
               {[
                 ["", "全部"],
                 ["true", "启用"],
@@ -197,9 +219,9 @@ export function UpstreamPage(props: {
           </label>
           {kind === "pool" && (
             <>
-              <label>
+              <label class="flex items-center gap-2 text-sm">
                 支付状态
-                <select class="select" name="status">
+                <select class="select h-9" name="status">
                   <option value="">全部</option>
                   {paymentStates.map((s, i) => (
                     <option value={i} selected={query.status === String(i)}>
@@ -208,9 +230,9 @@ export function UpstreamPage(props: {
                   ))}
                 </select>
               </label>
-              <label>
+              <label class="flex items-center gap-2 text-sm">
                 绑定状态
-                <select class="select" name="bound">
+                <select class="select h-9" name="bound">
                   <option value="">全部</option>
                   <option value="true" selected={query.bound === "true"}>
                     已绑定
@@ -220,9 +242,9 @@ export function UpstreamPage(props: {
                   </option>
                 </select>
               </label>
-              <label>
+              <label class="flex items-center gap-2 text-sm">
                 通知状态
-                <select class="select" name="notify">
+                <select class="select h-9" name="notify">
                   <option value="">全部</option>
                   {Object.entries({
                     pending: "待通知",
@@ -237,31 +259,22 @@ export function UpstreamPage(props: {
               </label>
             </>
           )}
-          <label>
+          <label class="flex items-center gap-2 text-sm">
             顺序
-            <select class="select" name="sort">
+            <select class="select h-9" name="sort">
               <option value="newest">最新优先</option>
               <option value="oldest" selected={query.sort === "oldest"}>
                 最早优先
               </option>
             </select>
           </label>
-          <button class="btn">筛选</button>
-          <a class="btn" href={path}>
-            重置
-          </a>
-        </form>
-        {props.write && kind === "clients" && (
-          <OpenDialogButton dialogId="create-client">
-            新增核销客户
-          </OpenDialogButton>
-        )}
-        {props.write && kind === "pool" && (
-          <OpenDialogButton dialogId="create-batch">
-            新建批量任务
-          </OpenDialogButton>
-        )}
-        <TableWrap>
+        </SimpleFilterBar>
+        <TableToolbar right={
+          props.write && kind === "clients" ? <OpenDialogButton dialogId="create-client">新增核销客户</OpenDialogButton>
+            : props.write && kind === "pool" ? <OpenDialogButton dialogId="create-batch">新建批量任务</OpenDialogButton>
+            : undefined
+        } />
+        <TableWrap plain>
           <table class="table data-table">
             <thead>
               <tr>
@@ -357,12 +370,12 @@ export function UpstreamPage(props: {
           id="create-client"
           label="新增核销客户"
           action={path}
-          submitDisabled={!props.gateways.length}
+          submitDisabled={!props.gateways.some((gateway) => gateway.enabled)}
         >
-          <label>
+          <label class="flex items-center gap-2 text-sm">
             代收网关
-            <select class="select" name="gateway_id" required>
-              {props.gateways.map((g) => (
+            <select class="select h-9" name="gateway_id" required>
+              {props.gateways.filter((g) => g.enabled).map((g) => (
                 <option value={g.id}>
                   {g.name} · {g.currency}
                 </option>
@@ -430,9 +443,9 @@ export function UpstreamPage(props: {
           action={`${path}/batch`}
           submitDisabled={!props.devices.length}
         >
-          <label>
+          <label class="flex items-center gap-2 text-sm">
             设备
-            <select class="select" name="device_id" required>
+            <select class="select h-9" name="device_id" required>
               {props.devices.map((d) => (
                 <option value={d.id}>
                   #{d.id} {d.device_name} · 网关 #{d.gateway_id}

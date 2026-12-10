@@ -1,3 +1,4 @@
+import { testOrdersRouter } from "../orders/test-orders.routes";
 import { Hono } from "hono";
 import { jsxRenderer } from "hono/jsx-renderer";
 import QRCode from "qrcode";
@@ -187,7 +188,7 @@ adminRouter.use(
         title={title}
         user={user}
         permissions={c.get("permissions") ?? []}
-        menuOverrides={await adminMenusService.list()}
+        menus={await adminMenusService.list()}
         path={url.pathname + url.search}
       >
         {children}
@@ -380,6 +381,7 @@ adminRouter.post("/profile/password", async (c) => {
   return response;
 });
 
+adminRouter.route("/", testOrdersRouter("admin"));
 adminRouter.route("/", systemRouter);
 adminRouter.route("/", upstreamRouter);
 adminRouter.route("/", dashboardRouter);

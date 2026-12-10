@@ -46,9 +46,9 @@ export function ListHeader(props: {
   actions?: Child;
 }) {
   return (
-    <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex min-h-9 flex-wrap items-center justify-between gap-3">
       <Breadcrumbs items={props.breadcrumbs} />
-      <div class="flex items-center gap-2">{props.actions}</div>
+      <div class="flex flex-wrap items-center gap-2">{props.actions}</div>
     </div>
   );
 }
@@ -225,8 +225,8 @@ export function SimpleFilterBar(props: {
   children?: Child;
 }) {
   return (
-    <form method="get" action={props.action} class="border-b bg-muted/20 p-4">
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-3">
+    <form method="get" action={props.action} class="border-b bg-muted/20 px-4 py-3 sm:px-5">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
         {props.children}
         <div class="ms-auto flex shrink-0 flex-wrap items-center gap-2">
           <button type="submit" class="btn">
@@ -257,7 +257,7 @@ export function ListFooter(props: { total: number; children?: Child }) {
 }
 
 /** 统一筛选栏内的日期范围输入 */
-function DateRangeField(props: {
+export function DateRangeField(props: {
   label: string;
   name: string;
   inputId: string;
@@ -302,6 +302,10 @@ export function FilterBar(props: {
   action: string;
   resetHref: string;
   id?: string;
+  primary?: Child;
+  hideId?: boolean;
+  hideTrash?: boolean;
+  dateLabel?: string;
   createdFrom?: string;
   createdTo?: string;
   trash?: string;
@@ -310,12 +314,13 @@ export function FilterBar(props: {
   extraActive?: boolean;
 }) {
   return (
-    <form method="get" action={props.action} class="border-b bg-muted/20 p-4">
+    <form method="get" action={props.action} class="border-b bg-muted/20 px-4 py-3 sm:px-5">
       {props.limit ? (
         <input type="hidden" name="limit" value={String(props.limit)} />
       ) : null}
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-3">
-        <div class="flex shrink-0 items-center gap-2">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+        {props.primary}
+        {!props.hideId && <div class="flex shrink-0 items-center gap-2">
           <label class="shrink-0 text-sm text-foreground" for="filter-id">
             ID
           </label>
@@ -327,17 +332,17 @@ export function FilterBar(props: {
             placeholder="ID"
             value={props.id}
           />
-        </div>
+        </div>}
 
         <DateRangeField
-          label="创建时间"
+          label={`${props.dateLabel ?? "创建时间"}（UTC）`}
           name="created"
           inputId="filter-created-range"
           from={props.createdFrom}
           to={props.createdTo}
         />
 
-        <div class="flex shrink-0 items-center gap-2">
+        {!props.hideTrash && <div class="flex shrink-0 items-center gap-2">
           <label class="flex shrink-0 cursor-pointer items-center gap-2 text-sm text-foreground">
             <input
               type="checkbox"
@@ -348,7 +353,7 @@ export function FilterBar(props: {
             />
             回收站
           </label>
-        </div>
+        </div>}
 
         <div class="ms-auto flex shrink-0 flex-wrap items-center gap-2">
           <button type="submit" class="btn">
@@ -402,6 +407,14 @@ export function FilterBar(props: {
       ) : null}
     </form>
   );
+}
+
+export function FilterInput(props: {label: string; name: string; value?: string; numeric?: boolean}) {
+  return <label class="flex items-center gap-2 text-sm">
+    <span class="shrink-0">{props.label}</span>
+    <input class="input h-9" name={props.name} value={props.value}
+      type={props.numeric ? "number" : "search"} min={props.numeric ? "1" : undefined} />
+  </label>;
 }
 
 /** 筛选栏内的行内下拉：标签在左 */

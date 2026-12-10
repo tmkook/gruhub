@@ -1,4 +1,4 @@
-import type { MenuOverride } from "../../services/admin-menus.service";
+import type { AdminMenuItem } from "../../services/admin-menus.service";
 import type { Child } from "hono/jsx";
 import {
   DEFAULT_STYLE,
@@ -10,20 +10,13 @@ interface NavItem {
   href: string;
   label: string;
   icon: string;
-  roles?: string[];
   permission?: string;
   exact?: boolean;
 }
 
-interface NavGroup {
-  label?: string;
-  icon?: string;
-  items: NavItem[];
-}
-
 type NavNode =
-  | { kind: "item"; item: NavItem }
-  | { kind: "group"; group: { label: string; icon?: string; items: NavItem[] } };
+  | { item: NavItem }
+  | { label: string; icon?: string; children: NavNode[] };
 
 const ICON_PATHS: Record<string, string> = {
   home: "M3 10.5 12 3l9 7.5M5.25 9.75V21h4.5v-6h4.5v6h4.5V9.75",
@@ -78,29 +71,27 @@ function Shell(props: {
   title?: string;
   user?: AuthUser | null;
   permissions?: string[];
-  groups: NavGroup[];
+  nodes: NavNode[];
   brand: string;
   logoutPath: string;
   profilePath: string;
   path: string;
   children: Child;
 }) {
-  const role = props.user?.role ?? "";
   const permissions = props.permissions ?? [];
   const theme = DEFAULT_THEME;
   const style = DEFAULT_STYLE;
-  const groups = props.groups
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) => {
-        if (item.roles && !item.roles.includes(role)) return false;
-        if (!item.permission) return true;
-        return (
-          permissions.includes("*") || permissions.includes(item.permission)
-        );
-      }),
-    }))
-    .filter((group) => group.items.length > 0);
+  function visible(nodes: NavNode[]): NavNode[] {
+    return nodes.flatMap((node): NavNode[] => {
+      if ("item" in node) {
+        const { permission } = node.item;
+        return !permission || permissions.includes("*") || permissions.includes(permission)
+          ? [node] : [];
+      }
+      const children = visible(node.children);
+      return children.length ? [{ ...node, children }] : [];
+    });
+  }
   const initial = (props.user?.name ?? props.user?.email ?? "?")
     .slice(0, 1)
     .toUpperCase();
@@ -123,17 +114,24 @@ function Shell(props: {
     return true;
   };
 
-  const navNodes: NavNode[] = groups.reduce<NavNode[]>((acc, group) => {
-    if (group.label) {
-      acc.push({
-        kind: "group",
-        group: { label: group.label, icon: group.icon, items: group.items },
-      });
-    } else {
-      for (const item of group.items) acc.push({ kind: "item", item });
+  function active(node: NavNode): boolean {
+    return "item" in node ? isActive(node.item) : node.children.some(active);
+  }
+  function renderNode(node: NavNode): Child {
+    if ("item" in node) {
+      const { item } = node;
+      return <li><a href={item.href} aria-current={isActive(item) ? "page" : undefined}>
+        <NavIcon name={item.icon} /><span class="truncate">{item.label}</span>
+      </a></li>;
     }
-    return acc;
-  }, []);
+    const current = active(node);
+    return <li><details open={current}>
+      <summary data-active={current ? "true" : undefined}>
+        <NavIcon name={node.icon ?? "grid"} /><span class="truncate">{node.label}</span>
+      </summary>
+      <ul>{node.children.map(renderNode)}</ul>
+    </details></li>;
+  }
 
   return (
     <html
@@ -198,52 +196,7 @@ function Shell(props: {
             <section class="scrollbar scrollbar-thin">
               <div role="group" aria-label="导航菜单">
                 <ul>
-                  {navNodes.map((node) => {
-                    if (node.kind === "item") {
-                      const item = node.item;
-                      const active = isActive(item);
-                      return (
-                        <li>
-                          <a
-                            href={item.href}
-                            aria-current={active ? "page" : undefined}
-                          >
-                            <NavIcon name={item.icon} />
-                            <span class="truncate">{item.label}</span>
-                          </a>
-                        </li>
-                      );
-                    }
-
-                    const group = node.group;
-                    const groupActive = group.items.some(isActive);
-                    return (
-                      <li>
-                        <details open={groupActive}>
-                          <summary data-active={groupActive ? "true" : undefined}>
-                            <NavIcon name={group.icon ?? "grid"} />
-                            <span class="truncate">{group.label}</span>
-                          </summary>
-                          <ul>
-                            {group.items.map((item) => {
-                              const active = isActive(item);
-                              return (
-                                <li>
-                                  <a
-                                    href={item.href}
-                                    aria-current={active ? "page" : undefined}
-                                  >
-                                    <NavIcon name={item.icon} />
-                                    <span class="truncate">{item.label}</span>
-                                  </a>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </details>
-                      </li>
-                    );
-                  })}
+                  {visible(props.nodes).map(renderNode)}
                 </ul>
               </div>
             </section>
@@ -355,8 +308,8 @@ function Shell(props: {
             </div>
           </header>
 
-            <main class="p-4 sm:p-6">
-              <div class="mx-auto max-w-[1440px] space-y-4">
+            <main class="min-w-0 px-4 py-5 sm:px-6 lg:px-8">
+              <div class="mx-auto w-full max-w-[1600px] space-y-5">
                 {props.children}
               </div>
             </main>
@@ -429,208 +382,65 @@ function Shell(props: {
   );
 }
 
-export const ADMIN_NAV: NavGroup[] = [
-  {
-    items: [{ href: "/admin", label: "主页", icon: "home", exact: true }],
-  },
-  {
-    label: "系统",
-    icon: "settings",
-    items: [
-      {
-        href: "/admin/users",
-        label: "账号管理",
-        icon: "users",
-        permission: "system.account.view",
-      },
-      {
-        href: "/admin/roles",
-        label: "角色管理",
-        icon: "shield",
-        permission: "system.role.view",
-      },
-      {
-        href: "/admin/permissions",
-        label: "权限管理",
-        icon: "key",
-        permission: "system.permission.view",
-      },
-      {
-        href: "/admin/menus",
-        label: "菜单管理",
-        icon: "menu",
-        permission: "system.menu.view",
-      },
-      {
-        href: "/admin/settings",
-        label: "配置管理",
-        icon: "settings",
-        permission: "system.settings.view",
-      },
-    ],
-  },
-  {
-    label: "看板",
-    icon: "grid",
-    items: [
-      {
-        href: "/admin/dashboard/gateways",
-        label: "网关看板",
-        icon: "gateways",
-        permission: "dashboard.gateway.view",
-      },
-      {
-        href: "/admin/dashboard/merchants",
-        label: "商户看板",
-        icon: "merchants",
-        permission: "dashboard.merchant.view",
-      },
-      {
-        href: "/admin/dashboard/system",
-        label: "系统统计",
-        icon: "stats",
-        permission: "dashboard.system.view",
-      },
-    ],
-  },
-  {
-    label: "商户",
-    icon: "merchants",
-    items: [
-      {
-        href: "/admin/merchants",
-        label: "商户管理",
-        icon: "merchants",
-        permission: "merchant.manage.view",
-      },
-      {
-        href: "/admin/apps",
-        label: "商户应用",
-        icon: "grid",
-        permission: "merchant.app.view",
-      },
-      {
-        href: "/admin/stats",
-        label: "商户统计",
-        icon: "stats",
-        permission: "merchant.stats.view",
-      },
-      {
-        href: "/admin/wallets",
-        label: "商户钱包",
-        icon: "wallet",
-        permission: "merchant.wallet.view",
-      },
-      {
-        href: "/admin/bills",
-        label: "商户账单",
-        icon: "receipt",
-        permission: "merchant.bill.view",
-      },
-    ],
-  },
-  {
-    label: "产品",
-    icon: "package",
-    items: [
-      {
-        href: "/admin/products",
-        label: "主通道管理",
-        icon: "package",
-        permission: "product.manage.view",
-      },
-      {
-        href: "/admin/channels",
-        label: "子通道管理",
-        icon: "route",
-        permission: "channel.manage.view",
-      },
-      {
-        href: "/admin/gateways",
-        label: "网关管理",
-        icon: "gateways",
-        permission: "gateway.manage.view",
-      },
-      {
-        href: "/admin/interfaces",
-        label: "支付接口",
-        icon: "code",
-        permission: "interface.manage.view",
-      },
-    ],
-  },
-  {
-    label: "上游管理",
-    icon: "gateways",
-    items: [
-      { href: "/admin/upstream/clients", label: "核销客户", icon: "users", permission: "upstream.client.view" },
-      { href: "/admin/upstream/devices", label: "核销设备", icon: "grid", permission: "upstream.device.view" },
-      { href: "/admin/upstream/accounts", label: "核销账号", icon: "key", permission: "upstream.account.view" },
-      { href: "/admin/upstream/pool", label: "核销码池", icon: "orders", permission: "upstream.pool.view" },
-    ],
-  },
-  {
-    label: "订单",
-    icon: "orders",
-    items: [
-      {
-        href: "/admin/orders?direction=payin",
-        label: "代收订单",
-        icon: "orders",
-        permission: "order.payin.view",
-      },
-      {
-        href: "/admin/orders?direction=payout",
-        label: "代付订单",
-        icon: "orders",
-        permission: "order.payout.view",
-      },
-      {
-        href: "/admin/settlements",
-        label: "结算管理",
-        icon: "check",
-        permission: "order.settlement.view",
-      },
-      {
-        href: "/admin/callbacks",
-        label: "回调管理",
-        icon: "webhook",
-        permission: "order.callback.view",
-      },
-    ],
-  },
+export const ADMIN_MENU_ROUTES: NavItem[] = [
+  { href: "/admin/menus", label: "菜单管理", icon: "menu", permission: "system.menu.view" },
+  { href: "/admin/users", label: "账号管理", icon: "users", permission: "system.account.view" },
+  { href: "/admin/roles", label: "角色管理", icon: "shield", permission: "system.role.view" },
+  { href: "/admin/permissions", label: "权限管理", icon: "key", permission: "system.permission.view" },
+  { href: "/admin/settings", label: "配置管理", icon: "settings", permission: "system.settings.view" },
+  { href: "/admin/dashboard/gateways", label: "网关看板", icon: "gateways", permission: "dashboard.gateway.view" },
+  { href: "/admin/dashboard/merchants", label: "商户看板", icon: "merchants", permission: "dashboard.merchant.view" },
+  { href: "/admin/dashboard/system", label: "系统统计", icon: "stats", permission: "dashboard.system.view" },
+  { href: "/admin/merchants", label: "商户管理", icon: "merchants", permission: "merchant.manage.view" },
+  { href: "/admin/apps", label: "商户应用", icon: "grid", permission: "merchant.app.view" },
+  { href: "/admin/stats", label: "商户统计", icon: "stats", permission: "merchant.stats.view" },
+  { href: "/admin/bills", label: "商户账单", icon: "receipt", permission: "merchant.bill.view" },
+  { href: "/admin/products", label: "主通道管理", icon: "package", permission: "product.manage.view" },
+  { href: "/admin/channels", label: "子通道管理", icon: "route", permission: "channel.manage.view" },
+  { href: "/admin/gateways", label: "网关管理", icon: "gateways", permission: "gateway.manage.view" },
+  { href: "/admin/interfaces", label: "支付接口", icon: "code", permission: "interface.manage.view" },
+  { href: "/admin/upstream/clients", label: "核销客户", icon: "users", permission: "upstream.client.view" },
+  { href: "/admin/upstream/devices", label: "核销设备", icon: "grid", permission: "upstream.device.view" },
+  { href: "/admin/upstream/accounts", label: "核销账号", icon: "key", permission: "upstream.account.view" },
+  { href: "/admin/upstream/pool", label: "核销码池", icon: "orders", permission: "upstream.pool.view" },
+  { href: "/admin/orders?direction=payin", label: "代收订单", icon: "orders", permission: "order.payin.view" },
+  { href: "/admin/orders?direction=payout", label: "代付订单", icon: "orders", permission: "order.payout.view" },
+  { href: "/admin/test-orders", label: "真实建单", icon: "receipt", permission: "order.test.create" },
+  { href: "/admin/settlements", label: "结算管理", icon: "check", permission: "order.settlement.view" },
+  { href: "/admin/callbacks", label: "回调管理", icon: "webhook", permission: "order.callback.view" },
 ];
 
-export const EDITABLE_ADMIN_MENU = ADMIN_NAV.flatMap((group) => group.items
-  .map((item, index) => ({ ...item, group: group.label, sort_order: index + 1 }))
-  .filter((item) => item.href !== "/admin" && item.href !== "/admin/menus"));
+const adminRoutesByHref = new Map(ADMIN_MENU_ROUTES.map((item) => [item.href, item]));
 
 export function AdminLayout(props: {
   title?: string;
   user?: AuthUser | null;
   permissions?: string[];
   path: string;
-  menuOverrides?: MenuOverride[];
+  menus: AdminMenuItem[];
   children: Child;
 }) {
-  const editable = new Set(EDITABLE_ADMIN_MENU.map((item) => item.href));
-  const overrides = new Map(props.menuOverrides?.map((item) => [item.href, item]));
-  const groups = ADMIN_NAV.map((group) => ({
-    ...group,
-    items: group.items.map((item, index) => ({
-      item,
-      index,
-      override: editable.has(item.href) ? overrides.get(item.href) : undefined,
-    })).filter(({ override }) => override?.enabled !== false)
-      .sort((a, b) => (a.override?.sort_order ?? a.index + 1) - (b.override?.sort_order ?? b.index + 1))
-      .map(({ item, override }) => ({ ...item, label: override?.label ?? item.label })),
-  }));
+  const byParent = new Map<number | null, AdminMenuItem[]>();
+  for (const menu of props.menus) {
+    if (!menu.enabled) continue;
+    const siblings = byParent.get(menu.parent_id) ?? [];
+    siblings.push(menu);
+    byParent.set(menu.parent_id, siblings);
+  }
+  function nodes(parent: number | null): NavNode[] {
+    return (byParent.get(parent) ?? []).flatMap((menu): NavNode[] => {
+      if (!menu.href) return [{ label: menu.label, icon: menu.icon, children: nodes(menu.id) }];
+      const route = adminRoutesByHref.get(menu.href);
+      return route ? [{ item: { ...route, label: menu.label } }] : [];
+    });
+  }
+  const navigation = nodes(null);
   return (
     <Shell
       title={props.title}
       user={props.user}
       permissions={props.permissions}
-      groups={groups}
+      nodes={navigation}
       brand="管理后台"
       logoutPath="/admin/logout"
       profilePath="/admin/profile"
@@ -641,21 +451,18 @@ export function AdminLayout(props: {
   );
 }
 
-const MERCHANT_NAV: NavGroup[] = [
-  {
-    items: [
-      { href: "/merchant", label: "概览", icon: "overview", exact: true },
-      { href: "/merchant/apps", label: "应用管理", icon: "key" },
-      { href: "/merchant/products", label: "产品授权", icon: "package" },
-      { href: "/merchant/stats", label: "统计", icon: "stats" },
-      { href: "/merchant/orders?direction=payin", label: "代收订单", icon: "orders" },
-      { href: "/merchant/orders?direction=payout", label: "代付订单", icon: "orders" },
-      { href: "/merchant/wallet", label: "钱包", icon: "wallet" },
-      { href: "/merchant/bills", label: "账单", icon: "receipt" },
-      { href: "/merchant/settlements", label: "结算", icon: "check" },
-      { href: "/merchant/callbacks", label: "回调通知", icon: "webhook" },
-    ],
-  },
+const MERCHANT_NAV: NavItem[] = [
+  { href: "/merchant", label: "概览", icon: "overview", exact: true },
+  { href: "/merchant/apps", label: "应用管理", icon: "key" },
+  { href: "/merchant/products", label: "主通道授权", icon: "package" },
+  { href: "/merchant/stats", label: "统计", icon: "stats" },
+  { href: "/merchant/orders?direction=payin", label: "代收订单", icon: "orders" },
+  { href: "/merchant/orders?direction=payout", label: "代付订单", icon: "orders" },
+  { href: "/merchant/test-orders", label: "真实建单", icon: "receipt" },
+  { href: "/merchant/wallet", label: "钱包", icon: "wallet" },
+  { href: "/merchant/bills", label: "账单", icon: "receipt" },
+  { href: "/merchant/settlements", label: "结算", icon: "check" },
+  { href: "/merchant/callbacks", label: "回调通知", icon: "webhook" },
 ];
 
 export function MerchantLayout(props: {
@@ -668,7 +475,7 @@ export function MerchantLayout(props: {
     <Shell
       title={props.title}
       user={props.user}
-      groups={MERCHANT_NAV}
+      nodes={MERCHANT_NAV.map((item) => ({ item }))}
       brand="商户后台"
       logoutPath="/merchant/logout"
       profilePath="/merchant/profile"
