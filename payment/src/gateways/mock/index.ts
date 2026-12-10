@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   CallbackEvent,
   GatewayAdapter,
@@ -14,6 +15,7 @@ import { CallbackVerificationError, GatewayRejectedError } from "../base-adapter
 import { verifySignature } from "#library/signature";
 
 interface MockConfig {
+  simulateOutcomes?: boolean;
   demoAuthorization?: string;
   demoExternalId?: string;
   /** 模拟下单失败 */
@@ -98,7 +100,7 @@ export class MockAdapter implements GatewayAdapter {
 
   async query(orderNo: string): Promise<QueryResult> {
     await sleep(this.config.latencyMs ?? 30);
-    return { status: this.config.queryStatus ?? "pending", raw: { mock: true, orderNo } };
+    return { status: this.config.queryStatus ?? (this.config.simulateOutcomes ? queryMockOutcome(orderNo) : "pending"), raw: { mock: true, orderNo } };
   }
 
   async refund(params: RefundParams): Promise<RefundResult> {
@@ -176,4 +178,17 @@ function mapCallbackStatus(value: unknown): GatewayCallbackStatus {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+
+// A random request number produces an independent, repeatable outcome.
+export function mockOutcome(requestNo: string): "paid" | "failed" {
+  return createHash("sha256").update(requestNo).digest()[0]! < 184 ? "paid" : "failed";
+}
+
+function queryMockOutcome(requestNo: string): QueryResult["status"] {
+  const parts = /^ORD(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})[0-9A-F]{8}$/.exec(requestNo);
+  if (!parts) return "pending";
+  const [year, month, day, hour, minute, second] = parts.slice(1).map(Number) as [number, number, number, number, number, number];
+  return Date.now() - Date.UTC(year,month-1,day,hour,minute,second) >= 8000 ? mockOutcome(requestNo) : "pending";
 }

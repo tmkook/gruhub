@@ -1,3 +1,4 @@
+import { acquireJobLock } from "#library/job-lock";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "#database";
 import { settings } from "#database/schema";
@@ -26,8 +27,8 @@ export const cleanupService = {
   async run(batchSize = 5000): Promise<CleanupResult> {
     const size =
       Number.isInteger(batchSize) && batchSize > 0 ? batchSize : 5000;
-    const acquired = await tryAcquireLock();
-    if (!acquired) {
+    const release = await acquireJobLock(LOCK_NAME);
+    if (!release) {
       return {
         acquired: false,
         retention_days: 0,
@@ -138,7 +139,7 @@ export const cleanupService = {
         ledgers,
       };
     } finally {
-      await releaseLock();
+      await release();
     }
   },
 };
@@ -163,15 +164,4 @@ async function getRetentionDays(): Promise<number> {
     .limit(1);
   const parsed = Number(row?.value ?? DEFAULT_RETENTION_DAYS);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_RETENTION_DAYS;
-}
-
-async function tryAcquireLock(): Promise<boolean> {
-  const rows = await db.execute<{ locked: boolean }>(
-    sql`select pg_try_advisory_lock(hashtext(${LOCK_NAME})) as locked`,
-  );
-  return Boolean(rows[0]?.locked);
-}
-
-async function releaseLock(): Promise<void> {
-  await db.execute(sql`select pg_advisory_unlock(hashtext(${LOCK_NAME}))`);
 }

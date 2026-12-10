@@ -1,3 +1,4 @@
+import { bindMockPool, finishMockPool } from "../../services/mock-pool.service";
 import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
@@ -334,13 +335,12 @@ export const ordersService = {
         patch.settlement_amount = 0;
       }
 
-      const [updated] = await db
-        .update(orders)
-        .set(patch)
-        .where(
-          and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status), requestMatches(order)),
-        )
-        .returning();
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx.update(orders).set(patch)
+          .where(and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
+        if (row && gateway.adapter_uri === "mock" && gateway.adapter_config.simulatePool === true) await finishMockPool(tx,row);
+        return row;
+      });
 
       const settled = updated ?? order;
       const duplicate = !updated;
@@ -416,13 +416,12 @@ export const ordersService = {
         patch.settlement_amount = 0;
       }
 
-      const [updated] = await db
-        .update(orders)
-        .set(patch)
-        .where(
-          and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status), requestMatches(order)),
-        )
-        .returning();
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx.update(orders).set(patch)
+          .where(and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
+        if (row && gateway.adapter_uri === "mock" && gateway.adapter_config.simulatePool === true) await finishMockPool(tx,row);
+        return row;
+      });
       if (updated?.pay_status === PAY_STATUS.PAID) fireNotify(updated.id);
       return { order: updated ?? order, upstream_status: result.status };
     }
@@ -519,9 +518,17 @@ export const ordersService = {
       throw new OrderStateError(orderId, "当前状态不能关闭");
     }
     const now = new Date();
-    const [updated] = await db.update(orders).set({
-      pay_status: PAY_STATUS.CLOSED, settlement_amount: 0, failed_at: now, updated_at: now,
-    }).where(and(eq(orders.id, orderId), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx.update(orders).set({
+        pay_status: PAY_STATUS.CLOSED, settlement_amount: 0, failed_at: now, updated_at: now,
+      }).where(and(eq(orders.id, orderId), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
+      if (row?.gateway_id) {
+        const [gateway] = await tx.select().from(gateways).where(eq(gateways.id,row.gateway_id));
+        if (gateway?.adapter_uri === "mock" && gateway.adapter_config.simulatePool === true)
+          await finishMockPool(tx,row);
+      }
+      return row;
+    });
     if (!updated) throw new OrderStateError(orderId, "订单状态已变化");
     fireNotify(orderId);
     return updated;
@@ -669,11 +676,23 @@ async function dispatchOrder(order: Order, routes: RouteMatch[], description?: s
       orderNo: requestNo, merchantNo: order.merchant_no, amount: order.amount,
       currency: order.currency, notifyUrl: order.notify_url, subject: description, payload: order.payload ?? {},
     };
-    let response;
     try {
-      response = order.direction === DIRECTION.PAYIN
+      const response = order.direction === DIRECTION.PAYIN
         ? await routingService.requestPayin(route.gateway, params)
         : await routingService.requestPayout(route.gateway, params);
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx.select().from(orders).where(and(eq(orders.id,order.id),
+          eq(orders.pay_status,PAY_STATUS.PROCESSING),requestMatches(attempt))).for("update");
+        if (!row) return;
+        let payUrl = "payUrl" in response ? String(response.payUrl) : undefined;
+        if (payUrl && route.gateway.adapter_uri === "mock" && route.gateway.adapter_config.simulatePool === true)
+          payUrl = await bindMockPool(tx,row,payUrl);
+        const [saved] = await tx.update(orders).set({
+          gateway_no: response.gatewayNo, ...(payUrl ? {pay_url:payUrl} : {}), updated_at:new Date(),
+        }).where(eq(orders.id,row.id)).returning();
+        return saved;
+      });
+      return updated ?? findOrder(order.id);
     } catch (error) {
       if (!(error instanceof GatewayRejectedError)) {
         if (order.direction === DIRECTION.PAYIN) throw new GatewayCallFailedError(order.order_no, error);
@@ -686,12 +705,7 @@ async function dispatchOrder(order: Order, routes: RouteMatch[], description?: s
       order = pending;
       continue;
     }
-    const [updated] = await db.update(orders).set({
-      gateway_no: response.gatewayNo,
-      ...("payUrl" in response ? { pay_url: response.payUrl as string } : {}),
-      updated_at: new Date(),
-    }).where(and(eq(orders.id, order.id), requestMatches(attempt))).returning();
-    return updated ?? findOrder(order.id);
+
   }
   await db.update(orders).set({
     pay_status: PAY_STATUS.FAILED, settlement_amount: 0, failed_at: new Date(), updated_at: new Date(),

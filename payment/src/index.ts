@@ -10,6 +10,7 @@ import {
 await resetPresence();
 export default {
   port: env.PORT,
+  hostname: env.HOST,
   async fetch(req: Request, server: Bun.Server<SocketData>) {
     const url = new URL(req.url);
     if (url.pathname !== "/ws/client") return app.fetch(req);

@@ -1,3 +1,4 @@
+import { acquireJobLock } from "#library/job-lock";
 import { and, asc, eq, inArray, isNull, isNotNull, ne, or, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
@@ -147,8 +148,8 @@ export const notifyService = {
 
   /** 批量重试未成功的通知（crontab 触发，咨询锁防并发） */
   async retryPending(batchSize: number): Promise<NotifyRetryResult> {
-    const acquired = await tryAcquireLock();
-    if (!acquired) {
+    const release = await acquireJobLock(LOCK_NAME);
+    if (!release) {
       return { acquired: false, processed: 0, succeeded: 0, failed: 0 };
     }
 
@@ -183,7 +184,7 @@ export const notifyService = {
 
       return { acquired: true, processed, succeeded, failed };
     } finally {
-      await releaseLock();
+      await release();
     }
   },
 };
@@ -286,15 +287,4 @@ async function recordNotifyLog(input: NotifyLogInput): Promise<void> {
   } catch (err) {
     console.error("[notify] 记录通知日志失败", err);
   }
-}
-
-async function tryAcquireLock(): Promise<boolean> {
-  const rows = await db.execute<{ locked: boolean }>(
-    sql`select pg_try_advisory_lock(hashtext(${LOCK_NAME})) as locked`,
-  );
-  return Boolean(rows[0]?.locked);
-}
-
-async function releaseLock(): Promise<void> {
-  await db.execute(sql`select pg_advisory_unlock(hashtext(${LOCK_NAME}))`);
 }

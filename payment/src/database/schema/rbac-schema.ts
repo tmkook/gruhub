@@ -80,8 +80,11 @@ export const role_permissions = pgTable(
 
 export const admin_menu_items = pgTable("admin_menu_items", {
   id: serial("id").primaryKey(),
-  href: varchar("href", { length: 128 }).notNull().unique(),
+  parent_id: integer("parent_id"),
+  href: varchar("href", { length: 128 }),
   label: varchar("label", { length: 64 }).notNull(),
+  icon: varchar("icon", { length: 32 }).notNull().default("grid"),
+  permission: varchar("permission", { length: 128 }),
   sort_order: integer("sort_order").notNull().default(0),
   enabled: boolean("enabled").notNull().default(true),
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

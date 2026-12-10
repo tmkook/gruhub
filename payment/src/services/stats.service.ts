@@ -1,3 +1,4 @@
+import { acquireJobLock } from "#library/job-lock";
 import { eq, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
@@ -67,8 +68,8 @@ const ROLLUP_LEVELS = [
 export const statsService = {
   async rebuild(statDate?: number): Promise<StatsRebuildResult> {
     const target = statDate ?? yesterdayUtc();
-    const acquired = await tryAcquireLock();
-    if (!acquired) {
+    const release = await acquireJobLock(LOCK_NAME);
+    if (!release) {
       return {
         acquired: false,
         stat_date: target,
@@ -107,7 +108,7 @@ export const statsService = {
         gateway_rows: gatewayRows.length,
       };
     } finally {
-      await releaseLock();
+      await release();
     }
   },
 };
@@ -304,15 +305,4 @@ function parseStatDate(statDate: number): { start: Date; end: Date } {
     ),
   );
   return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
-}
-
-async function tryAcquireLock(): Promise<boolean> {
-  const rows = await db.execute<{ locked: boolean }>(
-    sql`select pg_try_advisory_lock(hashtext(${LOCK_NAME})) as locked`,
-  );
-  return Boolean(rows[0]?.locked);
-}
-
-async function releaseLock(): Promise<void> {
-  await db.execute(sql`select pg_advisory_unlock(hashtext(${LOCK_NAME}))`);
 }
