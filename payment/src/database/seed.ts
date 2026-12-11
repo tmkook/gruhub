@@ -203,6 +203,12 @@ const DEFAULT_SETTINGS = [
     remark: "单位：分钟",
   },
   {
+    key: "pool_code_expiry_minutes",
+    name: "核销码池过期时间",
+    value: "5",
+    remark: "单位：分钟，过期后自动停用",
+  },
+  {
     key: "notify_retry_max",
     name: "通知最大重试次数",
     value: "5",

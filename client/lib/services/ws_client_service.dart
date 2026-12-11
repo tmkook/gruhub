@@ -42,7 +42,6 @@ class WsClientService extends ChangeNotifier {
 
   int _requestSequence = 0;
   int _retryDelayMs = 1000;
-  int _latencyMs = 0;
 
   String? _deviceId;
   String _deviceModel = '设备';
@@ -67,7 +66,6 @@ class WsClientService extends ChangeNotifier {
   bool get ready => _ready;
   bool get hasPending => _pending != null;
   bool get isLoggedIn => _authenticatedOnce && _login != null;
-  int? get latencyMs => _online ? _latencyMs : null;
 
   String get connectionText => _connectionText;
   ConnectionTone get connectionTone => _connectionTone;
@@ -198,17 +196,10 @@ class WsClientService extends ChangeNotifier {
       _applySnapshot(data);
       _setConnection('已连接', ConnectionTone.on);
 
-      _latencyMs = 0;
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(const Duration(seconds: 20), (_) async {
         if (_pending != null || _channel != channel) return;
-        final sw = Stopwatch()..start();
-        final ok = await perform('heartbeat', {'ping_ms': _latencyMs});
-        sw.stop();
-        if (ok && _channel == channel) {
-          _latencyMs = sw.elapsedMilliseconds.clamp(0, 120000);
-          notifyListeners();
-        }
+        await perform('heartbeat', {});
       });
 
       try {
@@ -487,13 +478,26 @@ class WsClientService extends ChangeNotifier {
     }
   }
 
-  Future<void> authorizeAccount({int? accountId, required String grant}) async {
+  Future<void> authorizeAccount({
+    int? accountId,
+    required String grant,
+    String? userAgent,
+  }) async {
     final beforeIds = (_snapshot?.accounts ?? const <AccountInfo>[])
         .map((a) => a.id)
         .toSet();
+    var ua = userAgent?.trim() ?? '';
+    if (ua.isEmpty) {
+      try {
+        ua = (await _device.loadUserAgent()).trim();
+      } catch (_) {}
+    }
     final payload = <String, dynamic>{'grant': grant};
     if (accountId != null) {
       payload['id'] = accountId;
+    }
+    if (ua.isNotEmpty) {
+      payload['user_agent'] = ua;
     }
     final snap = await request('account.authorize', payload);
     _applySnapshot(snap);

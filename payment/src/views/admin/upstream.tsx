@@ -26,7 +26,7 @@ import {
   TextField,
   hrefTemplate,
 } from "../shared/ui";
-import { fmtTime } from "../shared/orders";
+import { fmtAmount, fmtTime } from "../shared/orders";
 
 const columns: Record<Resource, Record<string, string>> = {
   clients: {
@@ -49,7 +49,6 @@ const columns: Record<Resource, Record<string, string>> = {
     device_uid: "设备标识",
     online_status: "在线",
     ready_status: "就绪",
-    ping_ms: "延迟(ms)",
     priority: "优先级",
     accounts: "账号",
     today: "今日支付",
@@ -76,15 +75,20 @@ const columns: Record<Resource, Record<string, string>> = {
     pay_status: "支付状态",
     pay_expires: "有效期",
     paid_at: "支付时间",
-    notify_status: "通知状态",
-    notify_count: "通知次数",
-    next_notify_at: "下次通知",
   },
 };
 
 const paymentStates = ["待支付", "已支付", "确认过期未付", "结果未知"];
+const amountFields = new Set([
+  "today",
+  "lifetime",
+  "min_amount",
+  "max_amount",
+  "daily_limit",
+  "pay_amount",
+]);
 
-function cell(key: string, row: AdminRow) {
+function cell(kind: Resource, key: string, row: AdminRow) {
   const v = row[key];
   if (key === "order_no") {
     return row.order_id ? (
@@ -100,16 +104,6 @@ function cell(key: string, row: AdminRow) {
   }
   if (v == null) return <span class="text-muted-foreground">-</span>;
   if (key === "pay_status") return paymentStates[Number(v)] ?? "未知";
-  if (key === "notify_status") {
-    return (
-      (
-        { pending: "待通知", success: "已通知", failed: "失败" } as Record<
-          string,
-          string
-        >
-      )[String(v)] ?? String(v)
-    );
-  }
   if (key.endsWith("_at") || key === "pay_expires") {
     return (
       <span class="text-xs text-muted-foreground">
@@ -119,6 +113,9 @@ function cell(key: string, row: AdminRow) {
   }
   if (typeof v === "boolean") {
     return <StatusBadge enabled={v} activeLabel="是" inactiveLabel="否" />;
+  }
+  if (amountFields.has(key) || (key === "balance" && kind !== "accounts")) {
+    return <span class="tabular-nums">{fmtAmount(Number(v))}</span>;
   }
   return String(v);
 }
@@ -257,17 +254,6 @@ export function UpstreamPage(props: {
                   { value: "false", label: "未绑定" },
                 ]}
               />
-              <FilterSelect
-                label="通知状态"
-                name="notify"
-                value={query.notify ?? ""}
-                options={[
-                  { value: "", label: "全部" },
-                  { value: "pending", label: "待通知" },
-                  { value: "success", label: "已通知" },
-                  { value: "failed", label: "失败" },
-                ]}
-              />
             </>
           ) : null}
           <FilterSelect
@@ -333,18 +319,6 @@ export function UpstreamPage(props: {
                       dialog: `balance-${row.id}`,
                     });
                   }
-                  if (
-                    props.write &&
-                    kind === "pool" &&
-                    row.pay_status === 1 &&
-                    row.order_id &&
-                    row.notify_status !== "success"
-                  ) {
-                    actions.push({
-                      label: "重发通知",
-                      action: `${path}/${row.id}/notify`,
-                    });
-                  }
                   if (props.write) {
                     actions.push({
                       label: row.enabled ? "停用" : "启用",
@@ -368,7 +342,7 @@ export function UpstreamPage(props: {
                         {row.gateway}
                       </td>
                       {columnEntries.map(([key]) => (
-                        <td data-column={key}>{cell(key, row)}</td>
+                        <td data-column={key}>{cell(kind, key, row)}</td>
                       ))}
                       <td data-column="status">
                         <StatusBadge enabled={Boolean(row.enabled)} />
@@ -421,8 +395,8 @@ export function UpstreamPage(props: {
             {props.batches.map((b) => (
               <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2">
                 <span>
-                  设备 #{b.device} · 每笔 {b.amount} · 进度 {b.completed}/
-                  {b.quantity}
+                  设备 #{b.device} · 每笔 {fmtAmount(b.amount)} · 进度{" "}
+                  {b.completed}/{b.quantity}
                 </span>
                 <span class="badge" data-variant="secondary">
                   {b.failure ?? (b.finished ? "已完成" : "执行中")}

@@ -1,4 +1,3 @@
-import { retryUpstreamNotifications } from "../services/upstream-notify.service";
 import { notifyService } from "../services/notify.service";
 
 /**
@@ -12,8 +11,6 @@ try {
   const result = await notifyService.retryPending(
     Number(process.env.NOTIFY_BATCH_SIZE ?? 100),
   );
-
-  await retryUpstreamNotifications(Number(process.env.NOTIFY_BATCH_SIZE ?? 100));
 
   if (!result.acquired) {
     console.log("已有通知重试任务在执行，跳过");

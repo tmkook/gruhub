@@ -130,11 +130,6 @@ class _SettingsPageState extends State<SettingsPage> {
               label: '版本',
               value: 'v0.1.0',
             ),
-            _InfoTile(
-              icon: Icons.speed_outlined,
-              label: '连接延迟',
-              value: c.latencyMs != null ? '${c.latencyMs} ms' : '—',
-            ),
           ],
         ),
         const SizedBox(height: 4),

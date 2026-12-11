@@ -25,7 +25,6 @@ import {
   recentBatches,
   startBatch,
 } from "../../services/upstream-batch.service";
-import { notifyUpstream } from "../../services/upstream-notify.service";
 import { UpstreamPage } from "../../views/admin/upstream";
 import { errorRedirect, noticeRedirect } from "./admin.utils";
 
@@ -308,26 +307,5 @@ upstreamRouter.post(
       return c.redirect(errorRedirect(path, "设备已有任务执行中"), 303);
     }
     return c.redirect(noticeRedirect(path, "任务已提交"), 303);
-  },
-);
-
-upstreamRouter.post(
-  "/upstream/pool/:id/notify",
-  requirePermission("upstream.pool.write"),
-  async (c) => {
-    const path = pathFor("pool");
-    const id = positive.safeParse(c.req.param("id")).data;
-    const result = id ? await notifyUpstream(id, true) : "skipped";
-    return c.redirect(
-      result === "success"
-        ? noticeRedirect(path, "通知成功")
-        : errorRedirect(
-            path,
-            result === "failed"
-              ? "通知失败，请检查网关通知配置和响应"
-              : "该记录无法重发",
-          ),
-      303,
-    );
   },
 );

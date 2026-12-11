@@ -1,7 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { z } from "zod";
 import { client } from "#database";
-import { APP_TIMEZONE } from "#library/timezone";
+import { APP_TIMEZONE, formatStatDate } from "#library/timezone";
 import {
   authorize,
   checkAccounts,
@@ -26,11 +26,7 @@ const accountId = z.number().int().positive().max(2147483647);
 const message = z.discriminatedUnion("type", [
   auth,
   z.object({ ...common, type: z.literal("sync") }),
-  z.object({
-    ...common,
-    type: z.literal("heartbeat"),
-    ping_ms: z.number().int().min(0).max(120000),
-  }),
+  z.object({ ...common, type: z.literal("heartbeat") }),
   z.object({ ...common, type: z.literal("device.ready"), ready: z.boolean() }),
   z.object({
     ...common,
@@ -44,6 +40,7 @@ const message = z.discriminatedUnion("type", [
     type: z.literal("account.authorize"),
     grant: z.string().min(1).max(8192),
     id: accountId.optional(),
+    user_agent: z.string().trim().max(512).optional(),
   }),
 ]);
 interface Session extends Owner {
@@ -83,8 +80,11 @@ async function snapshot(s: Session) {
     coalesce((select sum(pay_amount) from agent_pay_codes where client_id=c.id and pay_status=1 and
     paid_at >= (date_trunc('day', now() at time zone ${APP_TIMEZONE}) at time zone ${APP_TIMEZONE})),0)::text as today
     from clients c join gateways g on g.id=c.gateway_id join client_devices d on d.client_id=c.id where c.id=${s.clientId} and d.id=${s.deviceId}`;
+  const today = formatStatDate(new Date());
   const accounts =
-    await client`select id,nickname,external_id,balance,ready_status,enabled,login_status from client_device_accounts
+    await client`select id,nickname,external_id,balance,ready_status,enabled,login_status,
+    (case when today_date=${today} then today_amount else 0 end)::text as today
+    from client_device_accounts
     where device_id=${s.deviceId} and deleted_at is null order by id`;
   return { ...summary, accounts };
 }
@@ -121,7 +121,7 @@ async function login(ws: Socket, m: z.infer<typeof auth>) {
       from clients c join gateways g on c.gateway_id=g.id where c.id=${c.id} and c.password_hash=${c.password_hash}
         and c.enabled and c.deleted_at is null and g.enabled and g.deleted_at is null and g.direction='payin'
       on conflict(client_id,device_uid) do update set online_status=true,ready_status=excluded.ready_status,
-        device_name=excluded.device_name,device_model=excluded.device_model,ping_ms=0,updated_at=now()
+        device_name=excluded.device_name,device_model=excluded.device_model,updated_at=now()
       where d.enabled and d.deleted_at is null and d.gateway_id=excluded.gateway_id returning id,gateway_id`;
     if (!d) {
       ws.close(4003, "disabled");
@@ -375,11 +375,10 @@ export const websocket: Bun.WebSocketHandler<SocketData> = {
             await client`update client_devices set ready_status=${m.ready},updated_at=now() where id=${s.deviceId}`;
             break;
           case "heartbeat":
-            await client`update client_devices set ping_ms=${m.ping_ms} where id=${s.deviceId}`;
             await checkAccounts(s, channel);
             break;
           case "account.authorize":
-            await authorize(s, channel, m.grant, m.id);
+            await authorize(s, channel, m.grant, m.id, m.user_agent);
             break;
           case "account.ready":
           case "account.revoke": {

@@ -45,6 +45,7 @@ class AccountInfo {
     required this.nickname,
     required this.externalId,
     required this.balance,
+    required this.today,
     required this.readyStatus,
     required this.enabled,
     required this.loginStatus,
@@ -54,6 +55,7 @@ class AccountInfo {
   final String nickname;
   final String externalId;
   final int balance;
+  final int today;
   final bool readyStatus;
   final bool enabled;
   final bool loginStatus;
@@ -64,6 +66,7 @@ class AccountInfo {
       nickname: json['nickname'] as String? ?? '',
       externalId: json['external_id'] as String? ?? '',
       balance: _parseInt(json['balance']),
+      today: _parseInt(json['today']),
       readyStatus: json['ready_status'] == true,
       enabled: json['enabled'] == true,
       loginStatus: json['login_status'] == true,

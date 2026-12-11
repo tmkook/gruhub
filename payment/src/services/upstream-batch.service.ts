@@ -39,7 +39,7 @@ export async function startBatch(
   void run(task)
     .catch((error) => {
       task.failure =
-        error instanceof BatchError
+        error instanceof Error && error.message
           ? error.message
           : "执行失败，请核对码池记录";
     })

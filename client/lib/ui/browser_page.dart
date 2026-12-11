@@ -136,10 +136,6 @@ class _BrowserPageState extends State<BrowserPage> {
     if (mounted && authUrl != null && authUrl.isNotEmpty) {
       if (widget.accountId != null) {
         await _injectAccountCookie(widget.accountId!, authUrl);
-      } else {
-        try {
-          await _cookieManager.deleteAllCookies();
-        } catch (_) {}
       }
       if (mounted) {
         await _openUrl(authUrl);
@@ -149,6 +145,10 @@ class _BrowserPageState extends State<BrowserPage> {
 
   Future<void> _injectAccountCookie(int accountId, String targetUrl) async {
     try {
+      // 点击已有账号前先清除上一个会话的数据，再注入目标账号 Cookie
+      await _clearBrowsingData();
+      if (!mounted) return;
+
       final rawCookie = await DeviceService.instance.loadAccountCookie(accountId);
       if (!mounted || rawCookie == null || rawCookie.isEmpty) return;
 
@@ -156,7 +156,6 @@ class _BrowserPageState extends State<BrowserPage> {
       if (uri == null || uri.host.isEmpty) return;
 
       final cookieManager = _cookieManager;
-      await cookieManager.deleteAllCookies();
 
       final hostParts = uri.host.split('.');
       final rootDomain = hostParts.length >= 2
@@ -190,7 +189,6 @@ class _BrowserPageState extends State<BrowserPage> {
 
   @override
   void dispose() {
-    unawaited(_clearBrowsingData().catchError((_) {}));
     _urlController.dispose();
     _urlFocusNode.dispose();
     super.dispose();
@@ -241,10 +239,7 @@ class _BrowserPageState extends State<BrowserPage> {
     }
   }
 
-  Future<void> _closeAndClear() async {
-    try {
-      await _clearBrowsingData();
-    } catch (_) {}
+  Future<void> _closeWebPage() async {
     _webController = null;
     if (mounted) {
       setState(() {
@@ -329,10 +324,24 @@ class _BrowserPageState extends State<BrowserPage> {
         return;
       }
 
+      var ua = _currentUa.trim();
+      if (ua.isEmpty && _webController != null) {
+        try {
+          final rawUa = await _webController!.evaluateJavascript(
+            source: 'navigator.userAgent',
+          );
+          if (rawUa is String && rawUa.trim().isNotEmpty) {
+            ua = rawUa.trim();
+          }
+        } catch (_) {}
+      }
+
       await widget.client.authorizeAccount(
         accountId: widget.accountId,
         grant: header,
+        userAgent: ua,
       );
+      await _clearBrowsingData();
       if (mounted) {
         showAppToast(context, '已提交当前页面凭据', tone: ToastTone.success);
         Navigator.of(context).pop(true);
@@ -451,7 +460,6 @@ class _BrowserPageState extends State<BrowserPage> {
   }
 
   Future<void> _confirmClearData() async {
-    if (!_open) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -506,14 +514,17 @@ class _BrowserPageState extends State<BrowserPage> {
       case _BrowserAction.clearData:
         await _confirmClearData();
       case _BrowserAction.close:
-        await _closeAndClear();
+        await _closeWebPage();
       case _BrowserAction.manualGrant:
         final ok = await showAuthorizationDialog(
           context: context,
           client: widget.client,
           accountId: widget.accountId,
         );
-        if (ok && mounted) Navigator.of(context).pop(true);
+        if (ok) {
+          await _clearBrowsingData();
+          if (mounted) Navigator.of(context).pop(true);
+        }
       case _BrowserAction.submitCurrentCookies:
         await _submitCurrentPageCookies();
     }
@@ -684,10 +695,9 @@ class _BrowserPageState extends State<BrowserPage> {
                               label: '获取 Cookie',
                             ),
                           ),
-                          PopupMenuItem(
+                          const PopupMenuItem(
                             value: _BrowserAction.clearData,
-                            enabled: _open,
-                            child: const _DropdownItem(
+                            child: _DropdownItem(
                               icon: Icons.delete_outline,
                               label: '清除数据',
                             ),

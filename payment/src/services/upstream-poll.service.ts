@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "#database";
 import { agent_pay_codes, orders, PAY_STATUS } from "#database/schema";
 import { ordersService } from "../modules/orders/orders.service";
@@ -19,6 +19,17 @@ export async function pollBoundUpstreamOrders(): Promise<number> {
   polling = true;
   let checked = 0;
   try {
+    // 停用已过期的码池记录；未绑定预订单同步标记为确认过期未付 (pay_status = 2)
+    await db.execute(sql`
+      update agent_pay_codes
+      set enabled = false,
+          pay_status = case when order_id is null and pay_status = 0 then 2 else pay_status end,
+          updated_at = now()
+      where enabled
+        and deleted_at is null
+        and pay_expires <= now()
+    `);
+
     const rows = await db
       .select({ orderId: orders.id })
       .from(agent_pay_codes)

@@ -317,16 +317,23 @@ export async function fetchDouyinUserInfo(
 
   const walletData = walletRes.json?.data as Record<string, unknown> | undefined;
   const userId = walletData?.user_id;
+  const walletShortId = walletData?.short_id;
   if (userId === undefined || userId === null || String(userId).trim() === "") {
     return null;
   }
 
-  const externalId = String(userId).trim();
+  let externalId =
+    walletShortId !== undefined &&
+    walletShortId !== null &&
+    String(walletShortId).trim() !== "" &&
+    String(walletShortId).trim() !== "0"
+      ? String(walletShortId).trim()
+      : String(userId).trim();
   const balance = Number(walletData?.diamond ?? walletData?.money ?? 0);
-  let nickname = externalId;
+  let nickname = "";
   let avatar: string | undefined;
 
-  // 尝试补充昵称与头像（非致命，失败时退回 user_id）
+  // 尝试补充昵称、头像与 short_id（非致命，失败时退回 user_id）
   try {
     const profileRes = await requestJson(
       "GET",
@@ -349,6 +356,14 @@ export async function fetchDouyinUserInfo(
             (item as Record<string, unknown>).is_current_user === true,
         );
         if (current) {
+          if (
+            current.short_id !== undefined &&
+            current.short_id !== null &&
+            String(current.short_id).trim() !== "" &&
+            String(current.short_id).trim() !== "0"
+          ) {
+            externalId = String(current.short_id).trim();
+          }
           if (typeof current.nick_name === "string" && current.nick_name.trim()) {
             nickname = current.nick_name.trim().slice(0, 100);
           }
@@ -366,7 +381,7 @@ export async function fetchDouyinUserInfo(
 
   return {
     externalId,
-    nickname,
+    nickname: nickname || externalId,
     balance: Number.isFinite(balance) ? Math.trunc(balance) : 0,
     ...(avatar ? { avatar } : {}),
   };
@@ -421,7 +436,7 @@ export async function createDouyinOrder(
     throw new DouyinApiError("抖音建单响应缺少有效支付参数", code);
   }
 
-  const expirySeconds = Math.max(60, Number(config.orderExpirySeconds ?? 900));
+  const expirySeconds = Math.max(60, Number(config.orderExpirySeconds ?? 300));
   return {
     orderId,
     payUrl,

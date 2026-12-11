@@ -300,7 +300,7 @@ class _AccountCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      account.externalId,
+                      '${account.externalId} · 今日 ${formatFenAmount(account.today)}',
                       style: const TextStyle(
                         fontSize: 12,
                         color: GruPayColors.muted,

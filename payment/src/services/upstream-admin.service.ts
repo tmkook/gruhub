@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "#database";
-import { APP_TIMEZONE } from "#library/timezone";
+import { APP_TIMEZONE, formatStatDate } from "#library/timezone";
 import {
   clients,
   client_devices,
@@ -43,7 +43,7 @@ const fields = {
     (select count(*) from client_devices where client_id=r.id and deleted_at is null) devices,
     (select count(*) from client_device_accounts where client_id=r.id and deleted_at is null) accounts`,
   devices: sql`r.client_id, coalesce(nullif(c.nickname, ''), c.username) client_name,
-    r.device_name, r.device_model, r.device_uid, r.ping_ms, r.priority, r.region, r.city,
+    r.device_name, r.device_model, r.device_uid, r.priority, r.region, r.city,
     r.online_status, r.ready_status, (select count(*) from client_device_accounts where device_id=r.id and deleted_at is null) accounts`,
   accounts: sql`r.client_id, coalesce(nullif(c.nickname, ''), c.username) client_name,
     r.device_id, coalesce(nullif(d.device_name, ''), d.device_model, d.device_uid) device_name,
@@ -52,7 +52,7 @@ const fields = {
     r.device_id, coalesce(nullif(d.device_name, ''), d.device_model, d.device_uid) device_name,
     r.account_id, coalesce(nullif(a.nickname, ''), a.external_id) account_name,
     r.order_id, o.order_no, r.pay_amount, r.pay_expires, r.pay_status,
-    r.paid_at, r.notify_status, r.notify_count, r.notified_at, r.next_notify_at`,
+    r.paid_at`,
 };
 
 const relJoins = {
@@ -101,14 +101,17 @@ export async function listUpstream(
   if (kind === "pool") {
     if (/^[0-3]$/.test(query.status ?? ""))
       where.push(sql`r.pay_status = ${query.status}`);
-    if (["success", "failed", "pending"].includes(query.notify ?? ""))
-      where.push(sql`r.notify_status = ${query.notify}`);
     if (query.bound === "true") where.push(sql`r.order_id is not null`);
     if (query.bound === "false") where.push(sql`r.order_id is null`);
   }
   const filter = sql.join(where, sql` and `);
+  const today = formatStatDate(new Date());
   const stats =
-    kind === "pool" ? sql.empty() : sql`, totals.today, totals.lifetime`;
+    kind === "pool"
+      ? sql.empty()
+      : kind === "accounts"
+        ? sql`, (case when r.today_date=${today} then r.today_amount else 0 end) as today, totals.lifetime`
+        : sql`, totals.today, totals.lifetime`;
   const join =
     kind === "pool"
       ? sql.empty()

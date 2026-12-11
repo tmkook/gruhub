@@ -7,8 +7,9 @@ import {
   orders,
 } from "#database/schema";
 import { verifySignature } from "#library/signature";
-import { APP_TIMEZONE } from "#library/timezone";
+import { APP_TIMEZONE, formatStatDate } from "#library/timezone";
 import { openCredential } from "../../modules/client/accounts";
+import { settingsService } from "../../services/settings.service";
 import {
   createDeviceFetch,
   isDeviceOnline,
@@ -42,6 +43,7 @@ type MatchedAccount = {
   device_id: number;
   account_id: number;
   cookie: string;
+  user_agent: string | null;
 };
 
 /**
@@ -60,7 +62,7 @@ type MatchedAccount = {
  *   "source": 8,
  *   "guide_source": "pc_official_website",
  *   "redirect_url": "https://www.douyin.com/pay?lang=zh-CN",
- *   "orderExpirySeconds": 900,
+ *   "orderExpirySeconds": 300,
  *   "timeoutMs": 20000,
  *   "user_agent": "",
  *   "extra": {},
@@ -78,14 +80,20 @@ export class DouyinAdapter implements GatewayAdapter {
     this.config = config as DouyinConfig;
   }
 
-  /** 验证抖音 Cookie 有效性并返回用户标识、昵称与余额（优先走对应设备 WSS 代理） */
+  private requireDeviceFetch(deviceId?: number) {
+    if (typeof deviceId !== "number" || !isDeviceOnline(deviceId)) {
+      throw new GatewayRejectedError("没有可用的在线核销设备");
+    }
+    return createDeviceFetch(deviceId);
+  }
+
+  /** 验证抖音 Cookie 有效性并返回用户标识、昵称与余额（必须走在线设备 WSS 代理） */
   async getUserInfo(grant: string) {
-    const deviceId = this.config.deviceId;
-    const fetchImpl =
-      typeof deviceId === "number" && isDeviceOnline(deviceId)
-        ? createDeviceFetch(deviceId)
-        : fetch;
-    const info = await fetchDouyinUserInfo(grant, this.config, fetchImpl);
+    const info = await fetchDouyinUserInfo(
+      grant,
+      this.config,
+      this.requireDeviceFetch(this.config.deviceId),
+    );
     if (!info) return null;
     return {
       externalId: info.externalId,
@@ -94,31 +102,46 @@ export class DouyinAdapter implements GatewayAdapter {
     };
   }
 
-  /** 直接向抖音发起建单请求（指定 deviceId 时通过该在线手机端 WSS 代理发出） */
+  /** 直接向抖音发起建单请求（必须通过在线设备 WSS 代理发出） */
   async createOrder(input: {
     amount: number;
     cookie: string;
     deviceId?: number;
+    userAgent?: string | null;
     signal?: AbortSignal;
   }) {
-    const fetchImpl =
-      input.deviceId !== undefined ? createDeviceFetch(input.deviceId) : fetch;
-    return createDouyinOrder(input, this.config, fetchImpl);
+    const orderExpirySeconds =
+      this.config.orderExpirySeconds ??
+      Math.max(1, await settingsService.getNumber("pool_code_expiry_minutes", 5)) *
+        60;
+    return createDouyinOrder(
+      input,
+      {
+        ...this.config,
+        orderExpirySeconds,
+        ...(input.userAgent ? { user_agent: input.userAgent } : {}),
+      },
+      this.requireDeviceFetch(input.deviceId),
+    );
   }
 
-  /** 直接向抖音发起查单请求（指定 deviceId 且在线时通过手机端 WSS 代理发出） */
+  /** 直接向抖音发起查单请求（必须通过在线设备 WSS 代理发出） */
   async queryResult(input: {
     orderId: string;
     cookie: string;
     deviceId?: number;
+    userAgent?: string | null;
     expectedAmount?: number;
     signal?: AbortSignal;
   }) {
-    const fetchImpl =
-      input.deviceId !== undefined && isDeviceOnline(input.deviceId)
-        ? createDeviceFetch(input.deviceId)
-        : fetch;
-    return queryDouyinOrder(input, this.config, fetchImpl);
+    return queryDouyinOrder(
+      input,
+      {
+        ...this.config,
+        ...(input.userAgent ? { user_agent: input.userAgent } : {}),
+      },
+      this.requireDeviceFetch(input.deviceId),
+    );
   }
 
   /** 批量预建单（由 upstream-batch.service 调用） */
@@ -134,6 +157,7 @@ export class DouyinAdapter implements GatewayAdapter {
       .select({
         id: client_device_accounts.id,
         cookie: client_device_accounts.cookie,
+        userAgent: client_device_accounts.user_agent,
       })
       .from(client_device_accounts)
       .where(
@@ -157,6 +181,7 @@ export class DouyinAdapter implements GatewayAdapter {
         amount: input.amount,
         cookie,
         deviceId: input.deviceId,
+        userAgent: account.userAgent,
         signal: input.signal,
       });
       return {
@@ -216,6 +241,7 @@ export class DouyinAdapter implements GatewayAdapter {
         amount: params.amount,
         cookie,
         deviceId: candidate.device_id,
+        userAgent: candidate.user_agent,
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
@@ -265,12 +291,14 @@ export class DouyinAdapter implements GatewayAdapter {
         codeId: agent_pay_codes.id,
         clientId: agent_pay_codes.client_id,
         deviceId: agent_pay_codes.device_id,
+        accountId: agent_pay_codes.account_id,
         payAmount: agent_pay_codes.pay_amount,
         payStatus: agent_pay_codes.pay_status,
         payParams: agent_pay_codes.pay_params,
         paidAt: agent_pay_codes.paid_at,
         gatewayNo: orders.gateway_no,
         cookie: client_device_accounts.cookie,
+        userAgent: client_device_accounts.user_agent,
       })
       .from(orders)
       .innerJoin(agent_pay_codes, eq(agent_pay_codes.order_id, orders.id))
@@ -318,6 +346,7 @@ export class DouyinAdapter implements GatewayAdapter {
       orderId: douyinOrderId,
       cookie,
       deviceId: record.deviceId,
+      userAgent: record.userAgent,
       expectedAmount: record.payAmount,
     });
 
@@ -342,6 +371,7 @@ export class DouyinAdapter implements GatewayAdapter {
           .returning({ id: agent_pay_codes.id, payAmount: agent_pay_codes.pay_amount });
 
         if (confirmed) {
+          const today = formatStatDate(new Date());
           await tx
             .update(clients)
             .set({
@@ -349,6 +379,14 @@ export class DouyinAdapter implements GatewayAdapter {
               updated_at: new Date(),
             })
             .where(eq(clients.id, record.clientId));
+          await tx
+            .update(client_device_accounts)
+            .set({
+              today_amount: sql`case when ${client_device_accounts.today_date} = ${today} then ${client_device_accounts.today_amount} + ${confirmed.payAmount} else ${confirmed.payAmount} end`,
+              today_date: today,
+              updated_at: new Date(),
+            })
+            .where(eq(client_device_accounts.id, record.accountId));
         }
       });
     } else {
@@ -485,7 +523,7 @@ async function pickCandidateAccount(
   amount: number,
 ): Promise<MatchedAccount | null> {
   const rows = await db.execute<MatchedAccount>(sql`
-    select c.id as client_id, d.id as device_id, a.id as account_id, a.cookie
+    select c.id as client_id, d.id as device_id, a.id as account_id, a.cookie, a.user_agent
     from clients c
     join client_devices d on d.client_id = c.id
     join client_device_accounts a on a.device_id = d.id

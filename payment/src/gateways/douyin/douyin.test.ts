@@ -37,7 +37,7 @@ describe("douyin gateway client", () => {
           status_code: 0,
           data: {
             user_info: [
-              { is_current_user: true, nick_name: "抖音测试号", avatar_url: "https://example.com/a.png" },
+              { is_current_user: true, short_id: 987654321, nick_name: "抖音测试号", avatar_url: "https://example.com/a.png" },
             ],
           },
         });
@@ -47,7 +47,7 @@ describe("douyin gateway client", () => {
 
     const info = await fetchDouyinUserInfo("sessionid=abc", {}, mockFetch);
     expect(info).toEqual({
-      externalId: "123456789",
+      externalId: "987654321",
       nickname: "抖音测试号",
       balance: 520,
       avatar: "https://example.com/a.png",

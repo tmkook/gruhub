@@ -1,13 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 import { client } from "#database";
-import { env, upstreamNotifyKey } from "#env";
+import { env } from "#env";
 import { buildSignString, hmacSha256Hex } from "#library/signature";
 import { mockOutcome } from "../gateways/mock";
 import { expiryService } from "../services/expiry.service";
 import { notifyService } from "../services/notify.service";
 import { settlementService } from "../services/settlement.service";
 import { statsService } from "../services/stats.service";
-import { retryUpstreamNotifications } from "../services/upstream-notify.service";
 
 const database = new URL(env.DATABASE_URL);
 const base = new URL(env.APP_URL);
@@ -35,8 +34,6 @@ const [gateway] =
   await client`select id from gateways where name='演示代收网关 A' and adapter_uri='mock'`;
 if (!appRow || !gateway) throw new Error("请先初始化模拟数据库");
 const application = appRow;
-const notifyKey = upstreamNotifyKey(gateway.id);
-if (!notifyKey) throw new Error("请配置模拟网关通知密钥");
 const receiver = Bun.serve({
   hostname: "127.0.0.1",
   port: Number(process.env.SIM_RECEIVER_PORT ?? 3421),
@@ -60,18 +57,6 @@ const receiver = Bun.serve({
           ].join("\n"),
         );
         received = req.headers.get("x-notify-signature");
-      } else if (path === "/upstream") {
-        expected = hmacSha256Hex(
-          notifyKey,
-          [
-            "POST",
-            path,
-            req.headers.get("x-timestamp"),
-            req.headers.get("x-nonce"),
-            raw,
-          ].join("\n"),
-        );
-        received = req.headers.get("x-signature");
       } else return new Response(null, { status: 404 });
       if (
         !received ||
@@ -172,7 +157,7 @@ async function maintainDevice() {
       ready: true,
     });
   }
-  state = await rpc("heartbeat", { ping_ms: 1 });
+  state = await rpc("heartbeat", {});
   // After initialization the operator can pause or revoke this account in the GUI.
   if (!state?.accounts.length) {
     state = await rpc("account.authorize", { grant });
@@ -274,7 +259,6 @@ loop(4, "渠道回调", async () => {
 });
 loop(10, "通知重试", async () => {
   await notifyService.retryPending(50);
-  await retryUpstreamNotifications(50);
 });
 loop(30, "批量结算与统计", async () => {
   await expiryService.expireOverdue();

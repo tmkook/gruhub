@@ -77,7 +77,10 @@ export const client_device_accounts = pgTable(
     nickname: text("nickname").notNull(),
     avatar: text("avatar"),
     balance: integer("balance").notNull().default(0),
+    today_amount: integer("today_amount").notNull().default(0),
+    today_date: integer("today_date"),
     cookie: text("cookie"),
+    user_agent: text("user_agent"),
     extra: jsonb("extra"),
     priority: integer("priority").notNull().default(0),
     ready_status: boolean("ready_status").notNull().default(false),
@@ -115,12 +118,6 @@ export const agent_pay_codes = pgTable(
     pay_expires: time("pay_expires").notNull(),
     pay_status: integer("pay_status").notNull().default(0),
     paid_at: time("paid_at"),
-    notify_status: varchar("notify_status", { length: 24 })
-      .notNull()
-      .default("pending"),
-    notify_count: integer("notify_count").notNull().default(0),
-    notified_at: time("notified_at"),
-    next_notify_at: time("next_notify_at"),
   },
   (t) => [
     index().on(t.client_id, t.paid_at),

@@ -2,14 +2,25 @@ name: Build Client (APK, EXE & macOS)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'client/**'
-      - '.github/workflows/build-client.yml'
+    inputs:
+      platform:
+        description: '选择要打包的平台'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - android
+          - windows
+          - macos
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-android-arm64:
+    if: inputs.platform == 'all' || inputs.platform == 'android'
     name: Android APK (arm64-v8a)
     runs-on: ubuntu-latest
     defaults:
@@ -71,6 +82,7 @@ jobs:
           if-no-files-found: error
 
   build-windows-x64:
+    if: inputs.platform == 'all' || inputs.platform == 'windows'
     name: Windows EXE (x64)
     runs-on: windows-latest
     defaults:
@@ -150,6 +162,7 @@ jobs:
           if-no-files-found: error
 
   build-macos-arm64:
+    if: inputs.platform == 'all' || inputs.platform == 'macos'
     name: macOS App (arm64)
     runs-on: macos-latest
     defaults:

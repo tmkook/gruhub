@@ -33,9 +33,10 @@ export function openCredential(value: string) {
     decipher.final(),
   ]).toString();
 }
-function verifier(channel: Channel, deviceId: number) {
+function verifier(channel: Channel, deviceId: number, userAgent?: string | null) {
   const adapter = loadAdapter(channel.adapter_uri, {
     ...channel.adapter_config,
+    ...(userAgent ? { user_agent: userAgent } : {}),
     deviceId,
   });
   if (!adapter.getUserInfo) throw new ClientError("当前网关尚未接入账号授权");
@@ -46,8 +47,10 @@ export async function authorize(
   channel: Channel,
   grant: string,
   accountId?: number,
+  userAgent?: string,
 ) {
-  const info = await verifier(channel, owner.deviceId)(grant);
+  const ua = userAgent?.trim() || null;
+  const info = await verifier(channel, owner.deviceId, ua)(grant);
   if (!info) throw new ClientError("授权无效，请重新获取");
   if (accountId) {
     const existing =
@@ -57,26 +60,26 @@ export async function authorize(
   }
   const encrypted = seal(grant);
   const rows = await client`insert into client_device_accounts as a
-    (gateway_id,client_id,device_id,external_id,nickname,balance,cookie,login_status,last_check_at)
-    select g.id,c.id,d.id,${info.externalId},${info.nickname},${info.balance},${encrypted},true,now()
+    (gateway_id,client_id,device_id,external_id,nickname,balance,cookie,user_agent,login_status,last_check_at)
+    select g.id,c.id,d.id,${info.externalId},${info.nickname},${info.balance},${encrypted},${ua},true,now()
     from clients c join gateways g on g.id=c.gateway_id join client_devices d on d.client_id=c.id
     where c.id=${owner.clientId} and d.id=${owner.deviceId} and g.id=${owner.gatewayId}
       and c.enabled and d.enabled and g.enabled and c.deleted_at is null and d.deleted_at is null and g.deleted_at is null
     for share of c,d,g
     on conflict(gateway_id,external_id) do update set nickname=excluded.nickname,balance=excluded.balance,
-      cookie=excluded.cookie,login_status=true,last_check_at=now(),updated_at=now()
+      cookie=excluded.cookie,user_agent=coalesce(excluded.user_agent,a.user_agent),login_status=true,last_check_at=now(),updated_at=now()
     where a.device_id=excluded.device_id and a.client_id=excluded.client_id and a.deleted_at is null and a.enabled
     returning id`;
   if (!rows.length) throw new ClientError("该账号无法在当前设备授权");
 }
 export async function checkAccounts(owner: Owner, channel: Channel) {
   const accounts =
-    await client`select id,cookie,external_id from client_device_accounts where device_id=${owner.deviceId}
+    await client`select id,cookie,external_id,user_agent from client_device_accounts where device_id=${owner.deviceId}
     and enabled and login_status and cookie is not null and deleted_at is null
     and (last_check_at is null or last_check_at <= now()-interval '30 minutes')`;
   if (!accounts.length) return;
-  const verify = verifier(channel, owner.deviceId);
   for (const account of accounts) {
+    const verify = verifier(channel, owner.deviceId, account.user_agent);
     let info;
     try {
       info = await verify(openCredential(account.cookie));
