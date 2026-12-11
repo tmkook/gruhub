@@ -44,6 +44,8 @@ export function OrderDetailPage(props: {
   const canClose = canOperate && ["pending", "processing", "returned"].includes(order.pay_status);
   const canRetry = canOperate && order.pay_status === "returned";
 
+  const merchantName = (order as Order & { merchant_name?: string | null }).merchant_name;
+
   return (
     <>
       {props.error ? <ErrorAlert message={props.error} /> : null}
@@ -71,7 +73,18 @@ export function OrderDetailPage(props: {
 
         <section>
           <dl class="grid grid-cols-2 gap-4 md:grid-cols-4">
-            <Field label="商户">{`#${order.merchant_id}`}</Field>
+            <Field label="商户">
+              {props.merchantView ? (
+                merchantName || "-"
+              ) : (
+                <a
+                  class="text-primary hover:underline"
+                  href={`/admin/merchants/${order.merchant_id}`}
+                >
+                  {merchantName || "-"}
+                </a>
+              )}
+            </Field>
             <Field label="应用">{order.app_id ?? "-"}</Field>
             <Field label="商户单号">{order.merchant_no}</Field>
             <Field label="上游单号">{order.gateway_no ?? "-"}</Field>

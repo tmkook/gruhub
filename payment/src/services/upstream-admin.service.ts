@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "#database";
-import { APP_TIMEZONE, formatStatDate } from "#library/timezone";
+import { formatStatDate, sqlTodayStart, yesterdayStatDate } from "#library/timezone";
 import {
   clients,
   client_devices,
@@ -106,22 +106,26 @@ export async function listUpstream(
   }
   const filter = sql.join(where, sql` and `);
   const today = formatStatDate(new Date());
+  const yesterday = yesterdayStatDate();
   const stats =
     kind === "pool"
       ? sql.empty()
-      : kind === "accounts"
-        ? sql`, (case when r.today_date=${today} then r.today_amount else 0 end) as today, totals.lifetime`
-        : sql`, totals.today, totals.lifetime`;
+      : kind === "clients"
+        ? sql`, (case when r.stat_date=${today} then r.today_amount else 0 end) as today,
+            (case when r.stat_date=${today} then r.yesterday_amount when r.stat_date=${yesterday} then r.today_amount else 0 end) as yesterday`
+        : kind === "accounts"
+          ? sql`, (case when r.today_date=${today} then r.today_amount else 0 end) as today, totals.lifetime`
+          : sql`, totals.today, totals.lifetime`;
   const join =
-    kind === "pool"
+    kind === "pool" || kind === "clients"
       ? sql.empty()
       : sql`left join lateral (
-    select coalesce(sum(p.pay_amount),0) lifetime, coalesce(sum(p.pay_amount) filter (
-      where p.paid_at >= (date_trunc('day',now() at time zone ${APP_TIMEZONE}) at time zone ${APP_TIMEZONE})),0) today
+    select coalesce(sum(p.pay_amount),0) lifetime,
+      coalesce(sum(p.pay_amount) filter (where p.paid_at >= ${sqlTodayStart()}),0) today
     from agent_pay_codes p where ${owner[kind]} and p.pay_status=1) totals on true`;
   const sort = query.sort === "oldest" ? sql`r.id asc` : sql`r.id desc`;
   const [items, count] = await Promise.all([
-    db.execute<AdminRow>(sql`select r.id,r.enabled,g.name gateway,g.currency,${fields[kind]} ${stats}
+    db.execute<AdminRow>(sql`select r.id,r.enabled,r.created_at,r.updated_at,g.name gateway,g.currency,${fields[kind]} ${stats}
       from ${table} r join gateways g on g.id=r.gateway_id ${relJoins[kind]} ${join}
       where ${filter} order by ${sort} limit ${limit} offset ${(page - 1) * limit}`),
     db.execute<{ n: number }>(

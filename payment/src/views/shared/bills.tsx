@@ -114,7 +114,6 @@ export function BillsPage(props: {
           <table class="table data-table" data-column-scope="bills">
             <thead>
               <tr>
-                <th>时间</th>
                 <th>平台单号 / 商户单号</th>
                 <th>币种</th>
                 {!props.merchantView && <th data-column="merchant">商户</th>}
@@ -123,6 +122,7 @@ export function BillsPage(props: {
                 <th data-column="balance" class="text-right">变动前</th>
                 <th data-column="balance" class="text-right">变动后</th>
                 <th>备注</th>
+                <th>创建时间 / 更新时间</th>
               </tr>
             </thead>
             <tbody>
@@ -131,16 +131,15 @@ export function BillsPage(props: {
               ) : (
                 props.result.items.map((row) => (
                   <tr>
-                    <td class="text-xs text-muted-foreground">
-                      {fmtTime(row.created_at)}
-                    </td>
                     <td><div>{row.order_no ?? "—"}</div><small>{row.merchant_no ?? "—"}</small></td>
                     <td>{row.currency}</td>
                     {!props.merchantView && <td data-column="merchant">
-                      {row.merchant_name ?? "-"}
-                      <span class="ms-1 text-xs text-muted-foreground">
-                        {row.merchant_id}
-                      </span>
+                      <a
+                        class="font-medium text-primary hover:underline"
+                        href={`/admin/merchants/${row.merchant_id}`}
+                      >
+                        {row.merchant_name ?? "-"}
+                      </a>
                     </td>}
                     <td data-column="event">
                       <span class="badge" data-variant="outline">
@@ -160,6 +159,10 @@ export function BillsPage(props: {
                       {fmtAmount(row.balance_after)}
                     </td>
                     <td class="text-xs text-muted-foreground">{row.remark || "-"}</td>
+                    <td class="text-xs text-muted-foreground">
+                      <div>{fmtTime(row.created_at)}</div>
+                      <small>{fmtTime(row.updated_at)}</small>
+                    </td>
                   </tr>
                 ))
               )}

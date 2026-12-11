@@ -35,6 +35,7 @@ export interface ProductRow {
   remark: string | null;
   enabled: boolean;
   created_at: Date;
+  updated_at: Date;
   channel_count: number;
   channels: ProductChannelBinding[];
 }
@@ -60,6 +61,7 @@ export interface ChannelRow {
   remark: string | null;
   enabled: boolean;
   created_at: Date;
+  updated_at: Date;
   gateway_count: number;
   gateways: ChannelGatewayBinding[];
 }
@@ -152,6 +154,7 @@ export const catalogService = {
         remark: products.remark,
         enabled: products.enabled,
         created_at: products.created_at,
+        updated_at: products.updated_at,
         channel_count: sql<number>`(
           select count(*) from ${product_channels} pc
           where pc.main_channel_id = ${products.id} and pc.deleted_at is null
@@ -344,6 +347,7 @@ export const catalogService = {
         remark: channels.remark,
         enabled: channels.enabled,
         created_at: channels.created_at,
+        updated_at: channels.updated_at,
         gateway_count: sql<number>`(
           select count(*) from ${channel_gateways} cg
           where cg.sub_channel_id = ${channels.id} and cg.deleted_at is null

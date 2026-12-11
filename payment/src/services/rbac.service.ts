@@ -23,6 +23,7 @@ export interface RoleRow {
   builtin: boolean;
   enabled: boolean;
   created_at: Date;
+  updated_at: Date;
   user_count: number;
 }
 
@@ -35,6 +36,7 @@ export interface PermissionRow {
   builtin: boolean;
   enabled: boolean;
   created_at: Date;
+  updated_at: Date;
 }
 
 export interface RbacListFilter {
@@ -125,6 +127,7 @@ export const rbacService = {
         builtin: roles.builtin,
         enabled: roles.enabled,
         created_at: roles.created_at,
+        updated_at: roles.updated_at,
         user_count: sql<number>`count(${user.id})`,
       })
       .from(roles)

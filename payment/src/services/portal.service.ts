@@ -94,6 +94,7 @@ export interface MerchantListRow {
   legal_license_photo: string | null;
   enabled: boolean;
   created_at: Date;
+  updated_at: Date;
 }
 
 export interface MerchantListResult {
@@ -209,6 +210,7 @@ export const portalService = {
           legal_license_photo: merchants.legal_license_photo,
           enabled: merchants.enabled,
           created_at: merchants.created_at,
+          updated_at: merchants.updated_at,
         })
         .from(merchants)
         .where(where)
@@ -325,8 +327,12 @@ export const portalService = {
       conditions.push(eq(orders.merchant_id, merchantId));
     }
     const [order] = await db
-      .select()
+      .select({
+        ...getTableColumns(orders),
+        merchant_name: merchants.short_name,
+      })
       .from(orders)
+      .leftJoin(merchants, eq(merchants.id, orders.merchant_id))
       .where(and(...conditions))
       .limit(1);
     if (!order) return null;
@@ -482,8 +488,19 @@ export const portalService = {
     const [countRow, items] = await Promise.all([
       db.select({ total: sql<number>`count(*)` }).from(orders).where(where),
       db
-        .select()
+        .select({
+          ...getTableColumns(orders),
+          product_code: products.code,
+          product_name: products.name,
+          channel_name: channels.name,
+          gateway_name: gateways.name,
+          merchant_name: merchants.short_name,
+        })
         .from(orders)
+        .leftJoin(products, eq(products.id, orders.product_id))
+        .leftJoin(channels, eq(channels.id, orders.channel_id))
+        .leftJoin(gateways, eq(gateways.id, orders.gateway_id))
+        .leftJoin(merchants, eq(merchants.id, orders.merchant_id))
         .where(where)
         .orderBy(desc(orders.settlement_at), desc(orders.id))
         .limit(query.limit)
@@ -545,6 +562,7 @@ export const portalService = {
           result: order_request_logs.result,
           error: order_request_logs.error,
           created_at: order_request_logs.created_at,
+          updated_at: order_request_logs.updated_at,
           merchant_id: orders.merchant_id,
           direction: orders.direction,
         })

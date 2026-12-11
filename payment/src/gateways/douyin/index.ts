@@ -7,7 +7,7 @@ import {
   orders,
 } from "#database/schema";
 import { verifySignature } from "#library/signature";
-import { APP_TIMEZONE, formatStatDate } from "#library/timezone";
+import { APP_TIMEZONE, formatStatDate, yesterdayStatDate } from "#library/timezone";
 import { openCredential } from "../../modules/client/accounts";
 import { settingsService } from "../../services/settings.service";
 import {
@@ -372,10 +372,14 @@ export class DouyinAdapter implements GatewayAdapter {
 
         if (confirmed) {
           const today = formatStatDate(new Date());
+          const yesterday = yesterdayStatDate();
           await tx
             .update(clients)
             .set({
               balance: sql`${clients.balance} - ${confirmed.payAmount}`,
+              yesterday_amount: sql`case when ${clients.stat_date} = ${today} then ${clients.yesterday_amount} when ${clients.stat_date} = ${yesterday} then ${clients.today_amount} else 0 end`,
+              today_amount: sql`case when ${clients.stat_date} = ${today} then ${clients.today_amount} + ${confirmed.payAmount} else ${confirmed.payAmount} end`,
+              stat_date: today,
               updated_at: new Date(),
             })
             .where(eq(clients.id, record.clientId));

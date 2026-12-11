@@ -152,7 +152,7 @@ export function AppsPage(props: {
                 <th data-column="notify">回调地址</th>
                 <th>IP 白名单</th>
                 <th data-column="status">状态</th>
-                <th>创建时间</th>
+                <th>创建时间 / 更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
@@ -169,10 +169,12 @@ export function AppsPage(props: {
                       {app.app_id}
                     </td>
                     <td data-column="merchant">
-                      {app.merchant_name ?? "-"}
-                      <span class="ms-1 text-xs text-muted-foreground">
-                        {app.merchant_id}
-                      </span>
+                      <a
+                        class="font-medium text-primary hover:underline"
+                        href={`/admin/merchants/${app.merchant_id}`}
+                      >
+                        {app.merchant_name ?? "-"}
+                      </a>
                     </td>
                     <td class="font-medium">{app.app_name}</td>
                     <td data-column="notify" class="max-w-64 truncate text-xs text-muted-foreground">
@@ -194,7 +196,8 @@ export function AppsPage(props: {
                       </span>
                     </td>
                     <td class="text-xs text-muted-foreground">
-                      {fmtTime(app.created_at)}
+                      <div>{fmtTime(app.created_at)}</div>
+                      <small>{fmtTime(app.updated_at)}</small>
                     </td>
                     <td class="text-right">
                       {props.canWrite ? (

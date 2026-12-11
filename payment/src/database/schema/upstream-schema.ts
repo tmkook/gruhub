@@ -38,6 +38,9 @@ export const clients = pgTable(
     min_amount: integer("min_amount").notNull().default(0),
     max_amount: integer("max_amount").notNull().default(0),
     daily_limit: integer("daily_limit").notNull().default(0),
+    today_amount: integer("today_amount").notNull().default(0),
+    yesterday_amount: integer("yesterday_amount").notNull().default(0),
+    stat_date: integer("stat_date"),
   },
   (t) => [unique().on(t.gateway_id, t.id)],
 );

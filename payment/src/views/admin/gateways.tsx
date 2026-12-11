@@ -165,7 +165,7 @@ export function GatewaysPage(props: {
                 <th data-column="adapter">适配器 / 支付方式</th>
                 <th data-column="fee" class="text-right">成本费率 / 固定费用</th>
                 <th data-column="status">状态</th>
-                <th>更新时间</th>
+                <th>创建时间 / 更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
@@ -206,7 +206,10 @@ export function GatewaysPage(props: {
                         {row.enabled ? "启用" : "停用"}
                       </span>
                     </td>
-                    <td class="text-xs">{fmtTime(row.updated_at)}</td>
+                    <td class="text-xs text-muted-foreground">
+                      <div>{fmtTime(row.created_at)}</div>
+                      <small>{fmtTime(row.updated_at)}</small>
+                    </td>
                     <td class="text-right">
                       {props.canWrite ? (
                         <RowActions

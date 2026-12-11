@@ -118,7 +118,7 @@ export function AccountsPage(props: {
                 <th>昵称</th>
                 <th data-column="role">角色</th>
                 <th data-column="status">状态</th>
-                <th data-column="created_at">创建时间</th>
+                <th data-column="created_at">创建时间 / 更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
@@ -164,7 +164,8 @@ export function AccountsPage(props: {
                       </span>
                     </td>
                     <td data-column="created_at" class="text-xs text-muted-foreground">
-                      {fmtTime(account.created_at)}
+                      <div>{fmtTime(account.created_at)}</div>
+                      <small>{fmtTime(account.updated_at)}</small>
                     </td>
                     <td class="text-right">
                       {props.canWrite ? (

@@ -92,10 +92,12 @@ export function StatsPage(props: {
               props.rows.map((row) => (
                 <tr>
                   <td>
-                    {row.merchant_name ?? "-"}
-                    <span class="ms-1 text-xs text-muted-foreground">
-                      {row.merchant_id}
-                    </span>
+                    <a
+                      class="font-medium text-primary hover:underline"
+                      href={`/admin/merchants/${row.merchant_id}`}
+                    >
+                      {row.merchant_name ?? "-"}
+                    </a>
                   </td>
                   <td>
                     <DirectionTag direction={row.direction} />

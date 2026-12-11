@@ -28,6 +28,7 @@ export interface CallbackLogRow {
   result: string;
   error: string | null;
   created_at: Date;
+  updated_at?: Date;
   merchant_id: number | null;
   direction: string | null;
 }
@@ -136,10 +137,12 @@ export function CallbacksPage(props: {
             <ColumnFilter
               id="callbacks"
               columns={[
-                { key: "order", label: "订单" },
-                { key: "type", label: "类型" },
+                { key: "order", label: "平台单号 / 商户单号" },
+                { key: "type", label: "类型 / 方向" },
                 { key: "result", label: "结果" },
-                { key: "time", label: "时间" },
+                { key: "http", label: "HTTP / 耗时" },
+                { key: "error", label: "错误" },
+                { key: "time", label: "创建时间 / 更新时间" },
               ]}
             />
           }
@@ -149,59 +152,55 @@ export function CallbacksPage(props: {
           <table class="table data-table" data-column-scope="callbacks">
             <thead>
               <tr>
-                <th data-column="time">时间</th>
                 <th data-column="order">平台单号 / 商户单号</th>
-                {!props.merchantView && <th>商户</th>}
-                <th>方向</th>
-                <th data-column="type">类型</th>
+                <th data-column="type">类型 / 方向</th>
                 <th data-column="result">结果</th>
-                <th class="text-right">HTTP</th>
-                <th class="text-right">耗时(ms)</th>
-                <th>错误</th>
+                <th data-column="http" class="text-right">HTTP / 耗时</th>
+                <th data-column="error">错误</th>
+                <th data-column="time">创建时间 / 更新时间</th>
                 {props.canRetry && <th class="text-right">操作</th>}
               </tr>
             </thead>
             <tbody>
               {props.result.items.length === 0 ? (
-                <EmptyRow colSpan={8 + Number(!props.merchantView) + Number(Boolean(props.canRetry))} text="暂无回调/通知日志" />
+                <EmptyRow colSpan={6 + Number(Boolean(props.canRetry))} text="暂无回调/通知日志" />
               ) : (
                 props.result.items.map((log) => (
                   <tr>
-                    <td data-column="time" class="text-xs text-muted-foreground">
-                      {fmtTime(log.created_at)}
-                    </td>
                     <td data-column="order" class="font-mono text-xs">
                       <a
-                        class="text-primary hover:underline"
+                        class="font-medium text-primary hover:underline"
                         href={`${prefix}/orders/${log.order_id}`}
                       >
                         {log.order_no}
-                      </a><div>{log.merchant_no ?? "—"}</div>
-                    </td>
-                    {!props.merchantView && <td>{log.merchant_id ?? "-"}</td>}
-                    <td>
-                      {log.direction ? (
-                        <DirectionTag direction={log.direction} />
-                      ) : (
-                        "-"
-                      )}
+                      </a>
+                      <div class="text-muted-foreground">{log.merchant_no ?? "—"}</div>
                     </td>
                     <td data-column="type">
                       <span class="badge" data-variant="outline">
                         {LOG_TYPE_LABEL[log.log_type] ?? log.log_type}
                       </span>
+                      <div class="mt-1">
+                        {log.direction ? (
+                          <DirectionTag direction={log.direction} />
+                        ) : (
+                          <span class="text-xs text-muted-foreground">—</span>
+                        )}
+                      </div>
                     </td>
                     <td data-column="result">
                       <StatusBadge status={log.result} kind="log" />
                     </td>
-                    <td class="text-right tabular-nums">
-                      {log.response_code ?? "-"}
+                    <td data-column="http" class="text-right tabular-nums">
+                      <div>{log.response_code ?? "—"}</div>
+                      <small>{log.duration_ms != null ? `${log.duration_ms} ms` : "—"}</small>
                     </td>
-                    <td class="text-right tabular-nums">
-                      {log.duration_ms ?? "-"}
+                    <td data-column="error" class="max-w-56 truncate text-xs text-red-600" title={log.error ?? ""}>
+                      {log.error ?? "—"}
                     </td>
-                    <td class="max-w-56 truncate text-xs text-red-600" title={log.error ?? ""}>
-                      {log.error ?? "-"}
+                    <td data-column="time" class="text-xs text-muted-foreground">
+                      <div>{fmtTime(log.created_at)}</div>
+                      <small>{fmtTime(log.updated_at ?? log.created_at)}</small>
                     </td>
                     {props.canRetry && <td class="text-right">
                       {

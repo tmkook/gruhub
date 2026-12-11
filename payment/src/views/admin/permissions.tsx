@@ -120,7 +120,7 @@ export function PermissionsPage(props: {
                 <th data-column="group">分组</th>
                 <th>说明</th>
                 <th data-column="status">状态</th>
-                <th>创建时间</th>
+                <th>创建时间 / 更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
@@ -166,7 +166,8 @@ export function PermissionsPage(props: {
                       </span>
                     </td>
                     <td class="text-xs text-muted-foreground">
-                      {fmtTime(permission.created_at)}
+                      <div>{fmtTime(permission.created_at)}</div>
+                      <small>{fmtTime(permission.updated_at)}</small>
                     </td>
                     <td class="text-right">
                       {props.canWrite ? (

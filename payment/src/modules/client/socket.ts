@@ -75,12 +75,11 @@ export function disconnectClients(kind: "clients" | "devices", id: number) {
   }
 }
 async function snapshot(s: Session) {
+  const today = formatStatDate(new Date());
   const [summary] =
     await client`select c.nickname,c.balance,c.currency,g.adapter_config->>'authorizationUrl' as authorization_url,d.device_name,d.ready_status,
-    coalesce((select sum(pay_amount) from agent_pay_codes where client_id=c.id and pay_status=1 and
-    paid_at >= (date_trunc('day', now() at time zone ${APP_TIMEZONE}) at time zone ${APP_TIMEZONE})),0)::text as today
+    (case when c.stat_date=${today} then c.today_amount else 0 end)::text as today
     from clients c join gateways g on g.id=c.gateway_id join client_devices d on d.client_id=c.id where c.id=${s.clientId} and d.id=${s.deviceId}`;
-  const today = formatStatDate(new Date());
   const accounts =
     await client`select id,nickname,external_id,balance,ready_status,enabled,login_status,
     (case when today_date=${today} then today_amount else 0 end)::text as today

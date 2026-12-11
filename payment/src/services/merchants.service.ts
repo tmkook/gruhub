@@ -63,6 +63,7 @@ export interface AppRow {
   remark: string | null;
   enabled: boolean;
   created_at: Date;
+  updated_at: Date;
 }
 
 export const merchantsService = {
@@ -292,6 +293,7 @@ export const merchantsService = {
         remark: merchant_apps.remark,
         enabled: merchant_apps.enabled,
         created_at: merchant_apps.created_at,
+        updated_at: merchant_apps.updated_at,
       })
       .from(merchant_apps)
       .leftJoin(merchants, eq(merchants.id, merchant_apps.merchant_id))

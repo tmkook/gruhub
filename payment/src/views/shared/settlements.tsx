@@ -1,5 +1,6 @@
-import type { Order } from "#database/schema";
 import type { OrderListResult } from "../../services/portal.service";
+
+type OrderRow = OrderListResult["items"][number];
 import {
   DirectionTag,
   StatusBadge,
@@ -131,10 +132,13 @@ export function SettlementsPage(props: {
             <ColumnFilter
               id="settlements"
               columns={[
-                ...(props.merchantView ? [] : [{ key: "merchant", label: "商户" }]),
-                { key: "amount", label: "金额" },
-                { key: "settlement", label: "结算" },
+                { key: "order_no", label: "平台单号 / 商户单号" },
+                ...(props.merchantView ? [] : [{ key: "merchant", label: "商户 / 主通道" }]),
+                { key: "direction", label: "订单方向 / 支付方式" },
+                { key: "amount", label: "订单金额 / 结算金额" },
+                { key: "status", label: "支付状态 / 结算状态" },
                 { key: "time", label: "结算时间" },
+                { key: "created_updated_at", label: "创建时间 / 更新时间" },
               ]}
             />
           }
@@ -144,59 +148,71 @@ export function SettlementsPage(props: {
           <table class="table data-table" data-column-scope="settlements">
             <thead>
               <tr>
-                <th>平台单号 / 商户单号</th>
-                {!props.merchantView && <th data-column="merchant">商户</th>}
-                <th>方向</th>
-                <th data-column="amount" class="text-right">订单金额</th>
-                <th class="text-right">结算金额</th>
-                <th>支付状态</th>
-                <th data-column="settlement">结算状态</th>
-                <th data-column="time">结算 / 创建时间</th>
+                <th data-column="order_no">平台单号 / 商户单号</th>
+                {!props.merchantView && <th data-column="merchant">商户 / 主通道</th>}
+                <th data-column="direction">订单方向 / 支付方式</th>
+                <th data-column="amount" class="text-right">订单金额 / 结算金额</th>
+                <th data-column="status">支付状态 / 结算状态</th>
+                <th data-column="time">结算时间</th>
+                <th data-column="created_updated_at">创建时间 / 更新时间</th>
               </tr>
             </thead>
             <tbody>
               {props.result.items.length === 0 ? (
-                <EmptyRow colSpan={props.merchantView ? 7 : 8} text="暂无结算订单" />
+                <EmptyRow colSpan={props.merchantView ? 6 : 7} text="暂无结算订单" />
               ) : (
-                props.result.items.map((order: Order) => (
+                props.result.items.map((order: OrderRow) => (
                   <tr>
-                    <td class="font-mono text-xs">
+                    <td data-column="order_no" class="font-mono text-xs">
                       <a
                         class="font-medium text-primary hover:underline"
                         href={`${prefix}/orders/${order.id}`}
                       >
                         {order.order_no}
                       </a>
-                      <div>{order.merchant_no}</div>
+                      <div class="text-muted-foreground">{order.merchant_no}</div>
                     </td>
-                    {!props.merchantView && <td data-column="merchant">
-                      {order.merchant_id}
-                    </td>}
-                    <td>
+                    {!props.merchantView && (
+                      <td data-column="merchant">
+                        <a
+                          class="font-medium text-primary hover:underline"
+                          href={`/admin/merchants/${order.merchant_id}`}
+                        >
+                          {order.merchant_name || `#${order.merchant_id}`}
+                        </a>
+                        <small>{order.product_name ?? "—"}</small>
+                      </td>
+                    )}
+                    <td data-column="direction">
                       <DirectionTag direction={order.direction} />
+                      <div>{order.pay_type}</div>
                     </td>
                     <td data-column="amount" class="text-right tabular-nums">
-                      {fmtAmount(order.amount)} {order.currency}
+                      <div>{fmtAmount(order.amount)} {order.currency}</div>
+                      <small class="font-medium text-foreground">
+                        {fmtAmount(order.settlement_amount)} {order.currency}
+                      </small>
                     </td>
-                    <td class="text-right tabular-nums font-medium">
-                      {fmtAmount(order.settlement_amount)}
-                    </td>
-                    <td>
+                    <td data-column="status">
                       <StatusBadge status={order.pay_status} />
-                    </td>
-                    <td data-column="settlement">
-                      <StatusBadge
-                        status={order.settlement_status}
-                        kind="settlement"
-                      />
-                      {props.canRetry && order.pay_status === "paid" && order.settlement_status === "failed" &&
-                        <form method="post" action={`/admin/settlements/${order.id}/retry`}>
-                          <button type="submit" class="btn" data-size="sm">重试结算</button>
-                        </form>}
-
+                      <div class="mt-1 flex items-center gap-2">
+                        <StatusBadge
+                          status={order.settlement_status}
+                          kind="settlement"
+                        />
+                        {props.canRetry && order.pay_status === "paid" && order.settlement_status === "failed" && (
+                          <form method="post" action={`/admin/settlements/${order.id}/retry`}>
+                            <button type="submit" class="btn" data-size="sm">重试结算</button>
+                          </form>
+                        )}
+                      </div>
                     </td>
                     <td data-column="time" class="text-xs text-muted-foreground">
-                      <div>{fmtTime(order.settlement_at)}</div><small>{fmtTime(order.created_at)}</small>
+                      {fmtTime(order.settlement_at)}
+                    </td>
+                    <td data-column="created_updated_at" class="text-xs text-muted-foreground">
+                      <div>{fmtTime(order.created_at)}</div>
+                      <small>{fmtTime(order.updated_at)}</small>
                     </td>
                   </tr>
                 ))

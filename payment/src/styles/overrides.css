@@ -109,7 +109,7 @@
   }
 
   main .table thead th {
-    @apply h-11 bg-muted/40 px-4 text-xs font-medium tracking-wide text-muted-foreground;
+    @apply h-11 bg-muted/40 px-4 font-medium tracking-wide text-muted-foreground;
   }
 
   main .table tbody td {
@@ -135,6 +135,26 @@
   .form-grid {
     @apply grid grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-2;
   }
+}
+
+/* 表格字号统一：放在级联层之外，确保覆盖 Tailwind @layer utilities 中的 .text-xs */
+main .table thead th {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  white-space: nowrap;
+}
+
+main .table tbody td,
+main .table tbody td .text-xs,
+main .table tbody td.text-xs,
+main .table tbody td small {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+main .table tbody td small {
+  display: block;
+  color: var(--muted-foreground);
 }
 
 /* 暗色模式：兼容视图中使用的固定状态色。

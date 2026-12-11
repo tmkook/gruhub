@@ -18,6 +18,7 @@ export interface StaffAccountRow {
   role: string | null;
   enabled: boolean;
   created_at: Date;
+  updated_at: Date;
 }
 
 export const accountsService = {
@@ -36,6 +37,7 @@ export const accountsService = {
         role: user.role,
         enabled: user.enabled,
         created_at: user.createdAt,
+        updated_at: user.updatedAt,
       })
       .from(user)
       .where(and(...conditions))

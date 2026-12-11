@@ -101,7 +101,7 @@ export function SettingsPage(props: {
                 <th data-column="value">配置值</th>
                 <th>备注</th>
                 <th data-column="status">状态</th>
-                <th>更新时间</th>
+                <th>创建时间 / 更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
@@ -137,7 +137,8 @@ export function SettingsPage(props: {
                       </span>
                     </td>
                     <td class="text-xs text-muted-foreground">
-                      {fmtTime(setting.updated_at)}
+                      <div>{fmtTime(setting.created_at)}</div>
+                      <small>{fmtTime(setting.updated_at)}</small>
                     </td>
                     <td class="text-right">
                       {props.canWrite ? (

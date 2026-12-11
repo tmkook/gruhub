@@ -262,16 +262,15 @@ export function OrdersView(props: {
     : basePath;
   const columnOptions = [
     { key: "order_no", label: "平台单号 / 商户单号" },
-    { key: "merchant", label: props.showMerchant ? "商户 / 应用 ID" : "应用 ID" },
-    { key: "product", label: "主通道 / 编码" },
-    ...(props.showMerchant ? [{ key: "route", label: "子通道 / 网关" }, { key: "upstream", label: "上游单号 / 请求号" }] : []),
-    { key: "direction", label: "方向 / 支付方式" },
-    { key: "amount", label: "订单金额 / 手续费" },
-    { key: "status", label: "支付 / 通知状态" },
-    { key: "settlement", label: "结算金额 / 状态" },
-    ...(props.showMerchant ? [{ key: "margin", label: "上游成本 / 平台利润" }] : []),
-    { key: "created_at", label: "创建 / 支付时间" },
-    { key: "settled_at", label: "结算 / 更新时间" },
+    { key: "merchant_product", label: props.showMerchant ? "商户 / 主通道" : "主通道 / 编码" },
+    ...(props.showMerchant ? [{ key: "route", label: "子通道 / 网关" }] : []),
+    { key: "direction", label: "订单方向 / 支付方式" },
+    { key: "amount", label: "订单金额 / 结算金额" },
+    ...(props.showMerchant ? [{ key: "margin", label: "成本 / 利润" }] : []),
+    { key: "status", label: "支付状态 / 结算状态" },
+    { key: "notify", label: "通知状态 / 通知次数" },
+    { key: "paid_settled_at", label: "支付时间 / 结算时间" },
+    { key: "created_updated_at", label: "创建时间 / 更新时间" },
   ];
 
   const tpl = hrefTemplate(basePath, {
@@ -408,41 +407,46 @@ export function OrdersView(props: {
                     <div class="text-xs text-muted-foreground">{order.merchant_no}</div>
 
                   </td>
-                  <td data-column="merchant">
-                    {props.showMerchant && <div>{order.merchant_name || "—"}</div>}
-                    <span class="font-mono text-xs">{order.app_id ?? "—"}</span>
-                  </td>
-                  <td data-column="product">
-                    <div>{order.product_name ?? "—"}</div><small>{order.product_code ?? "—"}</small>
+                  <td data-column="merchant_product">
+                    {props.showMerchant ? (
+                      <>
+                        <div>{order.merchant_name || "—"}</div>
+                        <small>{order.product_name ?? "—"}</small>
+                      </>
+                    ) : (
+                      <>
+                        <div>{order.product_name ?? "—"}</div>
+                        <small>{order.product_code ?? "—"}</small>
+                      </>
+                    )}
                   </td>
                   {props.showMerchant && <td data-column="route">
                     <div>{order.channel_name ?? "—"}</div>
                     <small>{order.gateway_name ?? "—"}</small>
                   </td>}
-                  {props.showMerchant && <td data-column="upstream" class="font-mono text-xs">
-                    <div>{order.gateway_no ?? "—"}</div><div>{order.gateway_request_no ?? "—"}</div>
-                  </td>}
                   <td data-column="direction">
                     <DirectionTag direction={order.direction} /><div>{order.pay_type}</div>
                   </td>
                   <td data-column="amount" class="tabular-nums">
-                    <div>{fmtAmount(order.amount)} {order.currency}</div><small>手续费 {fmtAmount(order.fee_amount)}</small>
-                  </td>
-                  <td data-column="status">
-                    <StatusBadge status={order.pay_status} /><div class="text-xs">{notificationLabel(order)}{order.notify_count > 0 && ` · ${order.notify_count} 次`}</div>
-                  </td>
-                  <td data-column="settlement">
-                    <div>{fmtAmount(order.settlement_amount)} {order.currency}</div>
-                    <StatusBadge status={order.settlement_status} kind="settlement" />
+                    <div>{fmtAmount(order.amount)} {order.currency}</div>
+                    <small>{fmtAmount(order.settlement_amount)} {order.currency}</small>
                   </td>
                   {props.showMerchant && <td data-column="margin" class="tabular-nums">
                     <div>{fmtAmount(order.cost_amount)}</div><small>{order.pay_status === "paid" ? fmtAmount(order.profit_amount) : "—"}</small>
                   </td>}
-                  <td data-column="created_at" class="text-xs">
-                    <div>{fmtTime(order.created_at)}</div><div>{fmtTime(order.paid_at)}</div>
+                  <td data-column="status">
+                    <StatusBadge status={order.pay_status} />
+                    <div class="mt-1"><StatusBadge status={order.settlement_status} kind="settlement" /></div>
                   </td>
-                  <td data-column="settled_at" class="text-xs">
-                    <div>{fmtTime(order.settlement_at)}</div><div>{fmtTime(order.updated_at)}</div>
+                  <td data-column="notify">
+                    <div>{notificationLabel(order)}</div>
+                    <small class="tabular-nums">{order.notify_count} 次</small>
+                  </td>
+                  <td data-column="paid_settled_at" class="text-xs">
+                    <div>{fmtTime(order.paid_at)}</div><div>{fmtTime(order.settlement_at)}</div>
+                  </td>
+                  <td data-column="created_updated_at" class="text-xs">
+                    <div>{fmtTime(order.created_at)}</div><div>{fmtTime(order.updated_at)}</div>
                   </td>
                   <td class="text-right">
                     {props.rowActions ? (

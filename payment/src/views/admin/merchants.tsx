@@ -122,7 +122,7 @@ export function MerchantsPage(props: {
                   { key: "full_name", label: "全称 / 简称" },
                   { key: "balance", label: "账面余额" },
                   { key: "status", label: "状态" },
-                  { key: "created_at", label: "创建时间" },
+                  { key: "created_at", label: "创建时间 / 更新时间" },
                 ]}
               />
             </>
@@ -145,7 +145,7 @@ export function MerchantsPage(props: {
                 <th data-column="full_name">全称 / 简称</th>
                 <th data-column="balance" class="text-right">账面余额</th>
                 <th data-column="status">状态</th>
-                <th data-column="created_at">创建时间</th>
+                <th data-column="created_at">创建时间 / 更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
@@ -170,7 +170,8 @@ export function MerchantsPage(props: {
                       <StatusBadge enabled={row.enabled} />
                     </td>
                     <td data-column="created_at" class="text-xs text-muted-foreground">
-                      {fmtTime(row.created_at)}
+                      <div>{fmtTime(row.created_at)}</div>
+                      <small>{fmtTime(row.updated_at)}</small>
                     </td>
                     <td class="text-right">
                       {props.canWrite ? (

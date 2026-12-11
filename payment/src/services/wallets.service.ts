@@ -46,6 +46,7 @@ export interface LedgerRow {
   balance_after: number;
   remark: string;
   created_at: Date;
+  updated_at: Date;
 }
 
 export interface LedgerListResult {  total: number;
@@ -162,6 +163,7 @@ export const walletsService = {
           balance_after: merchant_ledgers.balance_after,
           remark: merchant_ledgers.remark,
           created_at: merchant_ledgers.created_at,
+          updated_at: merchant_ledgers.updated_at,
         })
         .from(merchant_ledgers)
         .leftJoin(orders, eq(orders.id, merchant_ledgers.order_id))

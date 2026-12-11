@@ -1,5 +1,6 @@
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "#database";
+import { formatStatDate, yesterdayStatDate } from "#library/timezone";
 import { agent_pay_codes, orders, PAY_STATUS } from "#database/schema";
 import { ordersService } from "../modules/orders/orders.service";
 
@@ -19,6 +20,23 @@ export async function pollBoundUpstreamOrders(): Promise<number> {
   polling = true;
   let checked = 0;
   try {
+    const today = formatStatDate(new Date());
+    const yesterday = yesterdayStatDate();
+    // 跨天自动将今日支付结转至昨日支付并清零今日支付
+    await db.execute(sql`
+      update clients
+      set yesterday_amount = case when stat_date = ${yesterday} then today_amount else 0 end,
+          today_amount = 0,
+          stat_date = ${today}
+      where stat_date is distinct from ${today}
+    `);
+    await db.execute(sql`
+      update client_device_accounts
+      set today_amount = 0,
+          today_date = ${today}
+      where today_date is distinct from ${today}
+    `);
+
     // 停用已过期的码池记录；未绑定预订单同步标记为确认过期未付 (pay_status = 2)
     await db.execute(sql`
       update agent_pay_codes

@@ -71,7 +71,7 @@ export function MerchantAppsPage(props: { filters?: { q?: string; enabled?: stri
                 <th data-column="notify">回调地址</th>
                 <th>IP 白名单</th>
                 <th data-column="status">状态</th>
-                <th>创建时间</th>
+                <th>创建时间 / 更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
@@ -104,7 +104,8 @@ export function MerchantAppsPage(props: { filters?: { q?: string; enabled?: stri
                         </span>
                       </td>
                       <td class="text-xs text-muted-foreground">
-                        {fmtTime(app.created_at)}
+                        <div>{fmtTime(app.created_at)}</div>
+                        <small>{fmtTime(app.updated_at)}</small>
                       </td>
                       <td class="text-right">
                         <RowActions

@@ -30,19 +30,14 @@ import { fmtAmount, fmtTime } from "../shared/orders";
 
 const columns: Record<Resource, Record<string, string>> = {
   clients: {
-    username: "登录名",
-    nickname: "客户",
-    balance: "余额",
-    currency: "币种",
-    today: "今日支付",
-    lifetime: "累计支付",
-    devices: "设备",
-    accounts: "账号",
-    min_amount: "单笔最小",
-    max_amount: "单笔最大",
-    daily_limit: "每日限额",
+    gateway_nickname: "网关 / 昵称",
+    balance_daily: "余额 / 日限",
+    today_yesterday: "今日支付 / 昨日支付",
+    devices_accounts: "设备数 / 账号数",
+    max_min_amount: "单笔最大 / 单笔最小",
   },
   devices: {
+    gateway: "网关",
     client_name: "客户",
     device_name: "设备",
     device_model: "型号",
@@ -54,6 +49,7 @@ const columns: Record<Resource, Record<string, string>> = {
     today: "今日支付",
   },
   accounts: {
+    gateway: "网关",
     client_name: "客户",
     device_name: "设备",
     nickname: "昵称",
@@ -66,6 +62,7 @@ const columns: Record<Resource, Record<string, string>> = {
     today: "今日支付",
   },
   pool: {
+    gateway: "网关",
     client_name: "客户",
     device_name: "设备",
     account_name: "账号",
@@ -76,6 +73,12 @@ const columns: Record<Resource, Record<string, string>> = {
     pay_expires: "有效期",
     paid_at: "支付时间",
   },
+};
+
+const limitFieldLabels: Record<"min_amount" | "max_amount" | "daily_limit", string> = {
+  min_amount: "单笔最小",
+  max_amount: "单笔最大",
+  daily_limit: "每日限额",
 };
 
 const paymentStates = ["待支付", "已支付", "确认过期未付", "结果未知"];
@@ -89,6 +92,48 @@ const amountFields = new Set([
 ]);
 
 function cell(kind: Resource, key: string, row: AdminRow) {
+  if (key === "gateway_nickname") {
+    return (
+      <>
+        <div class="font-medium">{String(row.gateway ?? "-")}</div>
+        <small>{String(row.nickname ?? row.username ?? "-")}</small>
+      </>
+    );
+  }
+  if (key === "balance_daily") {
+    const daily = Number(row.daily_limit ?? 0);
+    return (
+      <div class="tabular-nums">
+        <div>{fmtAmount(Number(row.balance ?? 0))} {String(row.currency ?? "")}</div>
+        <small>{daily === 0 ? "不限" : fmtAmount(daily)}</small>
+      </div>
+    );
+  }
+  if (key === "today_yesterday") {
+    return (
+      <div class="tabular-nums">
+        <div>{fmtAmount(Number(row.today ?? 0))}</div>
+        <small>{fmtAmount(Number(row.yesterday ?? 0))}</small>
+      </div>
+    );
+  }
+  if (key === "devices_accounts") {
+    return (
+      <div class="tabular-nums">
+        <div>{String(row.devices ?? 0)}</div>
+        <small>{String(row.accounts ?? 0)}</small>
+      </div>
+    );
+  }
+  if (key === "max_min_amount") {
+    const maxAmt = Number(row.max_amount ?? 0);
+    return (
+      <div class="tabular-nums">
+        <div>{maxAmt === 0 ? "不限" : fmtAmount(maxAmt)}</div>
+        <small>{fmtAmount(Number(row.min_amount ?? 0))}</small>
+      </div>
+    );
+  }
   const v = row[key];
   if (key === "order_no") {
     return row.order_id ? (
@@ -127,7 +172,7 @@ function Limits(props: { prefix: string; row?: AdminRow }) {
         <TextField
           id={`${props.prefix}-${key}`}
           name={key}
-          label={columns.clients[key]!}
+          label={limitFieldLabels[key]}
           type="number"
           min={0}
           value={String(Number(props.row?.[key] ?? 0))}
@@ -272,9 +317,9 @@ export function UpstreamPage(props: {
             <ColumnFilter
               id={scopeId}
               columns={[
-                { key: "gateway", label: "网关" },
                 ...columnEntries.map(([key, label]) => ({ key, label })),
                 { key: "status", label: "状态" },
+                { key: "created_updated_at", label: "创建时间 / 更新时间" },
               ]}
             />
           }
@@ -293,11 +338,11 @@ export function UpstreamPage(props: {
           <table class="table data-table" data-column-scope={scopeId}>
             <thead>
               <tr>
-                <th data-column="gateway">网关</th>
                 {columnEntries.map(([key, label]) => (
                   <th data-column={key}>{label}</th>
                 ))}
                 <th data-column="status">状态</th>
+                <th data-column="created_updated_at">创建时间 / 更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
@@ -338,14 +383,15 @@ export function UpstreamPage(props: {
 
                   return (
                     <tr>
-                      <td data-column="gateway" class="font-medium">
-                        {row.gateway}
-                      </td>
                       {columnEntries.map(([key]) => (
                         <td data-column={key}>{cell(kind, key, row)}</td>
                       ))}
                       <td data-column="status">
                         <StatusBadge enabled={Boolean(row.enabled)} />
+                      </td>
+                      <td data-column="created_updated_at" class="text-xs text-muted-foreground">
+                        <div>{fmtTime(row.created_at as string | Date)}</div>
+                        <small>{fmtTime(row.updated_at as string | Date)}</small>
                       </td>
                       <td class="text-right">
                         {actions.length > 0 ? (

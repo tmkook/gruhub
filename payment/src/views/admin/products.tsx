@@ -142,7 +142,7 @@ export function ProductsPage(props: {
                 <th>备注</th>
                 <th data-column="channels">已绑定子通道</th>
                 <th data-column="status">状态</th>
-                <th>创建时间</th>
+                <th>创建时间 / 更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
@@ -185,7 +185,8 @@ export function ProductsPage(props: {
                       <StatusBadge enabled={product.enabled} />
                     </td>
                     <td class="text-xs text-muted-foreground">
-                      {fmtTime(product.created_at)}
+                      <div>{fmtTime(product.created_at)}</div>
+                      <small>{fmtTime(product.updated_at)}</small>
                     </td>
                     <td class="text-right">
                       {props.canWrite ? (

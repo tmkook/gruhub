@@ -1,4 +1,5 @@
 import type { RoleRow, PermissionRow } from "../../services/rbac.service";
+import { fmtTime } from "../shared/orders";
 import {
   BulkActions,
   CheckboxField,
@@ -162,12 +163,13 @@ export function RolesPage(props: {
                 <th>权限数</th>
                 <th data-column="users" class="text-right">账号数</th>
                 <th data-column="status">状态</th>
+                <th>创建时间 / 更新时间</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
             <tbody>
               {props.roles.length === 0 ? (
-                <EmptyRow colSpan={8} text="暂无角色" />
+                <EmptyRow colSpan={9} text="暂无角色" />
               ) : (
                 props.roles.map((role) => {
                   const granted =
@@ -208,6 +210,10 @@ export function RolesPage(props: {
                         >
                           {role.enabled ? "启用" : "停用"}
                         </span>
+                      </td>
+                      <td class="text-xs text-muted-foreground">
+                        <div>{fmtTime(role.created_at)}</div>
+                        <small>{fmtTime(role.updated_at)}</small>
                       </td>
                       <td class="text-right">
                         {props.canWrite ? (
