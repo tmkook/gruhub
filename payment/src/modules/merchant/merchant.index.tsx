@@ -15,6 +15,7 @@ import { analyticsService } from "../../services/analytics.service";
 import { merchantsService } from "../../services/merchants.service";
 import { otpService } from "../../services/otp.service";
 import { portalService } from "../../services/portal.service";
+import { settingsService } from "../../services/settings.service";
 import { walletsService } from "../../services/wallets.service";
 import { LoginPage, OtpLoginPage } from "../../views/auth/login";
 import { MerchantAppsPage } from "../../views/merchant/apps";
@@ -544,15 +545,18 @@ merchantRouter.get("/orders", async (c) => {
     direction: query.direction || undefined,
   };
   const { page, limit } = parsePagination(query);
-  const result = await portalService.listOrders(
-    {
-      page,
-      limit,
-      ...filters,
-      id: parseId(filters.id),
-    },
-    merchantId,
-  );
+  const [result, currencies] = await Promise.all([
+    portalService.listOrders(
+      {
+        page,
+        limit,
+        ...filters,
+        id: parseId(filters.id),
+      },
+      merchantId,
+    ),
+    settingsService.getSupportedCurrencies(),
+  ]);
 
   const title =
     filters.direction === "payin"
@@ -570,6 +574,7 @@ merchantRouter.get("/orders", async (c) => {
         { label: title },
       ]}
       filters={filters}
+      currencies={currencies}
       detailBase="/merchant/orders"
       rowActions={(order) => [
         { label: "查看", href: `/merchant/orders/${order.id}` },
@@ -641,12 +646,23 @@ merchantRouter.get("/settlements", async (c) => {
     created_from: query.created_from?.trim() || undefined,
     created_to: query.created_to?.trim() || undefined,
   };
-  const result = await portalService.listSettlements({
-    ...parsePagination(query),
-    ...filters,
-    merchant_id: c.get("user").merchant_id as number,
-  });
-  return c.render(<SettlementsPage merchantView merchants={[]} result={result} filters={filters} />, {
+  const [result, currencies] = await Promise.all([
+    portalService.listSettlements({
+      ...parsePagination(query),
+      ...filters,
+      merchant_id: c.get("user").merchant_id as number,
+    }),
+    settingsService.getSupportedCurrencies(),
+  ]);
+  return c.render(
+    <SettlementsPage
+      merchantView
+      merchants={[]}
+      currencies={currencies}
+      result={result}
+      filters={filters}
+    />,
+    {
     title: "结算", user: c.get("user"),
   });
 });

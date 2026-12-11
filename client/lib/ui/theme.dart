@@ -100,11 +100,19 @@ void showAppToast(
   ToastTone tone = ToastTone.error,
   Duration duration = const Duration(milliseconds: 2600),
 }) {
-  final text = message.trim();
-  if (text.isEmpty) return;
-
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
+  showAppToastInOverlay(overlay, message, tone: tone, duration: duration);
+}
+
+void showAppToastInOverlay(
+  OverlayState overlay,
+  String message, {
+  ToastTone tone = ToastTone.error,
+  Duration duration = const Duration(milliseconds: 2600),
+}) {
+  final text = message.trim();
+  if (text.isEmpty || !overlay.mounted) return;
 
   _activeToastTimer?.cancel();
   _activeToastEntry?.remove();

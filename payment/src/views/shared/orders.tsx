@@ -243,12 +243,20 @@ export function OrdersView(props: {
   basePath: string;
   breadcrumbs: BreadcrumbItem[];
   filters: OrderFilters;
+  currencies: string[];
+  merchants?: Array<{ id: number; name: string }>;
+  channels?: Array<{ id: number; name: string }>;
+  gateways?: Array<{ id: number; name: string }>;
   showMerchant?: boolean;
   detailBase?: string;
   rowActions?: (order: Order) => import("./ui").RowActionItem[];
 }) {
   const { result, basePath, filters } = props;
-  const extraActive = Object.entries(filters).some(([key, value]) => value && !["id", "created_from", "created_to", "trash", "order_no"].includes(key));
+  const extraActive = Object.entries(filters).some(
+    ([key, value]) =>
+      value &&
+      !["id", "created_from", "created_to", "trash", "order_no", "direction"].includes(key),
+  );
   const resetHref = filters.direction
     ? `${basePath}?direction=${encodeURIComponent(filters.direction)}`
     : basePath;
@@ -290,15 +298,62 @@ export function OrdersView(props: {
             <DateRangeField label="支付时间" name="paid" inputId="filter-paid-range" from={filters.paid_from} to={filters.paid_to} />
             <DateRangeField label="更新时间" name="updated" inputId="filter-updated-range" from={filters.updated_from} to={filters.updated_to} />
             <FilterInput label="订单金额" name="amount" value={filters.amount} />
-            {props.showMerchant && <FilterInput label="子通道 ID" name="channel_id" value={filters.channel_id} numeric />}
+            {props.showMerchant && (
+              <FilterSelect
+                label="子通道"
+                name="channel_id"
+                value={filters.channel_id ?? ""}
+                options={[
+                  { value: "", label: "全部子通道" },
+                  ...(props.channels ?? []).map((ch) => ({
+                    value: String(ch.id),
+                    label: ch.name,
+                  })),
+                ]}
+              />
+            )}
             <FilterInput label="商户单号" name="merchant_no" value={filters.merchant_no} />
             <FilterInput label="应用 ID" name="app_id" value={filters.app_id} />
             <FilterInput label="主通道编码" name="product_code" value={filters.product_code} />
-            <FilterInput label="币种" name="currency" value={filters.currency} />
+            <FilterSelect
+              label="币种"
+              name="currency"
+              value={filters.currency ?? ""}
+              options={[
+                { value: "", label: "全部币种" },
+                ...props.currencies.map((code) => ({ value: code, label: code })),
+              ]}
+            />
             <FilterSelect label="结算状态" name="settlement_status" value={filters.settlement_status ?? ""} options={[{value: "", label: "全部"}, ...Object.entries(SETTLEMENT_STATUS_LABEL).map(([value, label]) => ({value, label}))]} />
             <FilterSelect label="通知状态" name="notify_status" value={filters.notify_status ?? ""} options={[{value: "", label: "全部"}, ...Object.entries(NOTIFY_LABEL).map(([value, label]) => ({value, label}))]} />
-            {props.showMerchant && <FilterInput label="商户 ID" name="merchant_id" value={filters.merchant_id} numeric />}
-            {props.showMerchant && <FilterInput label="网关 ID" name="gateway_id" value={filters.gateway_id} numeric />}
+            {props.showMerchant && (
+              <FilterSelect
+                label="商户"
+                name="merchant_id"
+                value={filters.merchant_id ?? ""}
+                options={[
+                  { value: "", label: "全部商户" },
+                  ...(props.merchants ?? []).map((m) => ({
+                    value: String(m.id),
+                    label: m.name,
+                  })),
+                ]}
+              />
+            )}
+            {props.showMerchant && (
+              <FilterSelect
+                label="网关"
+                name="gateway_id"
+                value={filters.gateway_id ?? ""}
+                options={[
+                  { value: "", label: "全部网关" },
+                  ...(props.gateways ?? []).map((g) => ({
+                    value: String(g.id),
+                    label: g.name,
+                  })),
+                ]}
+              />
+            )}
             {props.showMerchant && <FilterInput label="上游单号 / 请求号" name="gateway_no" value={filters.gateway_no} />}
             <FilterSelect
               label="支付状态"
@@ -350,19 +405,19 @@ export function OrdersView(props: {
                     <div class="font-mono text-xs">{props.detailBase
                       ? <a class="text-primary hover:underline" href={`${props.detailBase}/${order.id}`}>{order.order_no}</a>
                       : order.order_no}</div>
-                    <div class="text-xs text-muted-foreground">{order.merchant_no} <small>· ID {order.id}</small></div>
+                    <div class="text-xs text-muted-foreground">{order.merchant_no}</div>
 
                   </td>
                   <td data-column="merchant">
-                    {props.showMerchant && <div>{order.merchant_name} #{order.merchant_id}</div>}
+                    {props.showMerchant && <div>{order.merchant_name || "—"}</div>}
                     <span class="font-mono text-xs">{order.app_id ?? "—"}</span>
                   </td>
                   <td data-column="product">
                     <div>{order.product_name ?? "—"}</div><small>{order.product_code ?? "—"}</small>
                   </td>
                   {props.showMerchant && <td data-column="route">
-                    <div>{order.channel_name ?? "—"} {order.channel_id && `#${order.channel_id}`}</div>
-                    <small>{order.gateway_name ?? "—"} {order.gateway_id && `#${order.gateway_id}`}</small>
+                    <div>{order.channel_name ?? "—"}</div>
+                    <small>{order.gateway_name ?? "—"}</small>
                   </td>}
                   {props.showMerchant && <td data-column="upstream" class="font-mono text-xs">
                     <div>{order.gateway_no ?? "—"}</div><div>{order.gateway_request_no ?? "—"}</div>

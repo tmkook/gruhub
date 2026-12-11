@@ -251,6 +251,93 @@ export function NoticeAlert(props: {
   );
 }
 
+/** 商户应用凭证高亮提示卡（创建商户/应用或轮换密钥后展示，支持一键复制） */
+export function AppSecretBanner(props: {
+  secret: { app_id: string; app_key: string };
+}) {
+  const { app_id, app_key } = props.secret;
+  const copyScript = (value: string) =>
+    `navigator.clipboard.writeText(${JSON.stringify(value)}).then(()=>{const t=this.textContent;this.textContent='已复制';setTimeout(()=>{this.textContent=t},1500)})`;
+  return (
+    <div
+      class="rounded-xl border-2 border-amber-400 bg-amber-50 p-4 text-sm shadow-sm sm:p-5"
+      role="alert"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="flex items-start gap-2.5">
+          <svg
+            class="mt-0.5 size-5 shrink-0 text-amber-600"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+            <path d="M12 9v4M12 17h.01" />
+          </svg>
+          <div>
+            <h3 class="text-base font-semibold text-amber-700">
+              请立即保存应用凭证（app_key 仅显示这一次）
+            </h3>
+            <p class="mt-0.5 text-xs text-muted-foreground">
+              刷新页面或离开后将无法再次查看完整 app_key，如遗忘需在应用操作中重置密钥。
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="btn"
+          data-variant="outline"
+          data-size="sm"
+          onclick={copyScript(`app_id=${app_id}\napp_key=${app_key}`)}
+        >
+          复制全部
+        </button>
+      </div>
+
+      <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div class="flex items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2.5">
+          <div class="min-w-0">
+            <div class="text-xs font-medium text-muted-foreground">app_id</div>
+            <div class="mt-0.5 break-all font-mono text-sm font-semibold select-all">
+              {app_id}
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn shrink-0"
+            data-variant="outline"
+            data-size="sm"
+            onclick={copyScript(app_id)}
+          >
+            复制
+          </button>
+        </div>
+        <div class="flex items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2.5">
+          <div class="min-w-0">
+            <div class="text-xs font-medium text-muted-foreground">app_key</div>
+            <div class="mt-0.5 break-all font-mono text-sm font-semibold select-all">
+              {app_key}
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn shrink-0"
+            data-variant="outline"
+            data-size="sm"
+            onclick={copyScript(app_key)}
+          >
+            复制
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** 复选框（表单） */
 export function CheckboxField(props: {
   label: string;

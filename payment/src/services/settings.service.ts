@@ -12,7 +12,46 @@ export class SettingsError extends Error {
 
 export type SettingRow = typeof settings.$inferSelect;
 
+export const DEFAULT_SUPPORTED_CURRENCIES = [
+  "CNY",
+  "USD",
+  "HKD",
+  "EUR",
+  "GBP",
+  "JPY",
+  "SGD",
+] as const;
+
+export function parseCurrencyList(raw?: string | null): string[] {
+  if (!raw) return [...DEFAULT_SUPPORTED_CURRENCIES];
+  const list = Array.from(
+    new Set(
+      raw
+        .split(/[,，\s]+/)
+        .map((item) => item.trim().toUpperCase())
+        .filter((item) => /^[A-Z]{3}$/.test(item)),
+    ),
+  );
+  return list.length > 0 ? list : [...DEFAULT_SUPPORTED_CURRENCIES];
+}
+
 export const settingsService = {
+  /** 读取支持的币种列表（配置项 supported_currencies） */
+  async getSupportedCurrencies(): Promise<string[]> {
+    const [row] = await db
+      .select({ value: settings.value })
+      .from(settings)
+      .where(
+        and(
+          eq(settings.key, "supported_currencies"),
+          eq(settings.enabled, true),
+          isNull(settings.deleted_at),
+        ),
+      )
+      .limit(1);
+    return parseCurrencyList(row?.value);
+  },
+
   /** 读取整数配置；缺失/非法时返回兜底值 */
   async getNumber(key: string, fallback: number): Promise<number> {
     const [row] = await db

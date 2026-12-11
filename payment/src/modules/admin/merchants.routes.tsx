@@ -11,6 +11,7 @@ import {
   merchantsService,
 } from "../../services/merchants.service";
 import { portalService } from "../../services/portal.service";
+import { settingsService } from "../../services/settings.service";
 import { walletsService } from "../../services/wallets.service";
 import { AppsPage } from "../../views/admin/apps";
 import { BillsPage } from "../../views/shared/bills";
@@ -78,23 +79,27 @@ merchantsRouter.get(
       enabled: c.req.query("enabled") || undefined,
     };
     const { page, limit } = parsePagination(c.req.query());
-    const result = await portalService.listMerchants({
-      q: filters.q,
-      page,
-      limit,
-      id: parseId(filters.id),
-      created_from: filters.created_from,
-      created_to: filters.created_to,
-      updated_from: filters.updated_from,
-      updated_to: filters.updated_to,
-      trash: filters.trash,
-      enabled: parseBool(filters.enabled),
-    });
+    const [result, currencies] = await Promise.all([
+      portalService.listMerchants({
+        q: filters.q,
+        page,
+        limit,
+        id: parseId(filters.id),
+        created_from: filters.created_from,
+        created_to: filters.created_to,
+        updated_from: filters.updated_from,
+        updated_to: filters.updated_to,
+        trash: filters.trash,
+        enabled: parseBool(filters.enabled),
+      }),
+      settingsService.getSupportedCurrencies(),
+    ]);
 
     return c.render(
       <MerchantsPage
         result={result}
         filters={filters}
+        currencies={currencies}
         error={c.req.query("error")}
         notice={c.req.query("notice")}
         canWrite={hasPermission(c, "merchant.manage.write")}
@@ -569,11 +574,23 @@ merchantsRouter.get(
   async (c) => {
     const query = c.req.query();
     const date = query.date?.replaceAll("-", "");
-    const stats = await portalService.dailyStats({
-      date: date && /^\d{8}$/.test(date) ? Number(date) : undefined,
-      merchant_id: parseId(query.merchant_id), direction: query.direction, currency: query.currency,
-    });
-    return c.render(<StatsPage filters={query} statDate={stats.stat_date} rows={stats.rows} />, {
+    const [stats, currencies, merchants] = await Promise.all([
+      portalService.dailyStats({
+        date: date && /^\d{8}$/.test(date) ? Number(date) : undefined,
+        merchant_id: parseId(query.merchant_id), direction: query.direction, currency: query.currency,
+      }),
+      settingsService.getSupportedCurrencies(),
+      merchantsService.options(),
+    ]);
+    return c.render(
+      <StatsPage
+        filters={query}
+        statDate={stats.stat_date}
+        rows={stats.rows}
+        currencies={currencies}
+        merchants={merchants}
+      />,
+      {
       title: "商户统计",
       user: c.get("user"),
     });

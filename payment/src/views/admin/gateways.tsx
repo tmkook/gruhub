@@ -40,10 +40,18 @@ export interface GatewayFilters {
 export function GatewaysPage(props: {
   result: GatewayListResult;
   filters: GatewayFilters;
+  currencies: string[];
   error?: string;
   notice?: string;
   canWrite?: boolean;
 }) {
+  const currencyOptions = (current?: string) => {
+    const list =
+      current && !props.currencies.includes(current)
+        ? [current, ...props.currencies]
+        : props.currencies;
+    return list.map((code) => ({ value: code, label: code }));
+  };
   const tpl = hrefTemplate("/admin/gateways", {
     q: props.filters.q,
     id: props.filters.id,
@@ -205,17 +213,13 @@ export function GatewaysPage(props: {
                           id={`gateway-${row.id}`}
                           items={[
                             {
-                              label: "适配器配置",
-                              dialog: `adapter-gateway-${row.id}`,
+                              label: "编辑",
+                              dialog: `edit-gateway-${row.id}`,
                             },
                             {
                               label: row.enabled ? "停用" : "启用",
                               action: `/admin/gateways/${row.id}/toggle`,
                               fields: { enabled: row.enabled ? "false" : "true" },
-                            },
-                            {
-                              label: "编辑",
-                              dialog: `edit-gateway-${row.id}`,
                               divider: true,
                             },
                             {
@@ -260,135 +264,112 @@ export function GatewaysPage(props: {
             action="/admin/gateways"
             submitLabel="创建"
           >
-            <TextField label="网关名称" name="name" required />
-            <TextField label="币种" name="currency" value="USD" maxlength={3} required />
-            <SelectField
-              label="方向"
-              name="direction"
-              value="payin"
-              options={[
-                { value: "payin", label: "代收（payin）" },
-                { value: "payout", label: "代付（payout）" },
-              ]}
-            />
-            <TextField label="支付方式" name="pay_type" value="other" required />
-            <TextField label="成本费率（bp）" name="fee_rate" type="number" required />
-            <TextField label="固定成本（分）" name="fee_fixed" type="number" value="0" />
-            <TextField
-              label="adapter_uri"
-              name="adapter_uri"
-              value="mock"
-              placeholder="例如 mock、douyin"
-              maxlength={256}
-              required
-            />
-            <TextField label="图标 URL" name="icon_url" maxlength={128} />
-            <TextField label="备注" name="remark" maxlength={255} />
-            <TextareaField
-              label="adapter_config（JSON）"
-              name="adapter_config"
-              value="{}"
-              rows={3}
-              class="md:col-span-2"
+            <GatewayFormFields
+              currencies={currencyOptions()}
+              defaultCurrency={props.currencies[0] ?? "CNY"}
             />
           </FormDialog>
 
           {props.result.items.map((row) => (
-            <>
-              <FormDialog
-                id={`edit-gateway-${row.id}`}
-                label="编辑网关"
-                action={`/admin/gateways/${row.id}/update`}
-                submitLabel="保存"
-              >
-                <TextField label="网关名称" name="name" value={row.name} required />
-                <TextField
-                  label="币种"
-                  name="currency"
-                  value={row.currency}
-                  maxlength={3}
-                  required
-                />
-                <SelectField
-                  label="方向"
-                  name="direction"
-                  value={row.direction}
-                  options={[
-                    { value: "payin", label: "代收（payin）" },
-                    { value: "payout", label: "代付（payout）" },
-                  ]}
-                />
-                <TextField
-                  label="支付方式"
-                  name="pay_type"
-                  value={row.pay_type}
-                  required
-                />
-                <TextField
-                  label="成本费率（bp）"
-                  name="fee_rate"
-                  type="number"
-                  value={row.fee_rate}
-                  required
-                />
-                <TextField
-                  label="固定成本（分）"
-                  name="fee_fixed"
-                  type="number"
-                  value={row.fee_fixed}
-                />
-                <SelectField
-                  label="状态"
-                  name="enabled"
-                  value={row.enabled ? "true" : "false"}
-                  options={[
-                    { value: "true", label: "启用" },
-                    { value: "false", label: "停用" },
-                  ]}
-                />
-                <TextField
-                  label="图标 URL"
-                  name="icon_url"
-                  value={row.icon_url ?? ""}
-                  maxlength={128}
-                />
-                <TextField
-                  label="备注"
-                  name="remark"
-                  value={row.remark ?? ""}
-                  maxlength={255}
-                  class="md:col-span-2"
-                />
-              </FormDialog>
-
-              <FormDialog
-                id={`adapter-gateway-${row.id}`}
-                label="适配器配置"
-                description="修改 adapter_uri 与 JSON 配置，保存后立即生效。"
-                action={`/admin/gateways/${row.id}/adapter`}
-                submitLabel="保存配置"
-              >
-                <TextField
-                  id={`adapter-uri-${row.id}`}
-                  label="adapter_uri"
-                  name="adapter_uri"
-                  value={row.adapter_uri}
-                  placeholder="例如 mock、douyin"
-                  maxlength={256}
-                  required
-                />
-                <TextareaField
-                  label="adapter_config（JSON）"
-                  name="adapter_config"
-                  value={JSON.stringify(row.adapter_config ?? {}, null, 2)}
-                  rows={5}
-                  class="md:col-span-2"
-                />
-              </FormDialog>
-            </>
+            <FormDialog
+              id={`edit-gateway-${row.id}`}
+              label="编辑网关"
+              action={`/admin/gateways/${row.id}/update`}
+              submitLabel="保存"
+            >
+              <GatewayFormFields
+                currencies={currencyOptions(row.currency)}
+                defaultCurrency={row.currency}
+                row={row}
+              />
+            </FormDialog>
           ))}
         </>
       ) : null}
+    </>
+  );
+}
+
+function GatewayFormFields(props: {
+  currencies: Array<{ value: string; label: string }>;
+  defaultCurrency: string;
+  row?: GatewayListResult["items"][number];
+}) {
+  const { row } = props;
+  return (
+    <>
+      <TextField label="网关名称" name="name" value={row?.name ?? ""} required />
+      <SelectField
+        label="币种"
+        name="currency"
+        value={row?.currency ?? props.defaultCurrency}
+        options={props.currencies}
+        required
+      />
+      <SelectField
+        label="方向"
+        name="direction"
+        value={row?.direction ?? "payin"}
+        options={[
+          { value: "payin", label: "代收（payin）" },
+          { value: "payout", label: "代付（payout）" },
+        ]}
+      />
+      <TextField
+        label="支付方式"
+        name="pay_type"
+        value={row?.pay_type ?? "other"}
+        required
+      />
+      <TextField
+        label="成本费率（bp）"
+        name="fee_rate"
+        type="number"
+        value={row?.fee_rate ?? ""}
+        required
+      />
+      <TextField
+        label="固定成本（分）"
+        name="fee_fixed"
+        type="number"
+        value={row?.fee_fixed ?? 0}
+      />
+      <TextField
+        label="adapter_uri"
+        name="adapter_uri"
+        value={row?.adapter_uri ?? "mock"}
+        placeholder="例如 mock、douyin"
+        maxlength={256}
+        required
+      />
+      <SelectField
+        label="状态"
+        name="enabled"
+        value={row ? (row.enabled ? "true" : "false") : "true"}
+        options={[
+          { value: "true", label: "启用" },
+          { value: "false", label: "停用" },
+        ]}
+      />
+      <TextField
+        label="图标 URL"
+        name="icon_url"
+        value={row?.icon_url ?? ""}
+        maxlength={128}
+      />
+      <TextField
+        label="备注"
+        name="remark"
+        value={row?.remark ?? ""}
+        maxlength={255}
+      />
+      <TextareaField
+        label="adapter_config（JSON）"
+        name="adapter_config"
+        value={row ? JSON.stringify(row.adapter_config ?? {}, null, 2) : "{}"}
+        rows={5}
+        class="md:col-span-2"
+      />
     </>
   );
 }

@@ -48,6 +48,7 @@ export const gatewayCreateSchema = z.object({
   adapter_config: z.string().optional(),
   icon_url: z.string().max(128).optional().default(""),
   remark: z.string().max(255).optional().default(""),
+  enabled: enabledField.optional().default(true),
 });
 
 export const gatewayUpdateSchema = gatewayCreateSchema.extend({

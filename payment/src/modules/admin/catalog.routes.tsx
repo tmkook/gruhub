@@ -7,6 +7,7 @@ import {
 import { catalogService } from "../../services/catalog.service";
 import { portalService } from "../../services/portal.service";
 import { routingService } from "../../services/routing.service";
+import { settingsService } from "../../services/settings.service";
 import { ChannelsPage } from "../../views/admin/channels";
 import { GatewaysPage } from "../../views/admin/gateways";
 import { ProductsPage } from "../../views/admin/products";
@@ -352,23 +353,27 @@ catalogRouter.get(
       direction: c.req.query("direction") || undefined,
     };
     const { page, limit } = parsePagination(c.req.query());
-    const result = await portalService.listGateways({
-      q: filters.q,
-      page,
-      limit,
-      id: parseId(filters.id),
-      created_from: filters.created_from,
-      created_to: filters.created_to,
-      updated_from: filters.updated_from,
-      updated_to: filters.updated_to,
-      trash: filters.trash,
-      enabled: parseBool(filters.enabled),
-      direction: filters.direction,
-    });
+    const [result, currencies] = await Promise.all([
+      portalService.listGateways({
+        q: filters.q,
+        page,
+        limit,
+        id: parseId(filters.id),
+        created_from: filters.created_from,
+        created_to: filters.created_to,
+        updated_from: filters.updated_from,
+        updated_to: filters.updated_to,
+        trash: filters.trash,
+        enabled: parseBool(filters.enabled),
+        direction: filters.direction,
+      }),
+      settingsService.getSupportedCurrencies(),
+    ]);
     return c.render(
       <GatewaysPage
         result={result}
         filters={filters}
+        currencies={currencies}
         error={c.req.query("error")}
         notice={c.req.query("notice")}
         canWrite={hasPermission(c, "gateway.manage.write")}
@@ -412,19 +417,17 @@ catalogRouter.post(
     if (!parsed.success) {
       return c.redirect(errorRedirect("/admin/gateways", firstIssue(parsed.error)), 303);
     }
+    const adapterConfig = parseJsonObject(parsed.data.adapter_config);
+    if (!adapterConfig) {
+      return c.redirect(errorRedirect("/admin/gateways", "adapter_config 必须是 JSON 对象"), 303);
+    }
     try {
       const { adapter_config: _ignored, ...rest } = parsed.data;
-      const existing = await portalService.listGateways({
-        page: 1,
-        limit: 1,
-        id: Number(c.req.param("id")),
-      });
-      const gateway = existing.items[0];
-      if (!gateway) throw new Error("网关不存在");
-      await routingService.updateGateway(gateway.id, {
+      const updated = await routingService.updateGateway(Number(c.req.param("id")), {
         ...rest,
-        adapter_config: gateway.adapter_config,
+        adapter_config: adapterConfig,
       });
+      if (!updated) throw new Error("网关不存在");
       return c.redirect(noticeRedirect("/admin/gateways", "网关已更新"), 303);
     } catch (err) {
       return c.redirect(errorRedirect("/admin/gateways", errorMessage(err)), 303);

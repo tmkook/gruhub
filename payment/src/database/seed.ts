@@ -220,6 +220,12 @@ const DEFAULT_SETTINGS = [
     value: "false",
     remark: "开启后，已绑定 OTP 的账号登录需二次验证",
   },
+  {
+    key: "supported_currencies",
+    name: "支持币种列表",
+    value: "CNY,USD,HKD,EUR,GBP,JPY,SGD",
+    remark: "逗号分隔的 3 位大写币种代码，用于后台币种下拉选择",
+  },
 ] as const;
 
 async function main() {

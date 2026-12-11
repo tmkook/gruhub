@@ -87,7 +87,53 @@ class _BrowserPageState extends State<BrowserPage> {
 
     final authUrl = _authorizationUrl;
     if (mounted && authUrl != null && authUrl.isNotEmpty) {
-      await _openUrl(authUrl);
+      if (widget.accountId != null) {
+        await _injectAccountCookie(widget.accountId!, authUrl);
+      }
+      if (mounted) {
+        await _openUrl(authUrl);
+      }
+    }
+  }
+
+  Future<void> _injectAccountCookie(int accountId, String targetUrl) async {
+    try {
+      final rawCookie = await DeviceService.instance.loadAccountCookie(accountId);
+      if (!mounted || rawCookie == null || rawCookie.isEmpty) return;
+
+      final uri = Uri.tryParse(targetUrl);
+      if (uri == null || uri.host.isEmpty) return;
+
+      final cookieManager = CookieManager.instance();
+      await cookieManager.deleteAllCookies();
+
+      final hostParts = uri.host.split('.');
+      final rootDomain = hostParts.length >= 2
+          ? '.${hostParts.sublist(hostParts.length - 2).join('.')}'
+          : uri.host;
+
+      var injected = 0;
+      for (final segment in rawCookie.split(';')) {
+        final trimmed = segment.trim();
+        final eq = trimmed.indexOf('=');
+        if (eq <= 0) continue;
+        final name = trimmed.substring(0, eq).trim();
+        final value = trimmed.substring(eq + 1).trim();
+        if (name.isEmpty) continue;
+        await cookieManager.setCookie(
+          url: WebUri(targetUrl),
+          name: name,
+          value: value,
+          domain: rootDomain,
+          path: '/',
+        );
+        injected++;
+      }
+      if (mounted && injected > 0) {
+        showAppToast(context, '已注入该账号 Cookie', tone: ToastTone.info);
+      }
+    } catch (_) {
+      // Fall back to opening the authorization page cleanly if cookie fetch fails.
     }
   }
 

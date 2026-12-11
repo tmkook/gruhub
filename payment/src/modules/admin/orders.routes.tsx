@@ -9,9 +9,11 @@ import {
   type AuthContext,
 } from "../../middlewares/auth.middleware";
 import { merchantsService } from "../../services/merchants.service";
+import { routingService } from "../../services/routing.service";
 import { settlementService } from "../../services/settlement.service";
 import { notifyService } from "../../services/notify.service";
 import { portalService } from "../../services/portal.service";
+import { settingsService } from "../../services/settings.service";
 import { OrderStateError, ordersService } from "../orders/orders.service";
 import { CallbacksPage } from "../../views/shared/callbacks";
 import { OrderDetailPage } from "../../views/admin/order-detail";
@@ -68,15 +70,21 @@ ordersAdminRouter.get(
       direction,
     };
     const { page, limit } = parsePagination(query);
-    const result = await portalService.listOrders({
-      page,
-      limit,
-      ...filters,
-      id: parseId(filters.id),
-      merchant_id: parseId(filters.merchant_id),
-      channel_id: parseId(filters.channel_id),
-      gateway_id: parseId(filters.gateway_id),
-    });
+    const [result, currencies, merchants, channels, gateways] = await Promise.all([
+      portalService.listOrders({
+        page,
+        limit,
+        ...filters,
+        id: parseId(filters.id),
+        merchant_id: parseId(filters.merchant_id),
+        channel_id: parseId(filters.channel_id),
+        gateway_id: parseId(filters.gateway_id),
+      }),
+      settingsService.getSupportedCurrencies(),
+      merchantsService.options(),
+      routingService.listChannelOptions(),
+      routingService.listGatewayOptions(),
+    ]);
     const title =
       direction === "payin" ? "代收订单" : direction === "payout" ? "代付订单" : "订单";
 
@@ -90,6 +98,10 @@ ordersAdminRouter.get(
           { label: title },
         ]}
         filters={filters}
+        currencies={currencies}
+        merchants={merchants}
+        channels={channels}
+        gateways={gateways}
         showMerchant
         detailBase="/admin/orders"
         rowActions={(order) => adminOrderActions(c, order)}
@@ -234,7 +246,7 @@ ordersAdminRouter.get(
       created_to: query.created_to || undefined,
     };
     const { page, limit } = parsePagination(query);
-    const [result, merchants] = await Promise.all([
+    const [result, merchants, currencies] = await Promise.all([
       portalService.listSettlements({
         page,
         limit,
@@ -249,12 +261,14 @@ ordersAdminRouter.get(
         created_to: filters.created_to,
       }),
       merchantsService.options(),
+      settingsService.getSupportedCurrencies(),
     ]);
     return c.render(
       <SettlementsPage
         canRetry={hasPermission(c, "order.settlement.operate")}
         result={result}
         merchants={merchants}
+        currencies={currencies}
         filters={filters}
         error={c.req.query("error")}
       />,

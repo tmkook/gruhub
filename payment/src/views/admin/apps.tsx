@@ -1,6 +1,7 @@
 import type { AppRow } from "../../services/merchants.service";
 import { fmtTime } from "../shared/orders";
 import {
+  AppSecretBanner,
   BulkActions,
   ColumnFilter,
   EmptyRow,
@@ -45,11 +46,7 @@ export function AppsPage(props: {
     <>
       {props.error ? <ErrorAlert message={props.error} /> : null}
       {props.notice ? <NoticeAlert message={props.notice} /> : null}
-      {props.secret ? (
-        <NoticeAlert
-          message={`应用已生成：app_id = ${props.secret.app_id}，app_key = ${props.secret.app_key}。密钥仅显示这一次，请立即保存。`}
-        />
-      ) : null}
+      {props.secret ? <AppSecretBanner secret={props.secret} /> : null}
 
       <ListHeader
         breadcrumbs={[

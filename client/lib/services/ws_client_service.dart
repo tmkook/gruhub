@@ -133,6 +133,7 @@ class WsClientService extends ChangeNotifier {
     _setConnection('未连接', ConnectionTone.idle);
     try {
       await _device.clearCredentials();
+      await _device.clearAllAccountCookies();
       notify('已退出登录', isError: false);
     } catch (_) {
       notifyListeners();
@@ -364,15 +365,22 @@ class WsClientService extends ChangeNotifier {
   void _handleClose(WebSocketChannel channel) {
     if (_channel != channel) return;
     final closeCode = channel.closeCode;
+    final closeReason = (channel.closeReason ?? '').trim();
     _disconnect(clearSnapshot: true);
     _setConnection('未连接', ConnectionTone.idle);
 
     if (closeCode == 4003 || closeCode == 4009 || closeCode == 1008) {
       _ready = false;
       _stopForeground();
-      notify(
-        closeCode == 4009 ? '此设备已在另一连接登录' : '认证或访问被拒绝，请检查设置',
-      );
+      final message = switch ((closeCode, closeReason)) {
+        (4009, _) => '此设备已在另一连接登录',
+        (_, 'login refused') => '账号或密码错误',
+        (_, 'disabled') => '账号、设备或网关已停用',
+        (_, 'login limit') => '登录尝试过于频繁，请稍后再试',
+        (_, 'auth timeout') => '认证超时，请重试',
+        _ => '认证或访问被拒绝，请检查账号密码与服务端配置',
+      };
+      notify(message);
       if (_authenticatedOnce) {
         _authRejectedNeedsSettings = true;
       }
@@ -480,12 +488,33 @@ class WsClientService extends ChangeNotifier {
   }
 
   Future<void> authorizeAccount({int? accountId, required String grant}) async {
+    final beforeIds = (_snapshot?.accounts ?? const <AccountInfo>[])
+        .map((a) => a.id)
+        .toSet();
     final payload = <String, dynamic>{'grant': grant};
     if (accountId != null) {
       payload['id'] = accountId;
     }
     final snap = await request('account.authorize', payload);
     _applySnapshot(snap);
+
+    int? targetId = accountId;
+    if (targetId == null) {
+      for (final acc in snap.accounts) {
+        if (!beforeIds.contains(acc.id)) {
+          targetId = acc.id;
+          break;
+        }
+      }
+      if (targetId == null && snap.accounts.length == 1) {
+        targetId = snap.accounts.first.id;
+      }
+    }
+    if (targetId != null) {
+      try {
+        await _device.saveAccountCookie(targetId, grant);
+      } catch (_) {}
+    }
   }
 
   Future<void> setAccountReady(int accountId, bool ready) async {
@@ -493,7 +522,12 @@ class WsClientService extends ChangeNotifier {
   }
 
   Future<void> revokeAccount(int accountId) async {
-    await perform('account.revoke', {'id': accountId});
+    final ok = await perform('account.revoke', {'id': accountId});
+    if (ok) {
+      try {
+        await _device.deleteAccountCookie(accountId);
+      } catch (_) {}
+    }
   }
 
   void _applySnapshot(ClientSnapshot data) {

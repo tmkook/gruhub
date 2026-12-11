@@ -45,6 +45,7 @@ const ENTITY_TYPE_OPTIONS = [
 export function MerchantsPage(props: {
   result: MerchantListResult;
   filters: MerchantFilters;
+  currencies: string[];
   error?: string;
   notice?: string;
   canWrite?: boolean;
@@ -250,7 +251,13 @@ export function MerchantsPage(props: {
               type="email"
               required
             />
-            <TextField label="结算币种" name="currency" value="USD" required />
+            <SelectField
+              label="结算币种"
+              name="currency"
+              value={props.currencies[0] ?? "CNY"}
+              options={props.currencies.map((code) => ({ value: code, label: code }))}
+              required
+            />
             <TextField label="法人证件号" name="legal_idcard" required />
             <TextField label="法人地址" name="legal_address" required />
             <TextField label="营业执照号" name="legal_license" />

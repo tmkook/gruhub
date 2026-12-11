@@ -1,6 +1,7 @@
 import type { merchant_apps } from "#database/schema";
 import { fmtTime } from "../shared/orders";
 import {
+  AppSecretBanner,
   ColumnFilter,
   SimpleFilterBar,
   FilterInput,
@@ -29,11 +30,7 @@ export function MerchantAppsPage(props: { filters?: { q?: string; enabled?: stri
     <>
       {props.error ? <ErrorAlert message={props.error} /> : null}
       {props.notice ? <NoticeAlert message={props.notice} /> : null}
-      {props.secret ? (
-        <NoticeAlert
-          message={`app_id = ${props.secret.app_id}，app_key = ${props.secret.app_key}。密钥仅显示这一次，请立即保存。`}
-        />
-      ) : null}
+      {props.secret ? <AppSecretBanner secret={props.secret} /> : null}
 
       <ListHeader
         breadcrumbs={[

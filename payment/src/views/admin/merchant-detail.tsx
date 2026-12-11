@@ -2,6 +2,7 @@ import type { Direction, merchant_apps, merchants } from "#database/schema";
 import type { WalletAvailableRow } from "../../services/wallets.service";
 import { DirectionTag, fmtAmount, fmtTime } from "../shared/orders";
 import {
+  AppSecretBanner,
   EmptyRow,
   ErrorAlert,
   FormDialog,
@@ -84,11 +85,7 @@ export function MerchantDetailPage(props: {
 
       {props.error ? <ErrorAlert message={props.error} /> : null}
       {props.notice ? <NoticeAlert message={props.notice} /> : null}
-      {props.secret ? (
-        <NoticeAlert
-          message={`应用已生成：app_id = ${props.secret.app_id}，app_key = ${props.secret.app_key}。密钥仅显示这一次，请立即保存。`}
-        />
-      ) : null}
+      {props.secret ? <AppSecretBanner secret={props.secret} /> : null}
 
       <div class="card">
         <header>

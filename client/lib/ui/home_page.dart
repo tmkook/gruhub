@@ -250,106 +250,112 @@ class _AccountCard extends StatelessWidget {
     final reauthBlocked = !account.enabled;
     final revokeBlocked = !account.loginStatus;
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: GruPayColors.surface,
-        border: Border.all(color: GruPayColors.border),
+    return Material(
+      color: GruPayColors.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: GruPayColors.border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: (disabled || reauthBlocked) ? null : onReauthorize,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        account.nickname,
-                        style: const TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
+              Row(
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            account.nickname,
+                            style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                        overflow: TextOverflow.ellipsis,
+                        const SizedBox(width: 8),
+                        StatusBadge(text: statusText, tone: tone),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    account.balance.toString(),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      account.externalId,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: GruPayColors.muted,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    account.readyStatus ? '服务已开启' : '服务已暂停',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: account.readyStatus
+                          ? GruPayColors.success
+                          : GruPayColors.muted,
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(height: 20, color: GruPayColors.border),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(
+                    onPressed: (disabled || toggleBlocked) ? null : onToggleReady,
+                    style: _smallBtnStyle,
+                    child: Text(account.readyStatus ? '暂停' : '恢复'),
+                  ),
+                  OutlinedButton(
+                    onPressed: (disabled || reauthBlocked) ? null : onReauthorize,
+                    style: _smallBtnStyle,
+                    child: const Text('打开浏览器'),
+                  ),
+                  OutlinedButton(
+                    onPressed: (disabled || revokeBlocked) ? null : onRevoke,
+                    style: _smallBtnStyle.copyWith(
+                      backgroundColor: const WidgetStatePropertyAll(
+                        GruPayColors.dangerSoft,
+                      ),
+                      foregroundColor: const WidgetStatePropertyAll(
+                        GruPayColors.danger,
+                      ),
+                      side: const WidgetStatePropertyAll(
+                        BorderSide(color: GruPayColors.dangerBorder),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    StatusBadge(text: statusText, tone: tone),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                account.balance.toString(),
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
+                    child: const Text('撤销授权'),
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  account.externalId,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: GruPayColors.muted,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                account.readyStatus ? '服务已开启' : '服务已暂停',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: account.readyStatus
-                      ? GruPayColors.success
-                      : GruPayColors.muted,
-                ),
-              ),
-            ],
-          ),
-          const Divider(height: 20, color: GruPayColors.border),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton(
-                onPressed: (disabled || toggleBlocked) ? null : onToggleReady,
-                style: _smallBtnStyle,
-                child: Text(account.readyStatus ? '暂停' : '恢复'),
-              ),
-              OutlinedButton(
-                onPressed: (disabled || reauthBlocked) ? null : onReauthorize,
-                style: _smallBtnStyle,
-                child: const Text('重新授权'),
-              ),
-              OutlinedButton(
-                onPressed: (disabled || revokeBlocked) ? null : onRevoke,
-                style: _smallBtnStyle.copyWith(
-                  backgroundColor: const WidgetStatePropertyAll(
-                    GruPayColors.dangerSoft,
-                  ),
-                  foregroundColor: const WidgetStatePropertyAll(
-                    GruPayColors.danger,
-                  ),
-                  side: const WidgetStatePropertyAll(
-                    BorderSide(color: GruPayColors.dangerBorder),
-                  ),
-                ),
-                child: const Text('撤销授权'),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }

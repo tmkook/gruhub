@@ -102,6 +102,7 @@ export interface CreateGatewayInput {
   adapter_config: Record<string, unknown>;
   icon_url?: string;
   remark?: string;
+  enabled?: boolean;
 }
 
 export interface UpdateGatewayInput {
@@ -122,7 +123,7 @@ export const routingService = {
   async createGateway(input: CreateGatewayInput) {
     const [created] = await db
       .insert(gateways)
-      .values({ ...input, enabled: true })
+      .values({ ...input, enabled: input.enabled ?? true })
       .returning();
     return created!;
   },
@@ -134,6 +135,17 @@ export const routingService = {
       .where(and(eq(gateways.id, id), isNull(gateways.deleted_at)))
       .returning();
     return updated;
+  },
+
+  async listChannelOptions() {
+    return db
+      .select({
+        id: channels.id,
+        name: channels.name,
+      })
+      .from(channels)
+      .where(isNull(channels.deleted_at))
+      .orderBy(asc(channels.id));
   },
 
   async listGatewayOptions() {

@@ -4,7 +4,6 @@ import {
   EmptyRow,
   SimpleFilterBar,
   FilterSelect,
-  FilterInput,
   ListFooter,
   ListHeader,
   ListPanel,
@@ -16,7 +15,13 @@ export type StatsRow = typeof merchant_daily_stats.$inferSelect & {
   merchant_name?: string | null;
 };
 
-export function StatsPage(props: { filters: Record<string, string | undefined>; statDate: number | null; rows: StatsRow[] }) {
+export function StatsPage(props: {
+  filters: Record<string, string | undefined>;
+  statDate: number | null;
+  rows: StatsRow[];
+  currencies: string[];
+  merchants: Array<{ id: number; name: string }>;
+}) {
   return (
     <>
       <ListHeader
@@ -33,8 +38,24 @@ export function StatsPage(props: { filters: Record<string, string | undefined>; 
             <span class="shrink-0">统计日期</span>
             <input class="input h-9" type="date" name="date" value={props.filters.date} />
           </label>
-          <FilterInput label="商户 ID" name="merchant_id" value={props.filters.merchant_id} numeric />
-          <FilterInput label="币种" name="currency" value={props.filters.currency} />
+          <FilterSelect
+            label="商户"
+            name="merchant_id"
+            value={props.filters.merchant_id ?? ""}
+            options={[
+              { value: "", label: "全部商户" },
+              ...props.merchants.map((m) => ({ value: String(m.id), label: m.name })),
+            ]}
+          />
+          <FilterSelect
+            label="币种"
+            name="currency"
+            value={props.filters.currency ?? ""}
+            options={[
+              { value: "", label: "全部币种" },
+              ...props.currencies.map((code) => ({ value: code, label: code })),
+            ]}
+          />
           <FilterSelect label="方向" name="direction" value={props.filters.direction ?? ""} options={[
             {value: "", label: "全部方向"}, {value: "payin", label: "代收"}, {value: "payout", label: "代付"},
           ]} />

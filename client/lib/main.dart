@@ -171,10 +171,10 @@ class _GruPayAppState extends State<GruPayApp> with WidgetsBindingObserver {
       });
     }
     _noticeSub = _client.notices.listen((event) {
-      final ctx = _navigatorKey.currentContext;
-      if (ctx != null && ctx.mounted) {
-        showAppToast(
-          ctx,
+      final overlay = _navigatorKey.currentState?.overlay;
+      if (overlay != null && overlay.mounted) {
+        showAppToastInOverlay(
+          overlay,
           event.message,
           tone: event.isError ? ToastTone.error : ToastTone.info,
         );

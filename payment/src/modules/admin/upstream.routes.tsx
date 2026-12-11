@@ -45,7 +45,7 @@ const clientCreate = limits
   .extend({
     gateway_id: positive,
     username: name,
-    password: z.string().min(8).max(128),
+    password: z.string().min(6).max(128),
   })
   .refine(validRange);
 const pathFor = (kind: Resource) => `/admin/upstream/${kind}`;
@@ -153,8 +153,8 @@ for (const kind of Object.keys(upstreamPages) as Resource[]) {
         if (!data.success)
           return c.redirect(errorRedirect(path, "请检查昵称与金额上下限"), 303);
         const password = body.password;
-        if (password && (typeof password !== "string" || password.length < 8 || password.length > 128))
-          return c.redirect(errorRedirect(path, "密码长度应为 8 至 128 位"), 303);
+        if (password && (typeof password !== "string" || password.length < 6 || password.length > 128))
+          return c.redirect(errorRedirect(path, "密码长度应为 6 至 128 位"), 303);
         const change = password ? { password_hash: await Bun.password.hash(String(password)) } : {};
         updated = await db
           .update(clients)

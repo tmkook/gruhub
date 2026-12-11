@@ -20,6 +20,7 @@ class DeviceService {
   static const _channel = MethodChannel('com.grupay.client/device');
   static const _loginKey = 'grupay_login_credentials';
   static const _uaKey = 'grupay_browser_ua';
+  static const _accountCookiePrefix = 'grupay_account_cookie_';
 
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
   final DeviceInfoPlugin _deviceInfo = DeviceInfoPlugin();
@@ -110,6 +111,36 @@ class DeviceService {
 
   Future<void> clearCredentials() async {
     await _secureStorage.delete(key: _loginKey);
+  }
+
+  Future<void> saveAccountCookie(int accountId, String cookie) async {
+    final trimmed = cookie.trim();
+    if (trimmed.isEmpty) return;
+    await _secureStorage.write(
+      key: '$_accountCookiePrefix$accountId',
+      value: trimmed,
+    );
+  }
+
+  Future<String?> loadAccountCookie(int accountId) async {
+    final raw = await _secureStorage.read(
+      key: '$_accountCookiePrefix$accountId',
+    );
+    final trimmed = raw?.trim() ?? '';
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  Future<void> deleteAccountCookie(int accountId) async {
+    await _secureStorage.delete(key: '$_accountCookiePrefix$accountId');
+  }
+
+  Future<void> clearAllAccountCookies() async {
+    final all = await _secureStorage.readAll();
+    for (final key in all.keys) {
+      if (key.startsWith(_accountCookiePrefix)) {
+        await _secureStorage.delete(key: key);
+      }
+    }
   }
 
   Future<String> loadUserAgent() async {

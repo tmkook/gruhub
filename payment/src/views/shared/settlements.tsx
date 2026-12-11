@@ -25,6 +25,7 @@ import {
 export function SettlementsPage(props: {
   result: OrderListResult;
   merchants: Array<{ id: number; name: string }>;
+  currencies: string[];
   merchantView?: boolean;
   filters: {
     merchant_id?: string;
@@ -112,7 +113,15 @@ export function SettlementsPage(props: {
                   { value: "payout", label: "代付" },
                 ]}
               />
-              <FilterInput label="币种" name="currency" value={props.filters.currency} />
+              <FilterSelect
+                label="币种"
+                name="currency"
+                value={props.filters.currency ?? ""}
+                options={[
+                  { value: "", label: "全部币种" },
+                  ...props.currencies.map((code) => ({ value: code, label: code })),
+                ]}
+              />
             </>
           }
         />
