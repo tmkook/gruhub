@@ -302,11 +302,13 @@ export const routingService = {
     gateway: typeof gateways.$inferSelect,
     params: PayinParams,
   ): Promise<PayinResult> {
-    const adapter = loadAdapter(gateway.adapter_uri);
-    await adapter.init(gateway.adapter_config);
+    const adapter = loadAdapter(gateway.adapter_uri, {
+      ...gateway.adapter_config,
+      gatewayId: gateway.id,
+    });
     const startedAt = Date.now();
     try {
-      return await adapter.createPayin(params);
+      return await adapter.createPayin({ ...params, gatewayId: gateway.id });
     } finally {
       recordLatency(gateway.id, Date.now() - startedAt);
     }
@@ -317,8 +319,7 @@ export const routingService = {
     gateway: typeof gateways.$inferSelect,
     params: PayoutParams,
   ): Promise<PayoutResult> {
-    const adapter = loadAdapter(gateway.adapter_uri);
-    await adapter.init(gateway.adapter_config);
+    const adapter = loadAdapter(gateway.adapter_uri, gateway.adapter_config);
     const startedAt = Date.now();
     try {
       return await adapter.createPayout(params);
@@ -332,8 +333,7 @@ export const routingService = {
     gateway: typeof gateways.$inferSelect,
     params: RefundParams,
   ): Promise<RefundResult> {
-    const adapter = loadAdapter(gateway.adapter_uri);
-    await adapter.init(gateway.adapter_config);
+    const adapter = loadAdapter(gateway.adapter_uri, gateway.adapter_config);
     return adapter.refund(params);
   },
 
@@ -343,8 +343,7 @@ export const routingService = {
     raw: string,
     headers: Record<string, string>,
   ): Promise<CallbackEvent> {
-    const adapter = loadAdapter(gateway.adapter_uri);
-    await adapter.init(gateway.adapter_config);
+    const adapter = loadAdapter(gateway.adapter_uri, gateway.adapter_config);
     try {
       return await adapter.parseCallback(raw, headers);
     } catch (err) {
@@ -357,8 +356,10 @@ export const routingService = {
 
   /** 主动查单（后台查单操作） */
   async queryGateway(gateway: typeof gateways.$inferSelect, orderNo: string) {
-    const adapter = loadAdapter(gateway.adapter_uri);
-    await adapter.init(gateway.adapter_config);
+    const adapter = loadAdapter(gateway.adapter_uri, {
+      ...gateway.adapter_config,
+      gatewayId: gateway.id,
+    });
     return adapter.query(orderNo);
   },
 };

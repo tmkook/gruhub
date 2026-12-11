@@ -79,10 +79,12 @@ async function run(task: BatchProgress) {
         and(eq(gateways.id, target.gateway_id), isNull(gateways.deleted_at)),
       );
     if (!gateway) throw new BatchError("网关不存在");
-    const adapter: GatewayAdapter = loadAdapter(gateway.adapter_uri);
+    const adapter: GatewayAdapter = loadAdapter(gateway.adapter_uri, {
+      ...gateway.adapter_config,
+      gatewayId: gateway.id,
+    });
     if (!adapter.createPreorder)
       throw new BatchError("该网关未接入授权预建单能力");
-    await adapter.init(gateway.adapter_config);
     const [record] = await db
       .insert(agent_pay_codes)
       .values({
@@ -122,6 +124,7 @@ async function run(task: BatchProgress) {
       .update(agent_pay_codes)
       .set({
         pay_url: result.payUrl,
+        ...(result.payParams ? { pay_params: result.payParams } : {}),
         pay_expires: result.expiresAt,
         enabled: true,
         pay_status: 0,

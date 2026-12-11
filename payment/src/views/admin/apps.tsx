@@ -54,7 +54,7 @@ export function AppsPage(props: {
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "商户" },
+          { label: "商户管理" },
           { label: "商户应用" },
         ]}
       />

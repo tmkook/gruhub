@@ -40,6 +40,29 @@ export function Breadcrumbs(props: { items: BreadcrumbItem[] }) {
   );
 }
 
+/** 统一启用/停用状态徽章 */
+export function StatusBadge(props: {
+  enabled: boolean;
+  activeLabel?: string;
+  inactiveLabel?: string;
+}) {
+  return (
+    <span
+      class={
+        props.enabled
+          ? "badge inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+          : "badge inline-flex items-center gap-1.5"
+      }
+      data-variant={props.enabled ? undefined : "secondary"}
+    >
+      <span
+        class={`size-1.5 rounded-full ${props.enabled ? "bg-emerald-500" : "bg-neutral-400"}`}
+      />
+      {props.enabled ? (props.activeLabel ?? "启用") : (props.inactiveLabel ?? "停用")}
+    </span>
+  );
+}
+
 /** 列表页第一行：面包屑 + 右侧主操作 */
 export function ListHeader(props: {
   breadcrumbs: BreadcrumbItem[];
@@ -550,7 +573,7 @@ export function RowActions(props: { id: string; items: RowActionItem[] }) {
       <div
         id={menuId}
         popover="auto"
-        class="actions-popover m-0 w-32 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+        class="actions-popover m-0 min-w-36 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
       >
         {props.items.map((item) => (
           <>
@@ -966,29 +989,91 @@ export function FormDialog(props: {
   );
 }
 
+/** 通用内容弹窗：用于关联管理、多表单操作等 */
+export function ContentDialog(props: {
+  id: string;
+  label: string;
+  description?: string;
+  children: Child;
+}) {
+  return (
+    <dialog
+      id={props.id}
+      class="dialog"
+      aria-labelledby={`${props.id}-title`}
+      onclick="if (event.target === this) this.close()"
+    >
+      <div>
+        <header>
+          <h2 id={`${props.id}-title`}>{props.label}</h2>
+          {props.description ? <p>{props.description}</p> : null}
+        </header>
+        <section class="space-y-4">{props.children}</section>
+        <footer>
+          <button
+            type="button"
+            class="btn"
+            data-variant="outline"
+            onclick="this.closest('dialog').close()"
+          >
+            关闭
+          </button>
+        </footer>
+        <button
+          type="button"
+          class="btn"
+          data-variant="ghost"
+          data-size="icon-sm"
+          aria-label="关闭"
+          onclick="this.closest('dialog').close()"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 /** 打开弹窗的主操作按钮 */
 export function OpenDialogButton(props: {
   dialogId: string;
   children: Child;
+  variant?: "outline" | "ghost";
+  size?: "sm";
+  hideIcon?: boolean;
 }) {
   return (
     <button
       type="button"
       class="btn"
+      data-variant={props.variant}
+      data-size={props.size}
       onclick={`document.getElementById('${props.dialogId}').showModal()`}
     >
-      <svg
-        class="size-4"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M12 5v14M5 12h14" />
-      </svg>
+      {!props.hideIcon ? (
+        <svg
+          class="size-4"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      ) : null}
       {props.children}
     </button>
   );
@@ -998,6 +1083,7 @@ export function OpenDialogButton(props: {
 export function TextField(props: {
   label: string;
   name: string;
+  id?: string;
   type?: string;
   value?: string | number;
   placeholder?: string;
@@ -1006,11 +1092,15 @@ export function TextField(props: {
   autocomplete?: string;
   maxlength?: number;
   minlength?: number;
+  min?: number | string;
+  max?: number | string;
+  step?: number | string;
   readonly?: boolean;
 }) {
+  const inputId = props.id ?? props.name;
   return (
     <div role="group" class={`field ${props.class ?? ""}`}>
-      <label class="label" for={props.name}>
+      <label class="label" for={inputId}>
         {props.label}
         {props.required ? (
           <span class="text-destructive">*</span>
@@ -1018,7 +1108,7 @@ export function TextField(props: {
       </label>
       <input
         class="input"
-        id={props.name}
+        id={inputId}
         name={props.name}
         type={props.type ?? "text"}
         value={props.value}
@@ -1027,6 +1117,9 @@ export function TextField(props: {
         autocomplete={props.autocomplete}
         maxlength={props.maxlength}
         minlength={props.minlength}
+        min={props.min}
+        max={props.max}
+        step={props.step}
         readonly={props.readonly}
       />
     </div>

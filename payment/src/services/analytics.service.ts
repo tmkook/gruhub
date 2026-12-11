@@ -42,9 +42,9 @@ export interface DimensionMetrics {
 const METRIC_FIELDS = `
   count(*)::int as order_count,
   count(*) filter (where pay_status = 'paid')::int as success_count,
-  count(*) filter (where pay_status in ('failed','returned','expired','reversed'))::int as failed_count,
+  count(*) filter (where pay_status in ('failed','returned','closed','reversed'))::int as failed_count,
   coalesce(sum(amount) filter (where pay_status = 'paid'), 0)::bigint as success_amount,
-  coalesce(sum(amount) filter (where pay_status in ('failed','returned','expired','reversed')), 0)::bigint as failed_amount,
+  coalesce(sum(amount) filter (where pay_status in ('failed','returned','closed','reversed')), 0)::bigint as failed_amount,
   coalesce(sum(fee_amount) filter (where pay_status = 'paid'), 0)::bigint as success_fee_amount,
   coalesce(sum(cost_amount) filter (where pay_status = 'paid'), 0)::bigint as success_cost_amount,
   coalesce(sum(profit_amount) filter (where pay_status = 'paid'), 0)::bigint as profit_amount
@@ -185,7 +185,7 @@ function periodColumns(prefix: string, startIso: string): string {
     coalesce(sum(fee_amount) filter (where ${cond} and pay_status = 'paid'), 0)::bigint as ${prefix}_success_fee_amount,
     coalesce(sum(cost_amount) filter (where ${cond} and pay_status = 'paid'), 0)::bigint as ${prefix}_success_cost_amount,
     coalesce(sum(profit_amount) filter (where ${cond} and pay_status = 'paid'), 0)::bigint as ${prefix}_profit_amount,
-    count(*) filter (where ${cond} and pay_status in ('failed','returned','expired','reversed'))::int as ${prefix}_failed_count
+    count(*) filter (where ${cond} and pay_status in ('failed','returned','closed','reversed'))::int as ${prefix}_failed_count
   `;
 }
 

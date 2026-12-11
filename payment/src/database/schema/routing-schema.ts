@@ -12,28 +12,6 @@ import {
 } from "drizzle-orm/pg-core";
 import { DIRECTION, ROUTING_STRATEGY } from "./shared-enums";
 
-/** 支付接口（网关适配器注册表）：uri 与 gateways.adapter_uri 对应 */
-export const payment_interfaces = pgTable(
-  "payment_interfaces",
-  {
-    id: serial("id").primaryKey(),
-    uri: varchar("uri", { length: 64 }).notNull(),
-    name: varchar("name", { length: 128 }).notNull(),
-    description: varchar("description", { length: 255 }).notNull().default(""),
-    /** 随代码内置的适配器 */
-    builtin: boolean("builtin").notNull().default(false),
-    enabled: boolean("enabled").notNull().default(true),
-    created_at: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updated_at: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    deleted_at: timestamp("deleted_at", { withTimezone: true }),
-  },
-  (t) => [uniqueIndex("payment_interfaces_uri_uq").on(t.uri)],
-);
-
 /** 产品：面向商户的业务入口 */
 export const products = pgTable(
   "main_channels",

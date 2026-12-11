@@ -37,8 +37,6 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { code: "channel.manage.write", name: "通道管理", group: "产品", description: "新增、编辑、删除通道与绑定网关" },
   { code: "gateway.manage.view", name: "网关查看", group: "产品", description: "查看网关列表" },
   { code: "gateway.manage.write", name: "网关管理", group: "产品", description: "新增、编辑、删除网关与适配器配置" },
-  { code: "interface.manage.view", name: "支付接口查看", group: "产品", description: "查看适配器注册表" },
-  { code: "interface.manage.write", name: "支付接口管理", group: "产品", description: "登记、编辑、删除适配器" },
   // 上游管理
   { code: "upstream.client.view", name: "核销客户查看", group: "上游管理", description: "查询客户、余额、限额与统计" },
   { code: "upstream.client.write", name: "核销客户管理", group: "上游管理", description: "管理客户资料、限额与启用状态" },
@@ -98,7 +96,6 @@ export const ROLE_SEEDS: RoleSeed[] = [
       "product.manage.view",
       "channel.manage.view",
       "gateway.manage.view",
-      "interface.manage.view",
       "order.payin.view",
       "order.payout.view",
       "order.settlement.view",

@@ -82,6 +82,15 @@ export interface MerchantListRow {
   username: string;
   full_name: string;
   short_name: string;
+  legal_name: string;
+  legal_phone: string;
+  legal_email: string;
+  legal_idcard: string;
+  legal_address: string;
+  legal_license: string | null;
+  legal_entity_type: string;
+  legal_idcard_photo: string | null;
+  legal_license_photo: string | null;
   enabled: boolean;
   created_at: Date;
 }
@@ -189,6 +198,15 @@ export const portalService = {
           username: merchants.username,
           full_name: merchants.full_name,
           short_name: merchants.short_name,
+          legal_name: merchants.legal_name,
+          legal_phone: merchants.legal_phone,
+          legal_email: merchants.legal_email,
+          legal_idcard: merchants.legal_idcard,
+          legal_address: merchants.legal_address,
+          legal_license: merchants.legal_license,
+          legal_entity_type: merchants.legal_entity_type,
+          legal_idcard_photo: merchants.legal_idcard_photo,
+          legal_license_photo: merchants.legal_license_photo,
           enabled: merchants.enabled,
           created_at: merchants.created_at,
         })

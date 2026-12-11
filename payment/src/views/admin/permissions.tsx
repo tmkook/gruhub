@@ -44,7 +44,7 @@ export function PermissionsPage(props: {
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "系统" },
+          { label: "系统管理" },
           { label: "权限管理" },
         ]}
       />

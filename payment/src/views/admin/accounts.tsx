@@ -42,7 +42,7 @@ export function AccountsPage(props: {
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "系统" },
+          { label: "系统管理" },
           { label: "账号管理" },
         ]}
       />
@@ -225,11 +225,11 @@ export function AccountsPage(props: {
             <TextField label="昵称" name="name" required />
             <TextField label="邮箱" name="email" type="email" required />
             <TextField
-              label="初始密码（≥8 位）"
+              label="初始密码（≥6 位）"
               name="password"
               type="password"
               autocomplete="new-password"
-              minlength={8}
+              minlength={6}
               required
             />
             <SelectField label="角色" name="role" options={roleOptions} />
@@ -268,11 +268,11 @@ export function AccountsPage(props: {
                 submitLabel="重置密码"
               >
                 <TextField
-                  label="新密码（≥8 位）"
+                  label="新密码（≥6 位）"
                   name="password"
                   type="password"
                   autocomplete="new-password"
-                  minlength={8}
+                  minlength={6}
                   required
                 />
               </FormDialog>

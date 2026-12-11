@@ -22,14 +22,17 @@ export function StatsPage(props: { filters: Record<string, string | undefined>; 
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "商户" },
+          { label: "商户管理" },
           { label: "商户统计" },
         ]}
       />
 
       <ListPanel>
         <SimpleFilterBar action="/admin/stats" resetHref="/admin/stats">
-          <label>统计日期（UTC） <input class="input" type="date" name="date" value={props.filters.date} /></label>
+          <label class="flex items-center gap-2 text-sm">
+            <span class="shrink-0">统计日期（UTC）</span>
+            <input class="input h-9" type="date" name="date" value={props.filters.date} />
+          </label>
           <FilterInput label="商户 ID" name="merchant_id" value={props.filters.merchant_id} numeric />
           <FilterInput label="币种" name="currency" value={props.filters.currency} />
           <FilterSelect label="方向" name="direction" value={props.filters.direction ?? ""} options={[

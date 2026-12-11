@@ -33,13 +33,28 @@ const DEFAULT_CALLBACK_SECRET = "mock-callback-secret";
 
 /**
  * 模拟网关：不调用任何上游，用于本地联调与自动化测试。
- * adapter_config 示例：{ "fail": false, "latencyMs": 30 }
+ *
+ * adapter_config 配置模板：
+ * ```json
+ * {
+ *   "fail": false,
+ *   "latencyMs": 30,
+ *   "payUrlBase": "https://mock.pay.local/pay",
+ *   "callbackSecret": "mock-callback-secret",
+ *   "queryStatus": "pending",
+ *   "simulateOutcomes": false,
+ *   "simulatePool": false,
+ *   "authorizationUrl": "https://example.com/auth",
+ *   "demoAuthorization": "demo-grant",
+ *   "demoExternalId": "demo-user-1"
+ * }
+ * ```
  */
 export class MockAdapter implements GatewayAdapter {
   readonly uri = "mock";
-  private config: MockConfig = {};
+  private readonly config: MockConfig;
 
-  async init(config: Record<string, unknown>): Promise<void> {
+  constructor(config: Record<string, unknown> = {}) {
     this.config = config as MockConfig;
   }
 

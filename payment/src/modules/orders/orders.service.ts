@@ -513,7 +513,12 @@ export const ordersService = {
       if (result.status === PAY_STATUS.PAID) {
         return (await ordersService.queryOrder(orderId)).order;
       }
-      if (result.status !== PAY_STATUS.FAILED && result.status !== PAY_STATUS.RETURNED) {
+      const isOverdue = order.expires_at !== null && order.expires_at <= new Date();
+      const canCloseUpstream =
+        result.status === PAY_STATUS.FAILED ||
+        result.status === PAY_STATUS.RETURNED ||
+        (isOverdue && result.status === PAY_STATUS.PENDING);
+      if (!canCloseUpstream) {
         throw new OrderStateError(orderId, "尚未确认上游不会付款");
       }
     } else if (order.pay_status !== PAY_STATUS.RETURNED && order.pay_status !== PAY_STATUS.PENDING) {
@@ -526,7 +531,10 @@ export const ordersService = {
       }).where(and(eq(orders.id, orderId), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
       if (row?.gateway_id) {
         const [gateway] = await tx.select().from(gateways).where(eq(gateways.id,row.gateway_id));
-        if (gateway?.adapter_uri === "mock" && gateway.adapter_config.simulatePool === true)
+        if (
+          (gateway?.adapter_uri === "mock" && gateway.adapter_config.simulatePool === true) ||
+          gateway?.adapter_uri === "douyin"
+        )
           await finishMockPool(tx,row);
       }
       return row;
@@ -675,6 +683,7 @@ async function dispatchOrder(order: Order, routes: RouteMatch[], description?: s
       isNull(orders.deleted_at), requestMatches(order))).returning();
     if (!attempt) return findOrder(order.id);
     const params = {
+      orderId: order.id, gatewayId: route.gateway.id,
       orderNo: requestNo, merchantNo: order.merchant_no, amount: order.amount,
       currency: order.currency, notifyUrl: order.notify_url, subject: description, payload: order.payload ?? {},
     };

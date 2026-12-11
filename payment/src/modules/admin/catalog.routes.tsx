@@ -9,7 +9,6 @@ import { portalService } from "../../services/portal.service";
 import { routingService } from "../../services/routing.service";
 import { ChannelsPage } from "../../views/admin/channels";
 import { GatewaysPage } from "../../views/admin/gateways";
-import { InterfacesPage } from "../../views/admin/interfaces";
 import { ProductsPage } from "../../views/admin/products";
 import {
   bindChannelSchema,
@@ -20,8 +19,6 @@ import {
   gatewayAdapterSchema,
   gatewayCreateSchema,
   gatewayUpdateSchema,
-  interfaceCreateSchema,
-  interfaceUpdateSchema,
   productCreateSchema,
   productUpdateSchema,
 } from "./admin.schema";
@@ -355,27 +352,23 @@ catalogRouter.get(
       direction: c.req.query("direction") || undefined,
     };
     const { page, limit } = parsePagination(c.req.query());
-    const [result, interfaces] = await Promise.all([
-      portalService.listGateways({
-        q: filters.q,
-        page,
-        limit,
-        id: parseId(filters.id),
-        created_from: filters.created_from,
-        created_to: filters.created_to,
-        updated_from: filters.updated_from,
-        updated_to: filters.updated_to,
-        trash: filters.trash,
-        enabled: parseBool(filters.enabled),
-        direction: filters.direction,
-      }),
-      catalogService.interfaceOptions(),
-    ]);
+    const result = await portalService.listGateways({
+      q: filters.q,
+      page,
+      limit,
+      id: parseId(filters.id),
+      created_from: filters.created_from,
+      created_to: filters.created_to,
+      updated_from: filters.updated_from,
+      updated_to: filters.updated_to,
+      trash: filters.trash,
+      enabled: parseBool(filters.enabled),
+      direction: filters.direction,
+    });
     return c.render(
       <GatewaysPage
         result={result}
         filters={filters}
-        interfaces={interfaces}
         error={c.req.query("error")}
         notice={c.req.query("notice")}
         canWrite={hasPermission(c, "gateway.manage.write")}
@@ -519,115 +512,5 @@ catalogRouter.post(
       .filter((id) => Number.isInteger(id) && id > 0);
     await routingService.removeGateways(ids);
     return c.redirect("/admin/gateways", 303);
-  },
-);
-
-catalogRouter.get(
-  "/interfaces",
-  requirePermission("interface.manage.view"),
-  async (c) => {
-    const filters = {
-      q: c.req.query("q")?.trim() || undefined,
-      id: c.req.query("id") || undefined,
-      created_from: c.req.query("created_from") || undefined,
-      created_to: c.req.query("created_to") || undefined,
-      updated_from: c.req.query("updated_from") || undefined,
-      updated_to: c.req.query("updated_to") || undefined,
-      trash: c.req.query("trash") || undefined,
-      enabled: c.req.query("enabled") || undefined,
-    };
-    const interfaces = await catalogService.listInterfaces({
-      q: filters.q,
-      id: parseId(filters.id),
-      created_from: filters.created_from,
-      created_to: filters.created_to,
-      updated_from: filters.updated_from,
-      updated_to: filters.updated_to,
-      trash: filters.trash,
-      enabled: parseBool(filters.enabled),
-    });
-    return c.render(
-      <InterfacesPage
-        interfaces={interfaces}
-        filters={filters}
-        error={c.req.query("error")}
-        notice={c.req.query("notice")}
-        canWrite={hasPermission(c, "interface.manage.write")}
-      />,
-      { title: "支付接口", user: c.get("user") },
-    );
-  },
-);
-
-catalogRouter.post(
-  "/interfaces",
-  requirePermission("interface.manage.write"),
-  async (c) => {
-    const parsed = interfaceCreateSchema.safeParse(
-      formValues(await c.req.parseBody()),
-    );
-    if (!parsed.success) {
-      return c.redirect(
-        errorRedirect("/admin/interfaces", firstIssue(parsed.error)),
-        303,
-      );
-    }
-    try {
-      await catalogService.createInterface(parsed.data);
-      return c.redirect(noticeRedirect("/admin/interfaces", "适配器已登记"), 303);
-    } catch (err) {
-      return c.redirect(errorRedirect("/admin/interfaces", errorMessage(err)), 303);
-    }
-  },
-);
-
-catalogRouter.post(
-  "/interfaces/:id/update",
-  requirePermission("interface.manage.write"),
-  async (c) => {
-    const parsed = interfaceUpdateSchema.safeParse(
-      formValues(await c.req.parseBody()),
-    );
-    if (!parsed.success) {
-      return c.redirect(
-        errorRedirect("/admin/interfaces", firstIssue(parsed.error)),
-        303,
-      );
-    }
-    try {
-      await catalogService.updateInterface(Number(c.req.param("id")), parsed.data);
-      return c.redirect(noticeRedirect("/admin/interfaces", "适配器已更新"), 303);
-    } catch (err) {
-      return c.redirect(errorRedirect("/admin/interfaces", errorMessage(err)), 303);
-    }
-  },
-);
-
-catalogRouter.post(
-  "/interfaces/:id/delete",
-  requirePermission("interface.manage.write"),
-  async (c) => {
-    try {
-      await catalogService.removeInterface(Number(c.req.param("id")));
-      return c.redirect(noticeRedirect("/admin/interfaces", "适配器已删除"), 303);
-    } catch (err) {
-      return c.redirect(errorRedirect("/admin/interfaces", errorMessage(err)), 303);
-    }
-  },
-);
-
-catalogRouter.post(
-  "/interfaces/bulk-delete",
-  requirePermission("interface.manage.write"),
-  async (c) => {
-    const ids = parseIds(await c.req.formData());
-    const result = await catalogService.removeInterfaces(ids);
-    return c.redirect(
-      noticeRedirect(
-        "/admin/interfaces",
-        `已删除 ${result.deleted} 个适配器，跳过 ${result.skipped} 个`,
-      ),
-      303,
-    );
   },
 );

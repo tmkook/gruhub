@@ -124,7 +124,7 @@ export function GatewaysDashboardPage(props: {
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "看板" },
+          { label: "数据看板" },
           { label: "网关看板" },
         ]}
       />
@@ -153,7 +153,7 @@ export function MerchantsDashboardPage(props: {
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "看板" },
+          { label: "数据看板" },
           { label: "商户看板" },
         ]}
       />
@@ -194,7 +194,7 @@ export function SystemDashboardPage(props: {
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "看板" },
+          { label: "数据看板" },
           { label: "系统统计" },
         ]}
       />

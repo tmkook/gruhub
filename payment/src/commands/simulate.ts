@@ -32,7 +32,7 @@ if (!password || !callbackSecret || !grant || !cert || !key)
 const [appRow] =
   await client`select app_id,app_key from merchant_apps where app_id='app_demo_000000000001'`;
 const [gateway] =
-  await client`select id from gateways where name='Mock Gateway A' and adapter_uri='mock'`;
+  await client`select id from gateways where name='演示代收网关 A' and adapter_uri='mock'`;
 if (!appRow || !gateway) throw new Error("请先初始化模拟数据库");
 const application = appRow;
 const notifyKey = upstreamNotifyKey(gateway.id);
@@ -106,8 +106,8 @@ const config = JSON.stringify({
 });
 await client`update gateways set adapter_config=${config}::jsonb where id=${gateway.id}`;
 await client`update gateways set adapter_config=${JSON.stringify({ simulateOutcomes: true, callbackSecret, latencyMs: 100 })}::jsonb
-  where name='Mock Gateway Payout' and adapter_uri='mock'`;
-await client`update gateways set enabled=false where name='Mock Gateway B' and adapter_uri='mock'`;
+  where name='演示代付网关' and adapter_uri='mock'`;
+await client`update gateways set enabled=false where name='演示代收网关 B' and adapter_uri='mock'`;
 await client`update merchant_apps set notify_url=${receiverUrl + "/merchant"} where app_id=${application.app_id}`;
 const startingBalance = 500_000_000;
 await client`insert into clients(gateway_id,username,password_hash,nickname,currency,balance)

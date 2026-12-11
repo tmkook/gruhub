@@ -5,7 +5,6 @@ import {
   channel_gateways,
   channels,
   gateways,
-  payment_interfaces,
   product_channels,
   products,
 } from "#database/schema";
@@ -62,17 +61,6 @@ export interface ChannelRow {
   created_at: Date;
   gateway_count: number;
   gateways: ChannelGatewayBinding[];
-}
-
-export interface InterfaceRow {
-  id: number;
-  uri: string;
-  name: string;
-  description: string;
-  builtin: boolean;
-  enabled: boolean;
-  created_at: Date;
-  gateway_count: number;
 }
 
 export interface CatalogListFilter {
@@ -517,149 +505,5 @@ export const catalogService = {
       )
       .returning();
     return updated;
-  },
-
-  async listInterfaces(
-    filter: CatalogListFilter = {},
-  ): Promise<InterfaceRow[]> {
-    const conditions = [
-      filter.trash === "1"
-        ? isNotNull(payment_interfaces.deleted_at)
-        : isNull(payment_interfaces.deleted_at),
-    ];
-    if (filter.q) conditions.push(containsText(filter.q, payment_interfaces.name, payment_interfaces.uri));
-    if (filter.enabled !== undefined) {
-      conditions.push(eq(payment_interfaces.enabled, filter.enabled));
-    }
-    if (filter.id !== undefined && !Number.isNaN(filter.id)) {
-      conditions.push(eq(payment_interfaces.id, filter.id));
-    }
-    if (filter.created_from) {
-      const from = dayStart(filter.created_from);
-      if (from) conditions.push(gte(payment_interfaces.created_at, from));
-    }
-    if (filter.created_to) {
-      const to = dayEnd(filter.created_to);
-      if (to) conditions.push(lte(payment_interfaces.created_at, to));
-    }
-    if (filter.updated_from) {
-      const from = dayStart(filter.updated_from);
-      if (from) conditions.push(gte(payment_interfaces.updated_at, from));
-    }
-    if (filter.updated_to) {
-      const to = dayEnd(filter.updated_to);
-      if (to) conditions.push(lte(payment_interfaces.updated_at, to));
-    }
-    const rows = await db
-      .select({
-        id: payment_interfaces.id,
-        uri: payment_interfaces.uri,
-        name: payment_interfaces.name,
-        description: payment_interfaces.description,
-        builtin: payment_interfaces.builtin,
-        enabled: payment_interfaces.enabled,
-        created_at: payment_interfaces.created_at,
-        gateway_count: sql<number>`(
-          select count(*) from gateways g
-          where g.adapter_uri = ${payment_interfaces.uri} and g.deleted_at is null
-        )`,
-      })
-      .from(payment_interfaces)
-      .where(and(...conditions))
-      .orderBy(desc(payment_interfaces.id));
-    return rows.map((row) => ({ ...row, gateway_count: Number(row.gateway_count) }));
-  },
-
-  async interfaceOptions() {
-    return db
-      .select({
-        uri: payment_interfaces.uri,
-        name: payment_interfaces.name,
-      })
-      .from(payment_interfaces)
-      .where(
-        and(
-          isNull(payment_interfaces.deleted_at),
-          eq(payment_interfaces.enabled, true),
-        ),
-      )
-      .orderBy(asc(payment_interfaces.id));
-  },
-
-  async createInterface(input: {
-    uri: string;
-    name: string;
-    description: string;
-  }) {
-    const uri = input.uri.trim();
-    if (!/^[a-z][a-z0-9-]{1,63}$/.test(uri)) {
-      throw new CatalogError("适配器 URI 需以小写字母开头，仅含小写字母/数字/-");
-    }
-    const [existing] = await db
-      .select({ id: payment_interfaces.id })
-      .from(payment_interfaces)
-      .where(eq(payment_interfaces.uri, uri))
-      .limit(1);
-    if (existing) throw new CatalogError("适配器 URI 已存在");
-    const [created] = await db
-      .insert(payment_interfaces)
-      .values({
-        uri,
-        name: input.name,
-        description: input.description,
-        builtin: false,
-        enabled: true,
-      })
-      .returning();
-    return created!;
-  },
-
-  async updateInterface(
-    id: number,
-    input: { name: string; description: string; enabled: boolean },
-  ) {
-    const [updated] = await db
-      .update(payment_interfaces)
-      .set({ ...input, updated_at: new Date() })
-      .where(
-        and(eq(payment_interfaces.id, id), isNull(payment_interfaces.deleted_at)),
-      )
-      .returning();
-    if (!updated) throw new CatalogError("支付接口不存在");
-    return updated;
-  },
-
-  async removeInterface(id: number) {
-    const [row] = await db
-      .select()
-      .from(payment_interfaces)
-      .where(
-        and(eq(payment_interfaces.id, id), isNull(payment_interfaces.deleted_at)),
-      )
-      .limit(1);
-    if (!row) throw new CatalogError("支付接口不存在");
-    if (row.builtin) throw new CatalogError("内置适配器不可删除，可停用");
-    await db
-      .update(payment_interfaces)
-      .set({ enabled: false, deleted_at: new Date(), updated_at: new Date() })
-      .where(eq(payment_interfaces.id, id));
-  },
-
-  async removeInterfaces(
-    ids: number[],
-  ): Promise<{ deleted: number; skipped: number }> {
-    if (ids.length === 0) return { deleted: 0, skipped: 0 };
-    const rows = await db
-      .update(payment_interfaces)
-      .set({ enabled: false, deleted_at: new Date(), updated_at: new Date() })
-      .where(
-        and(
-          inArray(payment_interfaces.id, ids),
-          isNull(payment_interfaces.deleted_at),
-          eq(payment_interfaces.builtin, false),
-        ),
-      )
-      .returning({ id: payment_interfaces.id });
-    return { deleted: rows.length, skipped: ids.length - rows.length };
   },
 };

@@ -7,7 +7,7 @@ const enabledField = z
 export const merchantCreateSchema = z.object({
   currency: z.string().regex(/^[A-Z]{3}$/).default("USD"),
   username: z.string().min(3).max(64),
-  password: z.string().min(8).max(72),
+  password: z.string().min(6).max(72),
   full_name: z.string().min(1).max(128),
   short_name: z.string().min(1).max(64),
   legal_name: z.string().min(1).max(64),
@@ -64,7 +64,7 @@ export type GatewayCreateInput = z.infer<typeof gatewayCreateSchema>;
 export const accountCreateSchema = z.object({
   name: z.string().min(1).max(64),
   email: z.email(),
-  password: z.string().min(8).max(72),
+  password: z.string().min(6).max(72),
   role: z.string().min(2).max(32),
 });
 
@@ -76,8 +76,8 @@ export const accountUpdateSchema = z.object({
 
 export const passwordSchema = z.object({
   current_password: z.string().min(1),
-  new_password: z.string().min(8).max(72),
-  confirm_password: z.string().min(8).max(72),
+  new_password: z.string().min(6).max(72),
+  confirm_password: z.string().min(6).max(72),
 });
 
 export const roleCreateSchema = z.object({
@@ -179,18 +179,6 @@ export const bindGatewaySchema = z.object({
   priority: z.coerce.number().int().min(1),
   weight: z.coerce.number().int().min(1),
   enabled: enabledField.default(true),
-});
-
-export const interfaceCreateSchema = z.object({
-  uri: z.string().min(2).max(64),
-  name: z.string().min(1).max(128),
-  description: z.string().max(255).optional().default(""),
-});
-
-export const interfaceUpdateSchema = z.object({
-  name: z.string().min(1).max(128),
-  description: z.string().max(255).optional().default(""),
-  enabled: enabledField,
 });
 
 export const merchantProductRatesSchema = z.object({

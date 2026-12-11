@@ -1,4 +1,6 @@
 export interface PayinParams {
+  orderId?: number;
+  gatewayId?: number;
   payload?: Record<string, unknown>;
   orderNo: string;
   merchantNo: string;
@@ -79,9 +81,8 @@ export interface GatewayAdapter {
   /** 仅接收渠道正式授权凭据。明确无效返回 null，传输失败抛错。 */
   getUserInfo?(grant: string): Promise<{ externalId: string; nickname: string; balance: number } | null>;
   createPreorder?(input: { signal: AbortSignal; requestId: string; deviceId: number; accountId: number; amount: number; currency: string }):
-    Promise<{ payUrl: string; expiresAt: Date }>;
+    Promise<{ payUrl: string; expiresAt: Date; payParams?: Record<string, unknown> }>;
   readonly uri: string;
-  init(config: Record<string, unknown>): Promise<void>;
   createPayin(params: PayinParams): Promise<PayinResult>;
   createPayout(params: PayoutParams): Promise<PayoutResult>;
   query(orderNo: string): Promise<QueryResult>;

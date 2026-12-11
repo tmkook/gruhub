@@ -3,13 +3,13 @@ import { and, eq } from "drizzle-orm";
 import { auth } from "../auth";
 import { client, db } from "./index";
 import {
+  admin_menu_items,
   channel_gateways,
   channels,
   gateways,
   merchant_apps,
   merchant_products,
   merchants,
-  payment_interfaces,
   permissions,
   product_channels,
   products,
@@ -28,16 +28,18 @@ import { PERMISSION_CATALOG, ROLE_SEEDS } from "#library/rbac";
  * - 运行：bun run seed:system / seed:business / seed:demo
  */
 
+const DEMO_PASSWORD = "123456";
+
 const DEMO_MERCHANT = {
   username: "demo",
-  password: "dev-only-plain-password",
+  password: DEMO_PASSWORD,
   full_name: "演示商户有限公司",
   short_name: "演示商户",
-  legal_name: "张三",
+  legal_name: "演示法人",
   legal_phone: "13800000000",
-  legal_email: "demo@example.com",
+  legal_email: "merchant@demo.com",
   legal_idcard: "110101199001011234",
-  legal_address: "示例市示例区示例路 1 号",
+  legal_address: "演示市演示区演示路 1 号",
   legal_entity_type: "company",
   currency: "USD",
   contract_agreed: true,
@@ -46,17 +48,18 @@ const DEMO_MERCHANT = {
 
 const DEMO_APP = {
   app_id: "app_demo_000000000001",
-  app_key: "demo_secret_key_change_me_0000000001",
-  app_name: "demo-app",
-  notify_url: "https://merchant.example.com/callback",
+  app_key: "demo_secret_key_0000000000000001",
+  app_name: "演示应用",
+  notify_url: "https://demo.example.com/callback",
   allowed_ips: [] as string[],
   enabled: true,
 };
 
-const DEMO_PRODUCT = { code: "888", name: "标准代收" } as const;
-const DEMO_PAYOUT_PRODUCT = { code: "999", name: "标准代付" } as const;
-const DEMO_TEST_PRODUCT = { code: "886", name: "测试收银台" } as const;
-const DEMO_CHANNEL = { name: "mock-channel", remark: "本地模拟通道" } as const;
+const DEMO_PRODUCT = { code: "888", name: "演示代收" } as const;
+const DEMO_PAYOUT_PRODUCT = { code: "999", name: "演示代付" } as const;
+const DEMO_TEST_PRODUCT = { code: "886", name: "演示收银台" } as const;
+const DEMO_CHANNEL = { name: "演示模拟通道", remark: "本地模拟测试通道" } as const;
+const DEMO_TEST_CHANNEL = { name: "演示收银台通道", remark: "测试收银台专用通道" } as const;
 
 type GatewaySeed = {
   name: string;
@@ -72,7 +75,7 @@ type GatewaySeed = {
 
 const DEMO_GATEWAYS = [
   {
-    name: "Mock Gateway A",
+    name: "演示代收网关 A",
     currency: "USD",
     direction: "payin",
     pay_type: "other",
@@ -83,7 +86,7 @@ const DEMO_GATEWAYS = [
     enabled: true,
   },
   {
-    name: "Mock Gateway B",
+    name: "演示代收网关 B",
     currency: "USD",
     direction: "payin",
     pay_type: "other",
@@ -97,7 +100,7 @@ const DEMO_GATEWAYS = [
 
 /** 代付网关：模拟银行转账 */
 const DEMO_PAYOUT_GATEWAY: GatewaySeed = {
-  name: "Mock Gateway Payout",
+  name: "演示代付网关",
   currency: "USD",
   direction: "payout",
   pay_type: "bank",
@@ -107,6 +110,84 @@ const DEMO_PAYOUT_GATEWAY: GatewaySeed = {
   adapter_config: { latencyMs: 20 },
   enabled: true,
 } as const;
+
+const ADMIN_MENU_SEEDS: Array<
+  | { label: string; icon: string; href: string; sort_order: number }
+  | {
+      label: string;
+      icon: string;
+      sort_order: number;
+      children: Array<{ label: string; icon: string; href: string; sort_order: number }>;
+    }
+> = [
+  { label: "主页", icon: "home", href: "/admin", sort_order: 1 },
+  {
+    label: "数据看板",
+    icon: "stats",
+    sort_order: 2,
+    children: [
+      { label: "系统统计", icon: "stats", href: "/admin/dashboard/system", sort_order: 1 },
+      { label: "商户看板", icon: "merchants", href: "/admin/dashboard/merchants", sort_order: 2 },
+      { label: "网关看板", icon: "gateways", href: "/admin/dashboard/gateways", sort_order: 3 },
+    ],
+  },
+  {
+    label: "订单管理",
+    icon: "orders",
+    sort_order: 3,
+    children: [
+      { label: "代收订单", icon: "orders", href: "/admin/orders?direction=payin", sort_order: 1 },
+      { label: "代付订单", icon: "orders", href: "/admin/orders?direction=payout", sort_order: 2 },
+      { label: "结算管理", icon: "check", href: "/admin/settlements", sort_order: 3 },
+      { label: "回调管理", icon: "webhook", href: "/admin/callbacks", sort_order: 4 },
+      { label: "测试建单", icon: "receipt", href: "/admin/test-orders", sort_order: 5 },
+    ],
+  },
+  {
+    label: "商户管理",
+    icon: "merchants",
+    sort_order: 4,
+    children: [
+      { label: "商户列表", icon: "merchants", href: "/admin/merchants", sort_order: 1 },
+      { label: "商户应用", icon: "grid", href: "/admin/apps", sort_order: 2 },
+      { label: "商户账单", icon: "receipt", href: "/admin/bills", sort_order: 3 },
+      { label: "商户统计", icon: "stats", href: "/admin/stats", sort_order: 4 },
+    ],
+  },
+  {
+    label: "通道管理",
+    icon: "route",
+    sort_order: 5,
+    children: [
+      { label: "主通道管理", icon: "package", href: "/admin/products", sort_order: 1 },
+      { label: "子通道管理", icon: "route", href: "/admin/channels", sort_order: 2 },
+      { label: "网关管理", icon: "gateways", href: "/admin/gateways", sort_order: 3 },
+    ],
+  },
+  {
+    label: "上游核销",
+    icon: "gateways",
+    sort_order: 6,
+    children: [
+      { label: "核销客户", icon: "users", href: "/admin/upstream/clients", sort_order: 1 },
+      { label: "核销设备", icon: "grid", href: "/admin/upstream/devices", sort_order: 2 },
+      { label: "核销账号", icon: "key", href: "/admin/upstream/accounts", sort_order: 3 },
+      { label: "核销码池", icon: "orders", href: "/admin/upstream/pool", sort_order: 4 },
+    ],
+  },
+  {
+    label: "系统管理",
+    icon: "settings",
+    sort_order: 7,
+    children: [
+      { label: "账号管理", icon: "users", href: "/admin/users", sort_order: 1 },
+      { label: "角色管理", icon: "shield", href: "/admin/roles", sort_order: 2 },
+      { label: "权限管理", icon: "key", href: "/admin/permissions", sort_order: 3 },
+      { label: "菜单管理", icon: "menu", href: "/admin/menus", sort_order: 4 },
+      { label: "系统配置", icon: "settings", href: "/admin/settings", sort_order: 5 },
+    ],
+  },
+];
 
 const DEFAULT_SETTINGS = [
   {
@@ -148,12 +229,10 @@ async function main() {
       await seedSystem();
       break;
     case "business":
-      await ensurePaymentInterfaces();
       break;
     case "demo":
       if (env.NODE_ENV === "production") throw new Error("生产环境不能初始化演示数据");
       await seedSystem();
-      await ensurePaymentInterfaces();
       await seedDemo();
       break;
     default:
@@ -165,10 +244,11 @@ async function main() {
 async function seedSystem() {
   const email = process.env.SEED_ADMIN_EMAIL?.trim();
   const password = process.env.SEED_ADMIN_PASSWORD;
-  if ((email || password) && (!email || !password || password.length < 12))
-    throw new Error("请同时设置管理员邮箱和至少 12 个字符的密码");
+  if ((email || password) && (!email || !password || password.length < 6))
+    throw new Error("请同时设置管理员邮箱和至少 6 个字符的密码");
   await ensureSettings();
   await ensureRbac();
+  await ensureAdminMenus();
   if (email && password) {
     await ensureUser({ email, password, name: "系统管理员", role: "admin", merchantId: null });
   }
@@ -184,9 +264,9 @@ async function seedDemo() {
   const gatewayB = await ensureGateway(DEMO_GATEWAYS[1]);
   const payoutGateway = await ensureGateway(DEMO_PAYOUT_GATEWAY);
   const testProduct = await ensureProduct(DEMO_TEST_PRODUCT);
-  const testChannel = await ensureChannel({ name: "Mock 收银台通道", remark: "测试订单专用" });
+  const testChannel = await ensureChannel(DEMO_TEST_CHANNEL);
   const testGateway = await ensureGateway({
-    ...DEMO_GATEWAYS[0], name: "Mock 收银台网关", adapter_config: {},
+    ...DEMO_GATEWAYS[0], name: "演示收银台网关", adapter_config: {},
   });
 
   await ensureMerchantProduct(merchant.id, product.id, "payin", 100);
@@ -209,12 +289,12 @@ async function seedDemo() {
     checkout_product_code: testProduct.code,
     payout_product_code: payoutProduct.code,
     channel: channel.name,
-    gateways: [gatewayA.name, gatewayB.name, payoutGateway.name],
+    gateways: [gatewayA.name, gatewayB.name, payoutGateway.name, testGateway.name],
     settings: DEFAULT_SETTINGS.map((item) => item.key),
-    admin_login: "admin@example.com / admin123456",
-    operator_login: "operator@example.com / operator123456",
-    finance_login: "finance@example.com / finance123456",
-    merchant_login: "merchant@example.com / merchant123456",
+    admin_login: `admin@demo.com / ${DEMO_PASSWORD}`,
+    operator_login: `operator@demo.com / ${DEMO_PASSWORD}`,
+    finance_login: `finance@demo.com / ${DEMO_PASSWORD}`,
+    merchant_login: `merchant@demo.com / ${DEMO_PASSWORD}`,
   });
 }
 
@@ -380,29 +460,29 @@ main()
 /** 后台账号：管理员 + 演示商户，幂等（已存在则同步角色与绑定） */
 async function ensureUsers(merchantId: number) {
   await ensureUser({
-    email: "admin@example.com",
-    password: "admin123456",
+    email: "admin@demo.com",
+    password: DEMO_PASSWORD,
     name: "演示管理员",
     role: "admin",
     merchantId: null,
   });
   await ensureUser({
-    email: "operator@example.com",
-    password: "operator123456",
+    email: "operator@demo.com",
+    password: DEMO_PASSWORD,
     name: "演示运营",
     role: "operator",
     merchantId: null,
   });
   await ensureUser({
-    email: "finance@example.com",
-    password: "finance123456",
+    email: "finance@demo.com",
+    password: DEMO_PASSWORD,
     name: "演示财务",
     role: "finance",
     merchantId: null,
   });
   await ensureUser({
-    email: "merchant@example.com",
-    password: "merchant123456",
+    email: "merchant@demo.com",
+    password: DEMO_PASSWORD,
     name: "演示商户",
     role: "merchant",
     merchantId,
@@ -510,16 +590,44 @@ async function ensureRbac() {
   }
 }
 
-/** 支付接口（适配器）注册表 */
-async function ensurePaymentInterfaces() {
-  await db
-    .insert(payment_interfaces)
-    .values({
-      uri: "mock",
-      name: "Mock 适配器",
-      description: "本地模拟网关，用于开发联调与自动化测试",
-      builtin: true,
-      enabled: true,
-    })
-    .onConflictDoNothing({ target: payment_interfaces.uri });
+/** 后台菜单：同步规范化的分组、名称与排序 */
+async function ensureAdminMenus() {
+  await db.transaction(async (tx) => {
+    await tx.delete(admin_menu_items);
+    for (const node of ADMIN_MENU_SEEDS) {
+      if ("href" in node) {
+        await tx.insert(admin_menu_items).values({
+          parent_id: null,
+          href: node.href,
+          label: node.label,
+          icon: node.icon,
+          sort_order: node.sort_order,
+          enabled: true,
+        });
+        continue;
+      }
+      const [group] = await tx
+        .insert(admin_menu_items)
+        .values({
+          parent_id: null,
+          href: null,
+          label: node.label,
+          icon: node.icon,
+          sort_order: node.sort_order,
+          enabled: true,
+        })
+        .returning();
+      if (!group) continue;
+      for (const child of node.children) {
+        await tx.insert(admin_menu_items).values({
+          parent_id: group.id,
+          href: child.href,
+          label: child.label,
+          icon: child.icon,
+          sort_order: child.sort_order,
+          enabled: true,
+        });
+      }
+    }
+  });
 }

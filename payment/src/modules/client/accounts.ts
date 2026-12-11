@@ -20,7 +20,7 @@ function seal(grant: string) {
   const bytes = Buffer.concat([cipher.update(grant, "utf8"), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), bytes]).toString("base64");
 }
-function open(value: string) {
+export function openCredential(value: string) {
   const bytes = Buffer.from(value, "base64");
   const decipher = createDecipheriv(
     "aes-256-gcm",
@@ -33,10 +33,9 @@ function open(value: string) {
     decipher.final(),
   ]).toString();
 }
-async function verifier(channel: Channel) {
-  const adapter = loadAdapter(channel.adapter_uri);
+function verifier(channel: Channel) {
+  const adapter = loadAdapter(channel.adapter_uri, channel.adapter_config);
   if (!adapter.getUserInfo) throw new ClientError("当前网关尚未接入账号授权");
-  await adapter.init(channel.adapter_config);
   return adapter.getUserInfo.bind(adapter);
 }
 export async function authorize(
@@ -45,7 +44,7 @@ export async function authorize(
   grant: string,
   accountId?: number,
 ) {
-  const info = await (await verifier(channel))(grant);
+  const info = await verifier(channel)(grant);
   if (!info) throw new ClientError("授权无效，请重新获取");
   if (accountId) {
     const existing =
@@ -73,11 +72,11 @@ export async function checkAccounts(owner: Owner, channel: Channel) {
     and enabled and login_status and cookie is not null and deleted_at is null
     and (last_check_at is null or last_check_at <= now()-interval '30 minutes')`;
   if (!accounts.length) return;
-  const verify = await verifier(channel);
+  const verify = verifier(channel);
   for (const account of accounts) {
     let info;
     try {
-      info = await verify(open(account.cookie));
+      info = await verify(openCredential(account.cookie));
     } catch {
       // A transient upstream failure leaves authorization intact until the next scheduled check.
       await client`update client_device_accounts set last_check_at=now() where id=${account.id} and cookie=${account.cookie}`;

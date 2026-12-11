@@ -35,8 +35,8 @@ export function SettingsPage(props: {
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "系统" },
-          { label: "配置管理" },
+          { label: "系统管理" },
+          { label: "系统配置" },
         ]}
       />
 

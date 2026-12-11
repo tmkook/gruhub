@@ -96,9 +96,10 @@ merchantsRouter.get(
         result={result}
         filters={filters}
         error={c.req.query("error")}
+        notice={c.req.query("notice")}
         canWrite={hasPermission(c, "merchant.manage.write")}
       />,
-      { title: "商户管理", user: c.get("user") },
+      { title: "商户列表", user: c.get("user") },
     );
   },
 );
@@ -174,24 +175,25 @@ merchantsRouter.post(
   requirePermission("merchant.manage.write"),
   async (c) => {
     const id = Number(c.req.param("id"));
-    const parsed = merchantUpdateSchema.safeParse(
-      formValues(await c.req.parseBody()),
-    );
+    const raw = formValues(await c.req.parseBody());
+    const redirectBase =
+      raw.return_to === "/admin/merchants" ? "/admin/merchants" : `/admin/merchants/${id}`;
+    const parsed = merchantUpdateSchema.safeParse(raw);
     if (!parsed.success) {
       return c.redirect(
-        errorRedirect(`/admin/merchants/${id}`, firstIssue(parsed.error)),
+        errorRedirect(redirectBase, firstIssue(parsed.error)),
         303,
       );
     }
     try {
       await merchantsService.update(id, parsed.data);
       return c.redirect(
-        noticeRedirect(`/admin/merchants/${id}`, "商户资料已更新"),
+        noticeRedirect(redirectBase, "商户资料已更新"),
         303,
       );
     } catch (err) {
       return c.redirect(
-        errorRedirect(`/admin/merchants/${id}`, errorMessage(err)),
+        errorRedirect(redirectBase, errorMessage(err)),
         303,
       );
     }

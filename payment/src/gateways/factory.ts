@@ -1,9 +1,13 @@
 import type { GatewayAdapter } from "./base-adapter";
+import { DouyinAdapter } from "./douyin";
 import { MockAdapter } from "./mock";
 
+type AdapterFactory = (config: Record<string, unknown>) => GatewayAdapter;
+
 /** adapter_uri → 构造器。新增网关在此注册。 */
-const registry = new Map<string, () => GatewayAdapter>([
-  ["mock", () => new MockAdapter()],
+const registry = new Map<string, AdapterFactory>([
+  ["mock", (config) => new MockAdapter(config)],
+  ["douyin", (config) => new DouyinAdapter(config)],
 ]);
 
 export class UnsupportedAdapterError extends Error {
@@ -13,12 +17,15 @@ export class UnsupportedAdapterError extends Error {
   }
 }
 
-export function loadAdapter(uri: string): GatewayAdapter {
+export function loadAdapter(
+  uri: string,
+  config: Record<string, unknown> = {},
+): GatewayAdapter {
   const create = registry.get(uri);
   if (!create) throw new UnsupportedAdapterError(uri);
-  return create();
+  return create(config);
 }
 
-export function registerAdapter(uri: string, create: () => GatewayAdapter): void {
+export function registerAdapter(uri: string, create: AdapterFactory): void {
   registry.set(uri, create);
 }

@@ -40,7 +40,6 @@ export interface GatewayFilters {
 export function GatewaysPage(props: {
   result: GatewayListResult;
   filters: GatewayFilters;
-  interfaces: Array<{ uri: string; name: string }>;
   error?: string;
   notice?: string;
   canWrite?: boolean;
@@ -57,10 +56,6 @@ export function GatewaysPage(props: {
     direction: props.filters.direction,
     limit: String(props.result.limit),
   });
-  const interfaceOptions = props.interfaces.map((item) => ({
-    value: item.uri,
-    label: `${item.name}（${item.uri}）`,
-  }));
 
   return (
     <>
@@ -70,7 +65,7 @@ export function GatewaysPage(props: {
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "产品" },
+          { label: "通道管理" },
           { label: "网关管理" },
         ]}
       />
@@ -285,11 +280,13 @@ export function GatewaysPage(props: {
             <TextField label="支付方式" name="pay_type" value="other" required />
             <TextField label="成本费率（bp）" name="fee_rate" type="number" required />
             <TextField label="固定成本（分）" name="fee_fixed" type="number" value="0" />
-            <SelectField
-              label="适配器"
+            <TextField
+              label="adapter_uri"
               name="adapter_uri"
-              value={interfaceOptions[0]?.value ?? "mock"}
-              options={interfaceOptions}
+              value="mock"
+              placeholder="例如 mock、douyin"
+              maxlength={256}
+              required
             />
             <TextField label="图标 URL" name="icon_url" maxlength={128} />
             <TextField label="备注" name="remark" maxlength={255} />
@@ -377,11 +374,14 @@ export function GatewaysPage(props: {
                 action={`/admin/gateways/${row.id}/adapter`}
                 submitLabel="保存配置"
               >
-                <SelectField
-                  label="适配器"
+                <TextField
+                  id={`adapter-uri-${row.id}`}
+                  label="adapter_uri"
                   name="adapter_uri"
                   value={row.adapter_uri}
-                  options={interfaceOptions}
+                  placeholder="例如 mock、douyin"
+                  maxlength={256}
+                  required
                 />
                 <TextareaField
                   label="adapter_config（JSON）"

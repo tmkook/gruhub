@@ -3,6 +3,7 @@ import { DirectionTag, fmtTime } from "../shared/orders";
 import {
   BulkActions,
   ColumnFilter,
+  ContentDialog,
   EmptyRow,
   ErrorAlert,
   FilterBar,
@@ -18,6 +19,7 @@ import {
   RowCheckbox,
   SelectAllCheckbox,
   SelectField,
+  StatusBadge,
   TableToolbar,
   TableWrap,
   TextField,
@@ -58,16 +60,15 @@ export function ProductsPage(props: {
 
   return (
     <>
-      {props.error ? <ErrorAlert message={props.error} /> : null}
-      {props.notice ? <NoticeAlert message={props.notice} /> : null}
-
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "产品" },
+          { label: "通道管理" },
           { label: "主通道管理" },
         ]}
       />
+      {props.error ? <ErrorAlert message={props.error} /> : null}
+      {props.notice ? <NoticeAlert message={props.notice} /> : null}
 
       <ListPanel>
         <FilterBar
@@ -177,44 +178,17 @@ export function ProductsPage(props: {
                               class="badge inline-flex items-center gap-1 bg-muted text-muted-foreground"
                               title={`策略 ${ch.strategy} · 优先级 ${ch.priority} · 权重 ${ch.weight}`}
                             >
-                              {ch.name}{!ch.enabled && "（关联已停用）"}
-                              {(channelDirections.get(ch.channel_id) ?? []).map((direction) => <DirectionTag direction={direction} />)}
-                              {props.canWrite && (channelDirections.get(ch.channel_id)?.length ?? 0) > 0 && (
-                                <button type="button" class="underline" aria-label={`编辑 ${ch.name} 关联`}
-                                  onclick={`document.getElementById('product-channel-${ch.id}').showModal()`}>编辑</button>
-                              )}
-                              {props.canWrite ? (
-                                <form
-                                  method="post"
-                                  action={`/admin/products/channels/${ch.id}/delete`}
-                                  class="inline-flex"
-                                  onsubmit="return confirm('确定解绑该通道？')"
-                                >
-                                  <button
-                                    type="submit"
-                                    class="-me-1 -my-0.5 rounded px-0.5 text-muted-foreground/60 transition-colors hover:text-destructive"
-                                    title={`解绑 ${ch.name}`}
-                                  >
-                                    ×
-                                  </button>
-                                </form>
-                              ) : null}
+                              {ch.name}{!ch.enabled && "（已停用）"}
+                              {(channelDirections.get(ch.channel_id) ?? []).map((direction) => (
+                                <DirectionTag direction={direction} />
+                              ))}
                             </span>
                           ))}
                         </div>
                       )}
                     </td>
                     <td data-column="status">
-                      <span
-                        class={
-                          product.enabled
-                            ? "badge inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700"
-                            : "badge inline-flex items-center gap-1.5"
-                        }
-                        data-variant={product.enabled ? undefined : "secondary"}
-                      >
-                        {product.enabled ? "启用" : "停用"}
-                      </span>
+                      <StatusBadge enabled={product.enabled} />
                     </td>
                     <td class="text-xs text-muted-foreground">
                       {fmtTime(product.created_at)}
@@ -224,10 +198,10 @@ export function ProductsPage(props: {
                         <RowActions
                           id={`product-${product.id}`}
                           items={[
-                            ...directions.map((direction) => ({
-                              label: direction === "payin" ? "添加代收子通道" : "添加代付子通道",
-                              dialog: `channel-product-${product.id}-${direction}`,
-                            })),
+                            {
+                              label: "管理子通道",
+                              dialog: `manage-product-channels-${product.id}`,
+                            },
                             {
                               label: "编辑",
                               dialog: `edit-product-${product.id}`,
@@ -303,6 +277,79 @@ export function ProductsPage(props: {
                   class="md:col-span-2"
                 />
               </FormDialog>
+
+              <ContentDialog
+                id={`manage-product-channels-${product.id}`}
+                label={`管理子通道 · ${product.name}`}
+                description="管理当前主通道绑定的子通道、策略权重与解绑操作。"
+              >
+                <div class="flex flex-wrap items-center justify-end gap-2">
+                  {directions.map((direction) => (
+                    <button
+                      type="button"
+                      class="btn"
+                      data-size="sm"
+                      data-variant={direction === "payin" ? undefined : "outline"}
+                      onclick={`this.closest('dialog').close();document.getElementById('channel-product-${product.id}-${direction}').showModal()`}
+                    >
+                      {direction === "payin" ? "添加代收子通道" : "添加代付子通道"}
+                    </button>
+                  ))}
+                </div>
+                {product.channels.length === 0 ? (
+                  <p class="py-4 text-center text-sm text-muted-foreground">
+                    暂无已绑定子通道
+                  </p>
+                ) : (
+                  <div class="space-y-2">
+                    {product.channels.map((ch) => (
+                      <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+                        <div class="space-y-1">
+                          <div class="flex flex-wrap items-center gap-1.5 font-medium">
+                            <span>{ch.name}</span>
+                            {(channelDirections.get(ch.channel_id) ?? []).map((direction) => (
+                              <DirectionTag direction={direction} />
+                            ))}
+                            {!ch.enabled ? (
+                              <span class="badge" data-variant="secondary">已停用</span>
+                            ) : null}
+                          </div>
+                          <div class="text-xs text-muted-foreground">
+                            策略 {ch.strategy} · 优先级 {ch.priority} · 权重 {ch.weight}
+                          </div>
+                        </div>
+                        <div class="flex items-center gap-2">
+                          {(channelDirections.get(ch.channel_id)?.length ?? 0) > 0 ? (
+                            <button
+                              type="button"
+                              class="btn"
+                              data-variant="outline"
+                              data-size="sm"
+                              onclick={`this.closest('dialog').close();document.getElementById('product-channel-${ch.id}').showModal()`}
+                            >
+                              编辑
+                            </button>
+                          ) : null}
+                          <form
+                            method="post"
+                            action={`/admin/products/channels/${ch.id}/delete`}
+                            onsubmit="return confirm('确定解绑该子通道？')"
+                          >
+                            <button
+                              type="submit"
+                              class="btn text-destructive"
+                              data-variant="ghost"
+                              data-size="sm"
+                            >
+                              解绑
+                            </button>
+                          </form>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </ContentDialog>
 
               {directions.map((direction) => {
                 const candidates = props.channels.filter((channel) =>

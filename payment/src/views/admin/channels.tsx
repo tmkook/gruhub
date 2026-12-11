@@ -3,6 +3,7 @@ import { DirectionTag, fmtTime } from "../shared/orders";
 import {
   BulkActions,
   ColumnFilter,
+  ContentDialog,
   EmptyRow,
   ErrorAlert,
   FilterBar,
@@ -18,6 +19,7 @@ import {
   RowCheckbox,
   SelectAllCheckbox,
   SelectField,
+  StatusBadge,
   TableToolbar,
   TableWrap,
   TextField,
@@ -45,16 +47,15 @@ export function ChannelsPage(props: {
 
   return (
     <>
-      {props.error ? <ErrorAlert message={props.error} /> : null}
-      {props.notice ? <NoticeAlert message={props.notice} /> : null}
-
       <ListHeader
         breadcrumbs={[
           { label: "首页", href: "/admin" },
-          { label: "产品" },
+          { label: "通道管理" },
           { label: "子通道管理" },
         ]}
       />
+      {props.error ? <ErrorAlert message={props.error} /> : null}
+      {props.notice ? <NoticeAlert message={props.notice} /> : null}
 
       <ListPanel>
         <FilterBar
@@ -160,42 +161,13 @@ export function ChannelsPage(props: {
                               title={`${gw.direction} / ${gw.currency} · 优先级 ${gw.priority} · 权重 ${gw.weight}`}
                             >
                               <DirectionTag direction={gw.direction} /> {gw.name} · {gw.currency}{(!gw.enabled || !gw.gateway_enabled) && "（已停用）"}
-                              {props.canWrite && gw.gateway_enabled && (
-                                <button type="button" class="underline" aria-label={`编辑 ${gw.name} 关联`}
-                                  onclick={`document.getElementById('channel-gateway-${gw.id}').showModal()`}>编辑</button>
-                              )}
-                              {props.canWrite ? (
-                                <form
-                                  method="post"
-                                  action={`/admin/channels/gateways/${gw.id}/delete`}
-                                  class="inline-flex"
-                                  onsubmit="return confirm('确定解绑该网关？')"
-                                >
-                                  <button
-                                    type="submit"
-                                    class="-me-1 -my-0.5 rounded px-0.5 text-muted-foreground/60 transition-colors hover:text-destructive"
-                                    title={`解绑 ${gw.name}`}
-                                  >
-                                    ×
-                                  </button>
-                                </form>
-                              ) : null}
                             </span>
                           ))}
                         </div>
                       )}
                     </td>
                     <td data-column="status">
-                      <span
-                        class={
-                          channel.enabled
-                            ? "badge inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700"
-                            : "badge inline-flex items-center gap-1.5"
-                        }
-                        data-variant={channel.enabled ? undefined : "secondary"}
-                      >
-                        {channel.enabled ? "启用" : "停用"}
-                      </span>
+                      <StatusBadge enabled={channel.enabled} />
                     </td>
                     <td class="text-xs text-muted-foreground">
                       {fmtTime(channel.created_at)}
@@ -205,10 +177,10 @@ export function ChannelsPage(props: {
                         <RowActions
                           id={`channel-${channel.id}`}
                           items={[
-                            ...directions.map((direction) => ({
-                              label: direction === "payin" ? "添加代收网关" : "添加代付网关",
-                              dialog: `gateway-channel-${channel.id}-${direction}`,
-                            })),
+                            {
+                              label: "管理网关",
+                              dialog: `manage-channel-gateways-${channel.id}`,
+                            },
                             {
                               label: "编辑",
                               dialog: `edit-channel-${channel.id}`,
@@ -276,6 +248,77 @@ export function ChannelsPage(props: {
                   class="md:col-span-2"
                 />
               </FormDialog>
+
+              <ContentDialog
+                id={`manage-channel-gateways-${channel.id}`}
+                label={`管理网关 · ${channel.name}`}
+                description="管理当前子通道绑定的网关、金额范围、权重与解绑操作。"
+              >
+                <div class="flex flex-wrap items-center justify-end gap-2">
+                  {directions.map((direction) => (
+                    <button
+                      type="button"
+                      class="btn"
+                      data-size="sm"
+                      data-variant={direction === "payin" ? undefined : "outline"}
+                      onclick={`this.closest('dialog').close();document.getElementById('gateway-channel-${channel.id}-${direction}').showModal()`}
+                    >
+                      {direction === "payin" ? "添加代收网关" : "添加代付网关"}
+                    </button>
+                  ))}
+                </div>
+                {channel.gateways.length === 0 ? (
+                  <p class="py-4 text-center text-sm text-muted-foreground">
+                    暂无已绑定网关
+                  </p>
+                ) : (
+                  <div class="space-y-2">
+                    {channel.gateways.map((gw) => (
+                      <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+                        <div class="space-y-1">
+                          <div class="flex flex-wrap items-center gap-1.5 font-medium">
+                            <DirectionTag direction={gw.direction} />
+                            <span>{gw.name} · {gw.currency}</span>
+                            {(!gw.enabled || !gw.gateway_enabled) ? (
+                              <span class="badge" data-variant="secondary">已停用</span>
+                            ) : null}
+                          </div>
+                          <div class="text-xs text-muted-foreground">
+                            优先级 {gw.priority} · 权重 {gw.weight} · 限额 {gw.min_amount} ~ {gw.max_amount || "不限"}
+                          </div>
+                        </div>
+                        <div class="flex items-center gap-2">
+                          {gw.gateway_enabled ? (
+                            <button
+                              type="button"
+                              class="btn"
+                              data-variant="outline"
+                              data-size="sm"
+                              onclick={`this.closest('dialog').close();document.getElementById('channel-gateway-${gw.id}').showModal()`}
+                            >
+                              编辑
+                            </button>
+                          ) : null}
+                          <form
+                            method="post"
+                            action={`/admin/channels/gateways/${gw.id}/delete`}
+                            onsubmit="return confirm('确定解绑该网关？')"
+                          >
+                            <button
+                              type="submit"
+                              class="btn text-destructive"
+                              data-variant="ghost"
+                              data-size="sm"
+                            >
+                              解绑
+                            </button>
+                          </form>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </ContentDialog>
 
               {directions.map((direction) => {
                 const candidates = props.gateways.filter((gateway) => gateway.direction === direction &&

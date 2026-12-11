@@ -117,8 +117,8 @@ systemRouter.post(
   async (c) => {
     const body = formValues(await c.req.parseBody());
     const password = body.password ?? "";
-    if (password.length < 8) {
-      return c.redirect(errorRedirect("/admin/users", "密码至少 8 位"), 303);
+    if (password.length < 6) {
+      return c.redirect(errorRedirect("/admin/users", "密码至少 6 位"), 303);
     }
     try {
       await accountsService.resetPassword(c.req.param("id"), password);
