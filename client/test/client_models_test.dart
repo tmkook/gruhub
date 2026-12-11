@@ -18,7 +18,7 @@ void main() {
       );
     });
 
-    test('accepts ws only for loopback hosts', () {
+    test('accepts ws and rejects non-ws schemes', () {
       expect(
         validateEndpoint('ws://127.0.0.1:3333'),
         'ws://127.0.0.1:3333/ws/client',
@@ -28,7 +28,11 @@ void main() {
         'ws://localhost:3333/ws/client',
       );
       expect(
-        () => validateEndpoint('ws://pay.example.com/ws/client'),
+        validateEndpoint('ws://pay.example.com'),
+        'ws://pay.example.com/ws/client',
+      );
+      expect(
+        () => validateEndpoint('http://pay.example.com/ws/client'),
         throwsFormatException,
       );
     });

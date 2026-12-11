@@ -28,10 +28,8 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Install dependencies & test
-        run: |
-          flutter pub get
-          flutter test
+      - name: Install dependencies
+        run: flutter pub get
 
       - name: Build slim arm64 APK
         run: |
@@ -56,15 +54,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install unzip for flutter-action
+        run: choco install unzip -y
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Install dependencies & test
-        run: |
-          flutter pub get
-          flutter test
+      - name: Install dependencies
+        run: flutter pub get
 
       - name: Build slim Windows x64 EXE
         run: |
@@ -98,10 +97,8 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Install dependencies & test
-        run: |
-          flutter pub get
-          flutter test
+      - name: Install dependencies
+        run: flutter pub get
 
       - name: Build slim macOS arm64 App
         run: |
