@@ -98,16 +98,42 @@ jobs:
             --obfuscate `
             --split-debug-info=build/symbols/windows
 
-      - name: Package Windows Release
+      - name: Package single-file Windows EXE (NSIS solid LZMA)
         run: |
           $releaseDir = "build/windows/x64/runner/Release"
           Remove-Item "$releaseDir/*.pdb" -ErrorAction SilentlyContinue
-          Compress-Archive -Path "$releaseDir/*" -DestinationPath "build/grupay-client-windows-x64.zip" -Force
+
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) { $makensis = "C:\Program Files (x86)\NSIS\makensis.exe" }
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+
+          @'
+          Unicode true
+          Name "GRUPAY Client"
+          OutFile "build\grupay-client-windows-x64.exe"
+          Icon "assets\icon.ico"
+          InstallDir "$LOCALAPPDATA\GruPayClient"
+          RequestExecutionLevel user
+          SilentInstall silent
+          SetCompressor /SOLID lzma
+
+          Section "Run"
+            SetOutPath "$INSTDIR"
+            SetOverwrite try
+            File /r "build\windows\x64\runner\Release\*.*"
+            Exec "$INSTDIR\grupay_client.exe"
+          SectionEnd
+          '@ | Set-Content -Path "build\portable.nsi" -Encoding utf8
+
+          & $makensis /NOCD "build\portable.nsi"
 
       - uses: actions/upload-artifact@v4
         with:
           name: grupay-client-windows-x64
-          path: client/build/grupay-client-windows-x64.zip
+          path: client/build/grupay-client-windows-x64.exe
           if-no-files-found: error
 
   build-macos-arm64:
