@@ -25,6 +25,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.47.9'
           channel: stable
           cache: true
 
@@ -59,6 +60,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.47.9'
           channel: stable
           cache: true
 
@@ -94,6 +96,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.47.9'
           channel: stable
           cache: true
 
@@ -102,6 +105,7 @@ jobs:
 
       - name: Build slim macOS arm64 App
         run: |
+          flutter config --no-enable-swift-package-manager
           flutter build macos --release \
             --obfuscate \
             --split-debug-info=build/symbols/macos
