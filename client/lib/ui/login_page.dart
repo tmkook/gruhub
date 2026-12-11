@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/client_models.dart';
+import '../services/device_service.dart';
 import '../services/ws_client_service.dart';
 import 'theme.dart';
 
@@ -35,6 +38,16 @@ class _LoginPageState extends State<LoginPage> {
   void initState() {
     super.initState();
     _syncInitial(widget.initialCredentials);
+    unawaited(_fillDefaultDeviceName());
+  }
+
+  Future<void> _fillDefaultDeviceName() async {
+    if (_deviceNameController.text.trim().isNotEmpty) return;
+    final name = await DeviceService.instance.getDefaultDeviceName();
+    if (!mounted) return;
+    if (_deviceNameController.text.trim().isEmpty && name.trim().isNotEmpty) {
+      _deviceNameController.text = name.trim();
+    }
   }
 
   @override
@@ -50,7 +63,9 @@ class _LoginPageState extends State<LoginPage> {
     if (creds == null) return;
     _endpointController.text = creds.endpoint;
     _usernameController.text = creds.username;
-    _deviceNameController.text = creds.deviceName;
+    if (creds.deviceName.trim().isNotEmpty) {
+      _deviceNameController.text = creds.deviceName;
+    }
   }
 
   @override

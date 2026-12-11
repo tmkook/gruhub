@@ -64,6 +64,40 @@ class DeviceService {
     return generated;
   }
 
+  Future<String> getDefaultDeviceName() async {
+    try {
+      if (isAndroid) {
+        final info = await _deviceInfo.androidInfo;
+        final label = '${info.brand} ${info.model}'.trim();
+        if (label.isNotEmpty) return label;
+      }
+      if (isIOS) {
+        final info = await _deviceInfo.iosInfo;
+        if (info.name.trim().isNotEmpty) return info.name.trim();
+        if (info.utsname.machine.isNotEmpty) return info.utsname.machine;
+      }
+      if (!kIsWeb && Platform.isMacOS) {
+        final info = await _deviceInfo.macOsInfo;
+        if (info.computerName.trim().isNotEmpty) {
+          return info.computerName.trim();
+        }
+        if (info.model.trim().isNotEmpty) return info.model.trim();
+      }
+      if (!kIsWeb && Platform.isWindows) {
+        final info = await _deviceInfo.windowsInfo;
+        if (info.computerName.trim().isNotEmpty) {
+          return info.computerName.trim();
+        }
+      }
+      if (!kIsWeb && Platform.localHostname.trim().isNotEmpty) {
+        return Platform.localHostname.trim();
+      }
+    } catch (_) {
+      // Fallback below.
+    }
+    return getDeviceModel();
+  }
+
   Future<String> getDeviceModel() async {
     try {
       if (isAndroid) {
