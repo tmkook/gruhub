@@ -22,7 +22,9 @@ class DeviceService {
   static const _uaKey = 'grupay_browser_ua';
   static const _accountCookiePrefix = 'grupay_account_cookie_';
 
-  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
+  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage(
+    mOptions: MacOsOptions(useDataProtectionKeyChain: false),
+  );
   final DeviceInfoPlugin _deviceInfo = DeviceInfoPlugin();
 
   bool get isDesktop =>
@@ -94,8 +96,34 @@ class DeviceService {
     });
   }
 
+  Future<String?> _readSecret(String key) async {
+    try {
+      final value = await _secureStorage.read(key: key);
+      if (value != null && value.isNotEmpty) return value;
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(key);
+  }
+
+  Future<void> _writeSecret(String key, String value) async {
+    try {
+      await _secureStorage.write(key: key, value: value);
+      return;
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(key, value);
+  }
+
+  Future<void> _deleteSecret(String key) async {
+    try {
+      await _secureStorage.delete(key: key);
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(key);
+  }
+
   Future<LoginCredentials?> loadCredentials() async {
-    final raw = await _secureStorage.read(key: _loginKey);
+    final raw = await _readSecret(_loginKey);
     if (raw == null || raw.isEmpty) return null;
     final decoded = jsonDecode(raw);
     if (decoded is! Map<String, dynamic>) return null;
@@ -103,42 +131,42 @@ class DeviceService {
   }
 
   Future<void> saveCredentials(LoginCredentials credentials) async {
-    await _secureStorage.write(
-      key: _loginKey,
-      value: jsonEncode(credentials.toJson()),
-    );
+    await _writeSecret(_loginKey, jsonEncode(credentials.toJson()));
   }
 
   Future<void> clearCredentials() async {
-    await _secureStorage.delete(key: _loginKey);
+    await _deleteSecret(_loginKey);
   }
 
   Future<void> saveAccountCookie(int accountId, String cookie) async {
     final trimmed = cookie.trim();
     if (trimmed.isEmpty) return;
-    await _secureStorage.write(
-      key: '$_accountCookiePrefix$accountId',
-      value: trimmed,
-    );
+    await _writeSecret('$_accountCookiePrefix$accountId', trimmed);
   }
 
   Future<String?> loadAccountCookie(int accountId) async {
-    final raw = await _secureStorage.read(
-      key: '$_accountCookiePrefix$accountId',
-    );
+    final raw = await _readSecret('$_accountCookiePrefix$accountId');
     final trimmed = raw?.trim() ?? '';
     return trimmed.isEmpty ? null : trimmed;
   }
 
   Future<void> deleteAccountCookie(int accountId) async {
-    await _secureStorage.delete(key: '$_accountCookiePrefix$accountId');
+    await _deleteSecret('$_accountCookiePrefix$accountId');
   }
 
   Future<void> clearAllAccountCookies() async {
-    final all = await _secureStorage.readAll();
-    for (final key in all.keys) {
+    try {
+      final all = await _secureStorage.readAll();
+      for (final key in all.keys) {
+        if (key.startsWith(_accountCookiePrefix)) {
+          await _secureStorage.delete(key: key);
+        }
+      }
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in prefs.getKeys()) {
       if (key.startsWith(_accountCookiePrefix)) {
-        await _secureStorage.delete(key: key);
+        await prefs.remove(key);
       }
     }
   }

@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/client_models.dart';
 import '../services/device_service.dart';
@@ -53,10 +56,38 @@ class _BrowserPageState extends State<BrowserPage> {
     ),
   ];
 
+  static WebViewEnvironment? _sharedWindowsEnv;
+  static Future<WebViewEnvironment?>? _windowsEnvFuture;
+
+  static Future<WebViewEnvironment?> _ensureWindowsWebViewEnv() {
+    if (kIsWeb || !Platform.isWindows) return Future.value(null);
+    if (_sharedWindowsEnv != null) return Future.value(_sharedWindowsEnv);
+    return _windowsEnvFuture ??= () async {
+      final version = await WebViewEnvironment.getAvailableVersion();
+      if (version == null || version.isEmpty) {
+        return null;
+      }
+      final supportDir = await getApplicationSupportDirectory();
+      final dataDir = Directory(
+        '${supportDir.path}${Platform.pathSeparator}webview2',
+      );
+      await dataDir.create(recursive: true);
+      final env = await WebViewEnvironment.create(
+        settings: WebViewEnvironmentSettings(userDataFolder: dataDir.path),
+      );
+      _sharedWindowsEnv = env;
+      return env;
+    }().catchError((Object _) {
+      _windowsEnvFuture = null;
+      return null;
+    });
+  }
+
   final _urlController = TextEditingController();
   final _urlFocusNode = FocusNode();
 
   InAppWebViewController? _webController;
+  WebViewEnvironment? _webViewEnvironment;
   int _sessionId = 0;
 
   bool _open = false;
@@ -72,6 +103,9 @@ class _BrowserPageState extends State<BrowserPage> {
 
   String? get _authorizationUrl => widget.client.snapshot?.authorizationUrl;
 
+  CookieManager get _cookieManager =>
+      CookieManager.instance(webViewEnvironment: _webViewEnvironment);
+
   @override
   void initState() {
     super.initState();
@@ -85,10 +119,27 @@ class _BrowserPageState extends State<BrowserPage> {
       if (mounted) setState(() => _currentUa = ua);
     } catch (_) {}
 
+    if (!kIsWeb && Platform.isWindows) {
+      final env = await _ensureWindowsWebViewEnv();
+      if (!mounted) return;
+      if (env == null) {
+        showAppToast(
+          context,
+          '未检测到 WebView2 运行时，请先安装 Microsoft Edge WebView2 Runtime',
+        );
+        return;
+      }
+      _webViewEnvironment = env;
+    }
+
     final authUrl = _authorizationUrl;
     if (mounted && authUrl != null && authUrl.isNotEmpty) {
       if (widget.accountId != null) {
         await _injectAccountCookie(widget.accountId!, authUrl);
+      } else {
+        try {
+          await _cookieManager.deleteAllCookies();
+        } catch (_) {}
       }
       if (mounted) {
         await _openUrl(authUrl);
@@ -104,7 +155,7 @@ class _BrowserPageState extends State<BrowserPage> {
       final uri = Uri.tryParse(targetUrl);
       if (uri == null || uri.host.isEmpty) return;
 
-      final cookieManager = CookieManager.instance();
+      final cookieManager = _cookieManager;
       await cookieManager.deleteAllCookies();
 
       final hostParts = uri.host.split('.');
@@ -161,6 +212,18 @@ class _BrowserPageState extends State<BrowserPage> {
           urlRequest: URLRequest(url: WebUri(target)),
         );
       } else {
+        if (!kIsWeb && Platform.isWindows && _webViewEnvironment == null) {
+          final env = await _ensureWindowsWebViewEnv();
+          if (!mounted) return;
+          if (env == null) {
+            showAppToast(
+              context,
+              '未检测到 WebView2 运行时，请先安装 Microsoft Edge WebView2 Runtime',
+            );
+            return;
+          }
+          _webViewEnvironment = env;
+        }
         setState(() {
           _sessionId++;
           _open = true;
@@ -197,8 +260,13 @@ class _BrowserPageState extends State<BrowserPage> {
   }
 
   Future<void> _clearBrowsingData() async {
-    await CookieManager.instance().deleteAllCookies();
-    await InAppWebViewController.clearAllCache();
+    if (!kIsWeb && Platform.isWindows && _webViewEnvironment == null) return;
+    try {
+      await _cookieManager.deleteAllCookies();
+    } catch (_) {}
+    try {
+      await InAppWebViewController.clearAllCache();
+    } catch (_) {}
   }
 
   Future<void> _syncHistory() async {
@@ -222,8 +290,9 @@ class _BrowserPageState extends State<BrowserPage> {
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
       return const [];
     }
-    final rawCookies = await CookieManager.instance().getCookies(
+    final rawCookies = await _cookieManager.getCookies(
       url: WebUri(_currentUrl),
+      webViewController: _webController,
     );
     final items = rawCookies
         .map(
@@ -452,7 +521,10 @@ class _BrowserPageState extends State<BrowserPage> {
 
   InAppWebViewSettings _buildWebSettings(String ua) {
     return InAppWebViewSettings(
-      incognito: true,
+      // macOS/iOS 开启 incognito 会使用 nonPersistent WKWebsiteDataStore，
+      // 导致 CookieManager（读写 default().httpCookieStore）完全无法读写 Cookie。
+      // 会话隔离改为在打开新账号与关闭浏览器时主动清空 Cookie 和缓存。
+      incognito: false,
       javaScriptEnabled: true,
       domStorageEnabled: true,
       useShouldOverrideUrlLoading: true,
@@ -702,6 +774,7 @@ class _BrowserPageState extends State<BrowserPage> {
               child: _open
                   ? InAppWebView(
                       key: ValueKey(_sessionId),
+                      webViewEnvironment: _webViewEnvironment,
                       initialUrlRequest: URLRequest(url: WebUri(_initialUrl)),
                       initialSettings: _buildWebSettings(_currentUa),
                       onWebViewCreated: (controller) {
