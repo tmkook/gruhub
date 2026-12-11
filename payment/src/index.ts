@@ -18,16 +18,6 @@ export default {
     if (url.pathname !== "/ws/client") return app.fetch(req);
     const ip = server.requestIP(req)?.address ?? "";
     const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip);
-    if (
-      url.protocol !== "https:" &&
-      !(
-        local &&
-        (env.NODE_ENV !== "production" ||
-          req.headers.get("x-forwarded-proto") === "https")
-      )
-    ) {
-      return new Response("TLS required", { status: 403 });
-    }
     const origin = req.headers.get("origin");
     if (
       origin &&

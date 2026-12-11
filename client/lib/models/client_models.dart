@@ -137,9 +137,8 @@ String validateEndpoint(String raw) {
   if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
     throw const FormatException('请输入有效的服务端地址');
   }
-  final local = uri.host == 'localhost' || uri.host == '127.0.0.1';
-  if (uri.scheme != 'wss' && !(uri.scheme == 'ws' && local)) {
-    throw const FormatException('请输入 WSS 地址，本机联调可使用 ws://127.0.0.1');
+  if (uri.scheme != 'wss' && uri.scheme != 'ws') {
+    throw const FormatException('请输入 WS 或 WSS 服务端地址');
   }
   if (uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment) {
     throw const FormatException('地址中不能包含凭据、查询参数或片段');
