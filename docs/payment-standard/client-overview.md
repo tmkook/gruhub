@@ -162,15 +162,15 @@
 
 ## 8. 独立客户端
 
-客户端项目位于与 `payment/` 同级的 `client/`，独立构建、发布。图形界面采用 Tauri 2、原生 HTML 和 Basecoat，页面交互、WSS 认证、心跳、重连和消息处理由 WebView 中的 JavaScript 执行。Rust 仅用于 Tauri 启动和必要的原生集成。
+客户端项目位于与 `payment/` 同级的 `client/`，独立构建、发布。采用 Flutter 单代码库实现跨平台图形界面，目标平台为 Android、iOS、macOS、Windows。页面交互、WSS 认证、心跳、重连和消息处理由 Dart 层统一执行；内嵌浏览器基于 `flutter_inappwebview` 在四平台统一实现（支持自定义 UA、Cookie 查看与数据清理）。
 
-Android 使用应用签名范围的系统设备标识，iOS 使用供应商标识，桌面端使用应用数据目录中持久保存的安装 UUID。目标平台 Android、iOS、Windows、macOS、Linux；五平台 WebView、系统设备标识、后台能力和数据清理须验证。iOS 无法保证长期后台在线。
+Android 通过原生 MethodChannel 读取应用签名范围的系统设备标识（`Settings.Secure.ANDROID_ID`）并控制前台服务，iOS 使用供应商标识（`identifierForVendor`），桌面端（macOS/Windows）使用应用数据目录中持久保存的安装 UUID。iOS 无法保证长期后台在线。
 
 ### 本地运行
 
 1. 在 `payment/` 使用已初始化的 PostgreSQL 数据库运行 `bun run dev`。在后台「上游管理 → 核销客户」创建代收网关下的客户。
-2. 在 `client/` 运行 `bun install` 和 `bun run dev` 启动桌面客户端。本机设置可填写 `ws://127.0.0.1:3333/ws/client`，其他设备使用受信任证书的 WSS 地址。
-3. 桌面打包使用 `bun run desktop:build`。Android 和 iOS 工程位于 `client/src-tauri/gen/`，可在配置对应平台工具链后分别运行 `bunx tauri android build` 和 `bunx tauri ios build`。
+2. 在 `client/` 运行 `flutter pub get` 和 `flutter run` 启动客户端（如 `flutter run -d macos` / `flutter run -d windows` / 真机或模拟器）。本机设置可填写 `ws://127.0.0.1:3333/ws/client`，其他设备使用受信任证书的 WSS 地址。
+3. 各平台打包分别使用 `flutter build apk`（Android）、`flutter build ios`（iOS）、`flutter build macos`（macOS）、`flutter build windows`（Windows）。
 
 ### 页面与权限
 
@@ -192,7 +192,7 @@ APP 使用用户名密码建立 WSS 认证，不引入独立 Token 表或 JWT �
 
 设备连接 payment 的 `/ws/client`。公网由同机 HTTPS 反向代理终止 TLS，转发 WebSocket Upgrade，并覆盖 `X-Forwarded-Proto` 和 `X-Real-IP`。开发环境回环连接可使用 ws。当前使用单个 payment Web 进程维护设备连接。请求为 `{type, request_id, ...参数}`，响应为 `{request_id, ok, data}` 或 `{request_id, ok:false, error}`。首帧 `auth` 提交用户名、密码、设备标识、名称、型号及本次进程的准备状态。后续支持 `sync`、`heartbeat`、`device.ready`、`account.ready`、`account.authorize`、`account.revoke`。认证失败、设备禁用或连接被替换后停止自动重连。客户端每 20 秒发送心跳并刷新快照。快照只包含当前客户的汇总和当前设备的账号。
 
-网关可通过 `authorizationUrl` 指定 HTTPS 官方授权页。桌面和 iOS 使用隔离授权窗口，Android 在浏览器标签页中嵌入独立 WebView，顶栏提供地址和刷新；更多菜单提供后退、前进、请求记录、UA 设置和当前网址的 Cookie 名称查看。当前浏览会话可搜索最近 300 条 HTTP(S) 请求，查看时间、方法、主机、路径及资源类型。记录仅保存在内存，不记录查询参数、请求头和正文。授权使用产品方签发的授权凭据，由所属网关适配器的 `getUserInfo` 核实身份。加密保存凭据需要服务端环境变量 `UPSTREAM_CREDENTIAL_KEY`（32 字节随机密钥的 Base64 编码）。未接入此能力的网关在客户端显示授权不可用。Mock 网关可配置 `demoAuthorization` 和 `demoExternalId`，仅用于本地联调。
+网关可通过 `authorizationUrl` 指定 HTTPS 官方授权页。客户端在浏览器标签页中统一使用 `flutter_inappwebview` 嵌入独立隐私 WebView，顶栏提供地址和刷新/停止；更多菜单提供后退、前进、自定义 UA、获取当前网址 Cookie（含 HttpOnly）、清除数据、关闭网页及填写授权凭据。授权使用产品方签发的授权凭据，由所属网关适配器的 `getUserInfo` 核实身份。加密保存凭据需要服务端环境变量 `UPSTREAM_CREDENTIAL_KEY`（32 字节随机密钥的 Base64 编码）。未接入此能力的网关在客户端显示授权不可用。Mock 网关可配置 `demoAuthorization` 和 `demoExternalId`，仅用于本地联调。
 
 仅允许受信任的网关适配器发出明确授权的网络请求；不得作为开放代理、访问任意内网资源或转发无关凭证。对目标域名和重定向执行授权校验，凭证加密保存，按需授权、可撤销，日志和界面不暴露密码、会话凭证或支付敏感参数。管理员权限复用 payment 现有安全机制。
 
