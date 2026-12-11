@@ -37,6 +37,8 @@ endif()
 
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
+# Allow flutter_inappwebview_windows (WIL/WebView2) to compile under newer MSVC toolsets.
+add_definitions(-D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 
 # Compilation settings that should be applied to most targets.
 #

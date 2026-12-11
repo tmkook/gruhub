@@ -23,6 +23,31 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure Maven Central mirror (avoid 429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+          def rewriteRepo = { ArtifactRepository repo ->
+            if (repo instanceof MavenArtifactRepository) {
+              def url = repo.url.toString()
+              if (url.startsWith('https://repo.maven.apache.org/maven2') || url.startsWith('https://repo1.maven.org/maven2')) {
+                repo.url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+              }
+            }
+          }
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories.all(rewriteRepo)
+          }
+          allprojects {
+            buildscript {
+              repositories.all(rewriteRepo)
+            }
+            repositories.all(rewriteRepo)
+          }
+          EOF
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.9'
