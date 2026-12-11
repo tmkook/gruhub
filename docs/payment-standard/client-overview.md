@@ -192,7 +192,7 @@ APP 使用用户名密码建立 WSS 认证，不引入独立 Token 表或 JWT �
 
 设备连接 payment 的 `/ws/client`。公网由同机 HTTPS 反向代理终止 TLS，转发 WebSocket Upgrade，并覆盖 `X-Forwarded-Proto` 和 `X-Real-IP`。开发环境回环连接可使用 ws。当前使用单个 payment Web 进程维护设备连接。请求为 `{type, request_id, ...参数}`，响应为 `{request_id, ok, data}` 或 `{request_id, ok:false, error}`。首帧 `auth` 提交用户名、密码、设备标识、名称、型号及本次进程的准备状态。后续支持 `sync`、`heartbeat`、`device.ready`、`account.ready`、`account.authorize`、`account.revoke`。认证失败、设备禁用或连接被替换后停止自动重连。客户端每 20 秒发送心跳并刷新快照。快照只包含当前客户的汇总和当前设备的账号。
 
-网关可通过 `authorizationUrl` 指定 HTTPS 官方授权页。桌面和 iOS 使用隔离授权窗口，Android 使用系统浏览器。授权使用产品方签发的授权凭据，由所属网关适配器的 `getUserInfo` 核实身份。加密保存凭据需要服务端环境变量 `UPSTREAM_CREDENTIAL_KEY`（32 字节随机密钥的 Base64 编码）。未接入此能力的网关在客户端显示授权不可用。Mock 网关可配置 `demoAuthorization` 和 `demoExternalId`，仅用于本地联调。
+网关可通过 `authorizationUrl` 指定 HTTPS 官方授权页。桌面和 iOS 使用隔离授权窗口，Android 在浏览器标签页中嵌入独立 WebView，顶栏提供地址和刷新；更多菜单提供后退、前进、请求记录、UA 设置和当前网址的 Cookie 名称查看。当前浏览会话可搜索最近 300 条 HTTP(S) 请求，查看时间、方法、主机、路径及资源类型。记录仅保存在内存，不记录查询参数、请求头和正文。授权使用产品方签发的授权凭据，由所属网关适配器的 `getUserInfo` 核实身份。加密保存凭据需要服务端环境变量 `UPSTREAM_CREDENTIAL_KEY`（32 字节随机密钥的 Base64 编码）。未接入此能力的网关在客户端显示授权不可用。Mock 网关可配置 `demoAuthorization` 和 `demoExternalId`，仅用于本地联调。
 
 仅允许受信任的网关适配器发出明确授权的网络请求；不得作为开放代理、访问任意内网资源或转发无关凭证。对目标域名和重定向执行授权校验，凭证加密保存，按需授权、可撤销，日志和界面不暴露密码、会话凭证或支付敏感参数。管理员权限复用 payment 现有安全机制。
 

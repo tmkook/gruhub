@@ -104,6 +104,16 @@ async fn open_authorization(window: tauri::Window, url: String) -> Result<(), St
     }
 }
 
+#[tauri::command]
+async fn browser_tab(window: tauri::Window, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    if window.label() != "main" { return Err("仅限客户端主窗口".into()); }
+    #[cfg(target_os = "android")]
+    return window.state::<DevicePlugin>().run_mobile_plugin_async("browserTab", args)
+        .await.map_err(|e| e.to_string());
+    #[cfg(not(target_os = "android"))]
+    { let _ = args; Err("此功能仅适用于 Android".into()) }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_keyring_store::init());
@@ -153,7 +163,8 @@ pub fn run() {
             device_id,
             credentials,
             foreground_service,
-            open_authorization
+            open_authorization,
+            browser_tab
         ])
         .run(tauri::generate_context!())
         .expect("启动客户端失败");

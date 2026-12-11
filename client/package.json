@@ -8,6 +8,7 @@
     "dev": "tauri dev",
     "desktop:build": "tauri build"
   },
-  "dependencies": { "basecoat-css": "1.4.5" },
-  "devDependencies": { "@tauri-apps/cli": "^2" }
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
 }

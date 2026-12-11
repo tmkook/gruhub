@@ -383,6 +383,7 @@ function Shell(props: {
 }
 
 export const ADMIN_MENU_ROUTES: NavItem[] = [
+  { href: "/admin", label: "主页", icon: "home", exact: true },
   { href: "/admin/menus", label: "菜单管理", icon: "menu", permission: "system.menu.view" },
   { href: "/admin/users", label: "账号管理", icon: "users", permission: "system.account.view" },
   { href: "/admin/roles", label: "角色管理", icon: "shield", permission: "system.role.view" },

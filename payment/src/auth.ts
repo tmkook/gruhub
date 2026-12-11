@@ -14,9 +14,9 @@ export type Role = (typeof ROLES)[number];
  * 角色与所属商户挂在 user 上，由后台/种子数据维护，注册时不可自填。
  */
 export const auth = betterAuth({
-  baseURL: env.BETTER_AUTH_URL,
   basePath: "/api/auth",
-  secret: env.BETTER_AUTH_SECRET,
+  baseURL: env.APP_URL,
+  secret: env.APP_KEY,
 
   database: drizzleAdapter(db, { provider: "pg", schema }),
 

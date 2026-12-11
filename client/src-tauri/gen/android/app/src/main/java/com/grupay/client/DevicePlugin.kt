@@ -26,11 +26,18 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("授权地址无效")
             return
         }
-        try {
-            activity.startActivity(Intent(Intent.ACTION_VIEW, url))
-            invoke.resolve()
-        } catch (e: RuntimeException) {
-            invoke.reject("无法打开系统浏览器")
+        activity.runOnUiThread {
+            try { browser.open(url); invoke.resolve() }
+            catch (e: RuntimeException) { invoke.reject("无法打开浏览器") }
+        }
+    }
+
+    private val browser by lazy { BrowserTab(activity) }
+    @Command
+    fun browserTab(invoke: Invoke) {
+        activity.runOnUiThread {
+            try { invoke.resolve(browser.command(invoke.getArgs())) }
+            catch (e: RuntimeException) { invoke.reject(e.message ?: "浏览器操作失败") }
         }
     }
 

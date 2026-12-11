@@ -11,8 +11,6 @@ const APP_URL = process.env.APP_URL ?? `http://${HOST}:${PORT}`
 const APP_KEY = process.env.APP_KEY ?? DEFAULT_SECRET_KEY
 const APP_NAME = process.env.APP_NAME ?? "your-app-name"
 const LOG_LEVEL = process.env.LOG_LEVEL ?? "info"
-const BETTER_AUTH_URL = process.env.BETTER_AUTH_URL ?? `http://${HOST}:${PORT}`
-const BETTER_AUTH_SECRET = process.env.BETTER_AUTH_SECRET ?? DEFAULT_SECRET_KEY
 const DATABASE_URL = process.env.DATABASE_URL ?? `postgres://${HOST}:5432/${APP_NAME}`
 const DATABASE_POOL_MAX = Number(process.env.DATABASE_POOL_MAX ?? 10)
 
@@ -25,8 +23,6 @@ export const env = {
   APP_KEY,
   APP_NAME,
   LOG_LEVEL,
-  BETTER_AUTH_URL,
-  BETTER_AUTH_SECRET,
   DATABASE_URL,
   DATABASE_POOL_MAX,
 } as const;
