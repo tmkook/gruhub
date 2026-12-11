@@ -1,5 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "#database";
+import { APP_TIMEZONE } from "#library/timezone";
 import { agent_pay_codes, clients, type Order } from "#database/schema";
 import { GatewayRejectedError } from "../gateways/base-adapter";
 
@@ -34,7 +35,7 @@ export async function bindMockPool(tx: Tx, order: Order, payUrl: string) {
       and (c.max_amount=0 or c.max_amount>=${order.amount})
       and (c.daily_limit=0 or c.daily_limit>=${order.amount}+(select coalesce(sum(p.pay_amount),0)
         from agent_pay_codes p where p.client_id=c.id and p.pay_status=1 and p.paid_at>=
-          (date_trunc('day',now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')))
+          (date_trunc('day',now() at time zone ${APP_TIMEZONE}) at time zone ${APP_TIMEZONE})))
     order by d.priority desc,a.priority desc,random() limit 1 returning id`);
   if (!inserted.length)
     throw new GatewayRejectedError("模拟网关没有满足条件的在线核销设备");

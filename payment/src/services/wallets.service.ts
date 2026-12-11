@@ -1,5 +1,6 @@
 import { and, inArray, ne, or, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
 import { db } from "#database";
+import { dayEnd, dayStart } from "#library/timezone";
 import {
   DIRECTION,
   PAY_STATUS,
@@ -201,16 +202,6 @@ export const walletsService = {
     }));
   },
 };
-
-function dayStart(value: string): Date | undefined {
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date;
-}
-
-function dayEnd(value: string): Date | undefined {
-  const date = new Date(`${value}T23:59:59.999Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date;
-}
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 

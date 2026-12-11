@@ -1,4 +1,5 @@
 import { acquireJobLock } from "#library/job-lock";
+import { formatStatDate } from "#library/timezone";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "#database";
 import { settings } from "#database/schema";
@@ -43,11 +44,7 @@ export const cleanupService = {
     try {
       const retentionDays = await getRetentionDays();
       const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
-      const statCutoff = Number(
-        `${cutoff.getUTCFullYear()}${String(cutoff.getUTCMonth() + 1).padStart(2, "0")}${String(
-          cutoff.getUTCDate(),
-        ).padStart(2, "0")}`,
-      );
+      const statCutoff = formatStatDate(cutoff);
 
       // 先删日志（引用订单），再删订单
       const logs = await deleteInBatches(

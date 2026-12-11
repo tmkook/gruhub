@@ -75,7 +75,6 @@ export function GatewaysPage(props: {
           primary={<FilterInput label="网关名称 / 币种 / 接口" name="q" value={props.filters.q} />}
           action="/admin/gateways"
           resetHref="/admin/gateways"
-          id={props.filters.id}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           trash={props.filters.trash}
@@ -128,7 +127,6 @@ export function GatewaysPage(props: {
               <ColumnFilter
                 id="gateways"
                 columns={[
-                  { key: "id", label: "ID" },
                   { key: "name", label: "名称" },
                   { key: "direction", label: "方向" },
                   { key: "currency", label: "币种" },
@@ -153,7 +151,6 @@ export function GatewaysPage(props: {
                 <th class="w-10 text-center">
                   <SelectAllCheckbox />
                 </th>
-                <th data-column="id">ID</th>
                 <th data-column="name">名称</th>
                 <th data-column="direction">方向</th>
                 <th data-column="currency">币种</th>
@@ -166,15 +163,12 @@ export function GatewaysPage(props: {
             </thead>
             <tbody>
               {props.result.items.length === 0 ? (
-                <EmptyRow colSpan={10} text="暂无网关" />
+                <EmptyRow colSpan={9} text="暂无网关" />
               ) : (
                 props.result.items.map((row) => (
                   <tr>
                     <td class="w-10 text-center">
                       <RowCheckbox value={row.id} />
-                    </td>
-                    <td data-column="id" class="text-muted-foreground">
-                      {row.id}
                     </td>
                     <td data-column="name" class="font-medium">
                       {row.name}<div class="text-xs text-muted-foreground">{row.remark}</div>

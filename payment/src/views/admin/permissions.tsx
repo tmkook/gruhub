@@ -54,7 +54,6 @@ export function PermissionsPage(props: {
           primary={<FilterInput label="权限名称 / 编码 / 分组" name="q" value={props.filters.q} />}
           action="/admin/permissions"
           resetHref="/admin/permissions"
-          id={props.filters.id}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           trash={props.filters.trash}

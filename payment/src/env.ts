@@ -3,7 +3,7 @@
  * 变量清单与默认值以根目录 `.env.example` 为准。
  */
 const DEFAULT_SECRET_KEY = 'zKnvmVAvvme6LkslvTeAUXkpeoEpo'
-const TZ = process.env.TZ ?? "UTC"
+const TZ = process.env.TZ?.trim() || "Asia/Shanghai"
 const PORT = Number(process.env.PORT ?? 3333)
 const HOST = process.env.HOST ?? "localhost"
 const NODE_ENV = process.env.NODE_ENV ?? "development"

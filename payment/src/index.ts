@@ -6,8 +6,10 @@ import {
   websocket,
   type SocketData,
 } from "./modules/client/socket";
+import { startUpstreamOrderPolling } from "./services/upstream-poll.service";
 
 await resetPresence();
+startUpstreamOrderPolling();
 export default {
   port: env.PORT,
   hostname: env.HOST,

@@ -1,5 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "#database";
+import { APP_TIMEZONE } from "#library/timezone";
 import { agent_pay_codes, gateways } from "#database/schema";
 import { loadAdapter } from "../gateways/factory";
 import type { GatewayAdapter } from "../gateways/base-adapter";
@@ -68,7 +69,7 @@ async function run(task: BatchProgress) {
         and (c.max_amount=0 or c.max_amount >= ${task.amount})
         and (c.daily_limit=0 or c.daily_limit >= ${task.amount} + (select coalesce(sum(pay_amount),0)
           from agent_pay_codes where client_id=c.id and pay_status=1 and paid_at >=
-          (date_trunc('day',now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')))
+          (date_trunc('day',now() at time zone ${APP_TIMEZONE}) at time zone ${APP_TIMEZONE})))
       order by a.priority desc, random() limit 1`);
     const target = rows[0];
     if (!target) throw new BatchError("设备、授权账号或客户额度不满足建单条件");

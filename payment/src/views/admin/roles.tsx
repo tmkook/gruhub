@@ -96,7 +96,6 @@ export function RolesPage(props: {
           primary={<FilterInput label="角色名称 / 编码" name="q" value={props.filters.q} />}
           action="/admin/roles"
           resetHref="/admin/roles"
-          id={props.filters.id}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           trash={props.filters.trash}

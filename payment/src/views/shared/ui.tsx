@@ -77,13 +77,44 @@ export function ListHeader(props: {
 }
 
 /** antd pro 表格工具栏：左侧批量操作/列筛选，右侧新建 */
-export function TableToolbar(props: { left?: Child; right?: Child }) {
-  if (!props.left && !props.right) return null;
+export function TableToolbar(props: {
+  left?: Child;
+  right?: Child;
+  hideRefresh?: boolean;
+}) {
+  if (!props.left && !props.right && props.hideRefresh) return null;
 
   return (
     <div class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
       <div class="flex flex-wrap items-center gap-2">{props.left}</div>
-      <div class="flex flex-wrap items-center gap-2">{props.right}</div>
+      <div class="flex flex-wrap items-center gap-2">
+        {props.right}
+        {!props.hideRefresh ? (
+          <button
+            type="button"
+            class="btn"
+            data-variant="outline"
+            data-size="icon"
+            title="刷新"
+            aria-label="刷新"
+            onclick="window.location.reload()"
+          >
+            <svg
+              class="size-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -320,13 +351,11 @@ export function DateRangeField(props: {
   );
 }
 
-/** 统一筛选栏：antd pro 风格，固定行含 ID / 创建时间 / 回收站，可展开更多条件 */
+/** 统一筛选栏：antd pro 风格，固定行含创建时间 / 回收站，可展开更多条件 */
 export function FilterBar(props: {
   action: string;
   resetHref: string;
-  id?: string;
   primary?: Child;
-  hideId?: boolean;
   hideTrash?: boolean;
   dateLabel?: string;
   createdFrom?: string;
@@ -343,22 +372,9 @@ export function FilterBar(props: {
       ) : null}
       <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
         {props.primary}
-        {!props.hideId && <div class="flex shrink-0 items-center gap-2">
-          <label class="shrink-0 text-sm text-foreground" for="filter-id">
-            ID
-          </label>
-          <input
-            class="input h-9 w-24"
-            id="filter-id"
-            name="id"
-            inputmode="numeric"
-            placeholder="ID"
-            value={props.id}
-          />
-        </div>}
 
         <DateRangeField
-          label={`${props.dateLabel ?? "创建时间"}（UTC）`}
+          label={props.dateLabel ?? "创建时间"}
           name="created"
           inputId="filter-created-range"
           from={props.createdFrom}

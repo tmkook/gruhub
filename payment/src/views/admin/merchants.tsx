@@ -78,7 +78,6 @@ export function MerchantsPage(props: {
           primary={<FilterInput label="商户名称 / 登录名" name="q" value={props.filters.q} />}
           action="/admin/merchants"
           resetHref="/admin/merchants"
-          id={props.filters.id}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           trash={props.filters.trash}
@@ -118,7 +117,6 @@ export function MerchantsPage(props: {
               <ColumnFilter
                 id="merchants"
                 columns={[
-                  { key: "id", label: "ID" },
                   { key: "username", label: "登录名" },
                   { key: "full_name", label: "全称 / 简称" },
                   { key: "balance", label: "账面余额" },
@@ -142,7 +140,6 @@ export function MerchantsPage(props: {
                 <th class="w-10 text-center">
                   <SelectAllCheckbox />
                 </th>
-                <th data-column="id">ID</th>
                 <th data-column="username">登录名</th>
                 <th data-column="full_name">全称 / 简称</th>
                 <th data-column="balance" class="text-right">账面余额</th>
@@ -153,14 +150,13 @@ export function MerchantsPage(props: {
             </thead>
             <tbody>
               {props.result.items.length === 0 ? (
-                <EmptyRow colSpan={8} text="暂无商户" />
+                <EmptyRow colSpan={7} text="暂无商户" />
               ) : (
                 props.result.items.map((row) => (
                   <tr>
                     <td class="w-10 text-center">
                       <RowCheckbox value={row.id} />
                     </td>
-                    <td data-column="id" class="text-muted-foreground">{row.id}</td>
                     <td data-column="username" class="font-medium">{row.username}</td>
                     <td data-column="full_name">
                       <div>{row.full_name}</div>

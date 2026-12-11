@@ -5,7 +5,7 @@ import { statsService } from "../services/stats.service";
  *
  * 运行：bun src/commands/stats-daily.ts
  * 环境变量：
- *   STATS_DATE  统计日期 YYYYMMDD，默认昨天（UTC）
+ *   STATS_DATE  统计日期 YYYYMMDD，默认昨天（系统配置时区）
  *   （调度示例：0 0 * * *，每日汇总前一天）
  */
 try {

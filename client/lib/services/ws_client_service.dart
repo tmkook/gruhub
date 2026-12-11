@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -118,6 +119,11 @@ class WsClientService extends ChangeNotifier {
     connect();
   }
 
+  void cancelConnect() {
+    _disconnect(clearSnapshot: !_authenticatedOnce);
+    _setConnection('未连接', ConnectionTone.idle);
+  }
+
   Future<void> signOut() async {
     _login = null;
     _authenticatedOnce = false;
@@ -145,7 +151,11 @@ class WsClientService extends ChangeNotifier {
       channel = WebSocketChannel.connect(Uri.parse(creds.endpoint));
     } catch (e) {
       notify('连接失败：$e');
-      _scheduleReconnect();
+      if (_authenticatedOnce) {
+        _scheduleReconnect();
+      } else {
+        _setConnection('未连接', ConnectionTone.idle);
+      }
       return;
     }
 
@@ -165,7 +175,10 @@ class WsClientService extends ChangeNotifier {
     LoginCredentials creds,
   ) async {
     try {
-      await channel.ready;
+      await channel.ready.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => throw TimeoutException('连接超时，请检查服务端地址'),
+      );
       if (_channel != channel) return;
 
       final data = await request('auth', {
@@ -205,7 +218,12 @@ class WsClientService extends ChangeNotifier {
     } catch (e) {
       if (_channel == channel) {
         notify(_errorText(e));
-        unawaited(channel.sink.close());
+        if (_authenticatedOnce) {
+          unawaited(channel.sink.close());
+        } else {
+          _disconnect(clearSnapshot: true);
+          _setConnection('未连接', ConnectionTone.idle);
+        }
       }
     }
   }
@@ -220,6 +238,11 @@ class WsClientService extends ChangeNotifier {
       if (decoded is! Map<String, dynamic>) return;
       msg = decoded;
     } catch (_) {
+      return;
+    }
+
+    if (msg['type'] == 'http.request') {
+      unawaited(_handleProxyHttpRequest(channel, msg));
       return;
     }
 
@@ -238,6 +261,103 @@ class WsClientService extends ChangeNotifier {
       pending.completer.completeError(
         StateError(msg['error']?.toString() ?? '操作失败'),
       );
+    }
+  }
+
+  Future<void> _handleProxyHttpRequest(
+    WebSocketChannel channel,
+    Map<String, dynamic> msg,
+  ) async {
+    final requestId = msg['request_id']?.toString() ?? '';
+    if (requestId.isEmpty) return;
+
+    void sendResponse(Map<String, dynamic> payload) {
+      if (_channel != channel) return;
+      try {
+        channel.sink.add(
+          jsonEncode({
+            'type': 'http.response',
+            'request_id': requestId,
+            ...payload,
+          }),
+        );
+      } catch (_) {}
+    }
+
+    final method = (msg['method']?.toString() ?? 'GET').toUpperCase();
+    if (method != 'GET' && method != 'POST' && method != 'HEAD') {
+      sendResponse({'ok': false, 'error': '不支持的 HTTP 方法: $method'});
+      return;
+    }
+
+    final rawUrl = msg['url']?.toString() ?? '';
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      sendResponse({'ok': false, 'error': '仅允许转发 HTTPS 请求'});
+      return;
+    }
+
+    final rawTimeout = msg['timeout_ms'];
+    final timeoutMs = (rawTimeout is num ? rawTimeout.toInt() : 20000)
+        .clamp(1000, 30000);
+    final httpClient = HttpClient()
+      ..connectionTimeout = Duration(milliseconds: timeoutMs);
+
+    try {
+      final request = await httpClient
+          .openUrl(method, uri)
+          .timeout(Duration(milliseconds: timeoutMs));
+      request.followRedirects = false;
+
+      final rawHeaders = msg['headers'];
+      if (rawHeaders is Map) {
+        rawHeaders.forEach((key, value) {
+          final k = key.toString().trim();
+          if (k.isEmpty) return;
+          final lower = k.toLowerCase();
+          if (lower == 'host' || lower == 'content-length') return;
+          request.headers.set(k, value.toString());
+        });
+      }
+
+      final body = msg['body'];
+      if (body is String && body.isNotEmpty) {
+        request.add(utf8.encode(body));
+      }
+
+      final response = await request
+          .close()
+          .timeout(Duration(milliseconds: timeoutMs));
+
+      const maxBytes = 1024 * 1024;
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(
+        Duration(milliseconds: timeoutMs),
+      )) {
+        if (bytes.length + chunk.length > maxBytes) {
+          throw StateError('响应体超出 1MB 限制');
+        }
+        bytes.addAll(chunk);
+      }
+
+      final headers = <String, String>{};
+      response.headers.forEach((name, values) {
+        headers[name.toLowerCase()] = values.join(', ');
+      });
+
+      sendResponse({
+        'ok': true,
+        'status': response.statusCode,
+        'headers': headers,
+        'body': utf8.decode(bytes, allowMalformed: true),
+      });
+    } catch (e) {
+      sendResponse({'ok': false, 'error': e.toString()});
+    } finally {
+      httpClient.close(force: true);
     }
   }
 
@@ -260,7 +380,7 @@ class WsClientService extends ChangeNotifier {
       return;
     }
 
-    if (_login != null) {
+    if (_login != null && _authenticatedOnce) {
       _scheduleReconnect();
     }
   }

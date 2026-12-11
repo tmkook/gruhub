@@ -64,7 +64,6 @@ export function AppsPage(props: {
           primary={<FilterInput label="应用名称 / ID" name="q" value={props.filters.q} />}
           action="/admin/apps"
           resetHref="/admin/apps"
-          id={props.filters.id}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           trash={props.filters.trash}

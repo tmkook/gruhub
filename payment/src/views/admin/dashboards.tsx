@@ -130,14 +130,7 @@ export function GatewaysDashboardPage(props: {
       />
       <SummaryCards summary={props.summary} unit="网关" />
       <ListPanel>
-        <TableToolbar
-          left={<span class="font-medium">网关交易统计</span>}
-          right={
-            <span class="badge" data-variant="secondary">
-              UTC 口径
-            </span>
-          }
-        />
+        <TableToolbar left={<span class="font-medium">网关交易统计</span>} />
         <DimensionTable rows={props.rows} firstColumn="网关" />
       </ListPanel>
     </>
@@ -159,14 +152,7 @@ export function MerchantsDashboardPage(props: {
       />
       <SummaryCards summary={props.summary} unit="商户" />
       <ListPanel>
-        <TableToolbar
-          left={<span class="font-medium">商户交易统计</span>}
-          right={
-            <span class="badge" data-variant="secondary">
-              UTC 口径
-            </span>
-          }
-        />
+        <TableToolbar left={<span class="font-medium">商户交易统计</span>} />
         <DimensionTable rows={props.rows} firstColumn="商户" />
       </ListPanel>
     </>

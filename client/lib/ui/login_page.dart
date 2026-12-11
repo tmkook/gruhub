@@ -215,19 +215,22 @@ class _LoginPageState extends State<LoginPage> {
                         SizedBox(
                           width: double.infinity,
                           height: 44,
-                          child: FilledButton(
-                            onPressed: isBusy ? null : _submit,
-                            child: isBusy
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
+                          child: isBusy
+                              ? OutlinedButton.icon(
+                                  onPressed: widget.client.cancelConnect,
+                                  icon: const SizedBox(
+                                    width: 16,
+                                    height: 16,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2,
-                                      color: Colors.white,
                                     ),
-                                  )
-                                : const Text('登录'),
-                          ),
+                                  ),
+                                  label: const Text('连接中… 点击取消'),
+                                )
+                              : FilledButton(
+                                  onPressed: _submit,
+                                  child: const Text('登录'),
+                                ),
                         ),
                       ],
                     ),

@@ -76,7 +76,7 @@ export function OverviewPage(props: {
         <StatCard
           label="近 7 天成功金额"
           value={fmtAmount(last7.success_amount)}
-          hint="UTC 最近 7 天"
+          hint="最近 7 天"
         />
         <StatCard
           label="近 30 天订单"

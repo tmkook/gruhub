@@ -13,6 +13,7 @@ import type {
 } from "../base-adapter";
 import { CallbackVerificationError, GatewayRejectedError } from "../base-adapter";
 import { verifySignature } from "#library/signature";
+import { zonedWallTimeToDate } from "#library/timezone";
 
 interface MockConfig {
   simulateOutcomes?: boolean;
@@ -205,5 +206,5 @@ function queryMockOutcome(requestNo: string): QueryResult["status"] {
   const parts = /^ORD(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})[0-9A-F]{8}$/.exec(requestNo);
   if (!parts) return "pending";
   const [year, month, day, hour, minute, second] = parts.slice(1).map(Number) as [number, number, number, number, number, number];
-  return Date.now() - Date.UTC(year,month-1,day,hour,minute,second) >= 8000 ? mockOutcome(requestNo) : "pending";
+  return Date.now() - zonedWallTimeToDate(year, month, day, hour, minute, second).getTime() >= 8000 ? mockOutcome(requestNo) : "pending";
 }

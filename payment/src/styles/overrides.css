@@ -37,7 +37,11 @@
     margin: 0;
   }
 
-  /* 弹窗内容过高时内部滚动，保证底部按钮始终可达 */
+  /* 弹窗加宽并支持内容区内部滚动，保证表单舒展且底部按钮始终可达 */
+  .dialog > * {
+    @apply sm:max-w-2xl max-h-[85dvh] p-6 sm:p-7;
+  }
+
   .dialog > * > section {
     min-height: 0;
     overflow-y: auto;
@@ -129,7 +133,7 @@
   }
 
   .form-grid {
-    @apply grid grid-cols-1 gap-4 md:grid-cols-2;
+    @apply grid grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-2;
   }
 }
 

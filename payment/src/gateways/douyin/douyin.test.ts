@@ -15,6 +15,13 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function headCsrfResponse(token = "0,csrf_token_test"): Response {
+  return new Response(null, {
+    status: 200,
+    headers: { "x-ware-csrf-token": token },
+  });
+}
+
 describe("douyin gateway client", () => {
   test("fetchDouyinUserInfo validates cookie and enriches nickname", async () => {
     const mockFetch = async (input: string | URL) => {
@@ -62,43 +69,48 @@ describe("douyin gateway client", () => {
     ).rejects.toThrow("HTTP 500");
   });
 
-  test("createDouyinOrder extracts direct mweb_url from JSON params", async () => {
-    const mockFetch = async (input: string | URL) => {
+  test("createDouyinOrder fetches CSRF via HEAD then creates order via POST", async () => {
+    const mockFetch = async (input: string | URL, init?: RequestInit) => {
       const url = new URL(String(input));
-      expect(url.pathname).toBe("/webcast/wallet_api/diamond_buy/");
+      if (init?.method === "HEAD") {
+        expect(url.pathname).toBe("/webcast/wallet_api/diamond_buy_external_safe");
+        return headCsrfResponse("0,tok_abc123");
+      }
+      expect(init?.method).toBe("POST");
+      expect(url.pathname).toBe("/webcast/wallet_api/diamond_buy_external_safe/");
       expect(url.searchParams.get("customized_price")).toBe("1000");
-      expect(url.searchParams.get("currency")).toBe("cny");
+      expect(url.searchParams.get("customized_diamond_count_x_10")).toBe("1000");
+      expect(url.searchParams.get("diamond_id")).toBe("888888");
+      const headers = init?.headers as Record<string, string>;
+      expect(headers["x-secsdk-csrf-token"]).toBe("tok_abc123");
       return jsonResponse({
         status_code: 0,
         data: {
-          order_id: "7399000111222333444",
-          pay_type: "wx",
-          params: JSON.stringify({
-            ptcode: "wx",
-            data: JSON.stringify({ mweb_url: "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=1" }),
-          }),
+          order_id: "10000017717988720560952361",
+          pay_type: "0",
+          params: "https://tp-pay.snssdk.com/cashdesk_pc?papi_id=test123",
         },
       });
     };
 
     const res = await createDouyinOrder(
       { amount: 1000, cookie: "sessionid=ok" },
-      { diamond_id: 666666 },
+      {},
       mockFetch,
     );
-    expect(res.orderId).toBe("7399000111222333444");
-    expect(res.payUrl).toBe(
-      "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=1",
-    );
+    expect(res.orderId).toBe("10000017717988720560952361");
+    expect(res.payUrl).toBe("https://tp-pay.snssdk.com/cashdesk_pc?papi_id=test123");
     expect(res.expiresAt.getTime()).toBeGreaterThan(Date.now());
   });
 
   test("createDouyinOrder falls back to snssdk1128 scheme for raw params", async () => {
-    const mockFetch = async () =>
-      jsonResponse({
+    const mockFetch = async (_input: string | URL, init?: RequestInit) => {
+      if (init?.method === "HEAD") return headCsrfResponse();
+      return jsonResponse({
         status_code: 0,
         data: { order_id: "1900000000000000001", pay_type: "cjpay", params: "raw_sdk_payload" },
       });
+    };
 
     const res = await createDouyinOrder(
       { amount: 500, cookie: "sessionid=ok" },
@@ -113,7 +125,10 @@ describe("douyin gateway client", () => {
       createDouyinOrder(
         { amount: 100, cookie: "bad" },
         {},
-        async () => jsonResponse({ status_code: 20003, data: { message: "未登录" } }),
+        async (_u, init) =>
+          init?.method === "HEAD"
+            ? headCsrfResponse()
+            : jsonResponse({ status_code: 20003, data: { message: "未登录" } }),
       ),
     ).rejects.toBeInstanceOf(DouyinAuthExpiredError);
 
@@ -121,7 +136,10 @@ describe("douyin gateway client", () => {
       createDouyinOrder(
         { amount: 100, cookie: "ok" },
         {},
-        async () => jsonResponse({ status_code: 4005136, data: { prompts: "操作频繁" } }),
+        async (_u, init) =>
+          init?.method === "HEAD"
+            ? headCsrfResponse()
+            : jsonResponse({ status_code: 4005136, data: { prompts: "操作频繁" } }),
       ),
     ).rejects.toBeInstanceOf(DouyinApiError);
   });

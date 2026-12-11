@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "#database";
+import { APP_TIMEZONE, tzDayStart } from "#library/timezone";
 
 export interface Metrics {
   order_count: number;
@@ -52,28 +53,28 @@ const METRIC_FIELDS = `
 
 export const analyticsService = {
   async summary(merchantId?: number): Promise<DashboardSummary> {
-    const todayStart = utcDayStart(0);
-    const yesterdayStart = utcDayStart(-1);
-    const tomorrowStart = utcDayStart(1);
+    const todayStart = tzDayStart(0);
+    const yesterdayStart = tzDayStart(-1);
+    const tomorrowStart = tzDayStart(1);
 
     const [today, yesterday, last7, last30] = await Promise.all([
       aggregate(todayStart, tomorrowStart, merchantId),
       aggregate(yesterdayStart, todayStart, merchantId),
-      aggregate(utcDayStart(-6), tomorrowStart, merchantId),
-      aggregate(utcDayStart(-29), tomorrowStart, merchantId),
+      aggregate(tzDayStart(-6), tomorrowStart, merchantId),
+      aggregate(tzDayStart(-29), tomorrowStart, merchantId),
     ]);
     return { today, yesterday, last7, last30 };
   },
 
   async dailySeries(days: number, merchantId?: number): Promise<DailyPoint[]> {
-    const start = utcDayStart(-(days - 1));
-    const end = utcDayStart(1);
+    const start = tzDayStart(-(days - 1));
+    const end = tzDayStart(1);
     const merchantCond = merchantId
       ? sql` and merchant_id = ${merchantId}`
       : sql``;
     const rows = await db.execute(sql`
       select
-        to_char(created_at at time zone 'UTC', 'YYYYMMDD')::int as stat_date,
+        to_char(created_at at time zone ${APP_TIMEZONE}, 'YYYYMMDD')::int as stat_date,
         ${sql.raw(METRIC_FIELDS)}
       from orders
       where deleted_at is null
@@ -135,8 +136,8 @@ export const analyticsService = {
 
   /** 按方向拆分（近 30 天） */
   async byDirection() {
-    const start = utcDayStart(-29);
-    const end = utcDayStart(1);
+    const start = tzDayStart(-29);
+    const end = tzDayStart(1);
     const rows = await db.execute(sql`
       select
         direction,
@@ -162,10 +163,10 @@ export const analyticsService = {
 
 function periodMetricColumns(): SQL {
   const prefixes: Array<[string, string]> = [
-    ["today", utcDayStartIso(0)],
-    ["yesterday", utcDayStartIso(-1)],
-    ["last7", utcDayStartIso(-6)],
-    ["last30", utcDayStartIso(-29)],
+    ["today", tzDayStartIso(0)],
+    ["yesterday", tzDayStartIso(-1)],
+    ["last7", tzDayStartIso(-6)],
+    ["last30", tzDayStartIso(-29)],
   ];
   return sql.join(
     prefixes.map(([prefix, start]) => sql.raw(periodColumns(prefix, start))),
@@ -176,7 +177,7 @@ function periodMetricColumns(): SQL {
 function periodColumns(prefix: string, startIso: string): string {
   const cond =
     prefix === "yesterday"
-      ? `o.created_at >= '${startIso}'::timestamptz and o.created_at < '${utcDayStartIso(0)}'::timestamptz`
+      ? `o.created_at >= '${startIso}'::timestamptz and o.created_at < '${tzDayStartIso(0)}'::timestamptz`
       : `o.created_at >= '${startIso}'::timestamptz`;
   return `
     count(*) filter (where ${cond})::int as ${prefix}_order_count,
@@ -228,17 +229,6 @@ function normalizeMetrics(
   };
 }
 
-function utcDayStart(offsetDays: number): Date {
-  const now = new Date();
-  return new Date(
-    Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate() + offsetDays,
-    ),
-  );
-}
-
-function utcDayStartIso(offsetDays: number): string {
-  return utcDayStart(offsetDays).toISOString();
+function tzDayStartIso(offsetDays: number): string {
+  return tzDayStart(offsetDays).toISOString();
 }

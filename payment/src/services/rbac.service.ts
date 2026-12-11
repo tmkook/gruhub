@@ -1,4 +1,5 @@
 import { containsText } from "#library/list-search";
+import { dayEnd, dayStart } from "#library/timezone";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";import { db } from "#database";
 import {
   permissions,
@@ -45,15 +46,6 @@ export interface RbacListFilter {
   updated_from?: string;
   updated_to?: string;
   trash?: string;
-}
-
-function dayStart(value: string): Date | undefined {
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date;
-}
-function dayEnd(value: string): Date | undefined {
-  const date = new Date(`${value}T23:59:59.999Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
 export const rbacService = {

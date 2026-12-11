@@ -718,8 +718,30 @@ class _BrowserPageState extends State<BrowserPage> {
                           setState(() => _loading = false);
                         }
                       },
+                      onReceivedHttpError: (controller, request, response) {
+                        if (request.isForMainFrame == true) {
+                          setState(() => _loading = false);
+                        }
+                      },
+                      onUpdateVisitedHistory: (controller, url, isReload) {
+                        final u = url?.toString() ?? '';
+                        if (u.startsWith('https://')) {
+                          setState(() {
+                            _currentUrl = u;
+                            if (!_urlFocusNode.hasFocus) {
+                              _urlController.text = u;
+                            }
+                          });
+                        }
+                        unawaited(_syncHistory());
+                      },
                       onProgressChanged: (controller, progress) {
-                        setState(() => _progress = progress / 100.0);
+                        setState(() {
+                          _progress = progress / 100.0;
+                          if (progress >= 100) {
+                            _loading = false;
+                          }
+                        });
                       },
                     )
                   : _BrowserEmptyState(
@@ -948,20 +970,26 @@ class _CookieDialogState extends State<_CookieDialog> {
   Widget build(BuildContext context) {
     final host = Uri.tryParse(widget.currentUrl)?.host ?? '';
     final header = _cookies.map((c) => '${c.name}=${c.value}').join('; ');
+    final screenSize = MediaQuery.sizeOf(context);
+    final maxDialogHeight = (screenSize.height - 210).clamp(140.0, 420.0);
 
     return AlertDialog(
-      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+      titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
       contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
       title: const Text(
         '页面 Cookie',
         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
       ),
-      content: SizedBox(
-        width: 460,
+      content: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 460,
+          maxHeight: maxDialogHeight,
+        ),
         child: Container(
           width: double.infinity,
           padding: const EdgeInsets.all(12),
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: GruPayColors.bg,
             border: Border.all(color: GruPayColors.border),
@@ -1027,7 +1055,7 @@ class _CookieDialogState extends State<_CookieDialog> {
                             else ...[
                               Container(
                                 width: double.infinity,
-                                constraints: const BoxConstraints(maxHeight: 68),
+                                constraints: const BoxConstraints(maxHeight: 56),
                                 padding: const EdgeInsets.all(8),
                                 decoration: BoxDecoration(
                                   color: GruPayColors.surface,
@@ -1045,10 +1073,8 @@ class _CookieDialogState extends State<_CookieDialog> {
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(maxHeight: 220),
+                              Flexible(
                                 child: ListView.separated(
-                                  shrinkWrap: true,
                                   itemCount: _cookies.length,
                                   separatorBuilder: (_, _) =>
                                       const SizedBox(height: 6),

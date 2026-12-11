@@ -43,7 +43,7 @@ const columns: Record<Resource, Record<string, string>> = {
     daily_limit: "每日限额",
   },
   devices: {
-    client_id: "客户 ID",
+    client_name: "客户",
     device_name: "设备",
     device_model: "型号",
     device_uid: "设备标识",
@@ -55,8 +55,8 @@ const columns: Record<Resource, Record<string, string>> = {
     today: "今日支付",
   },
   accounts: {
-    client_id: "客户 ID",
-    device_id: "设备 ID",
+    client_name: "客户",
+    device_name: "设备",
     nickname: "昵称",
     external_id: "外部账号",
     login_status: "授权有效",
@@ -67,10 +67,10 @@ const columns: Record<Resource, Record<string, string>> = {
     today: "今日支付",
   },
   pool: {
-    client_id: "客户 ID",
-    device_id: "设备 ID",
-    account_id: "账号 ID",
-    order_id: "订单 ID",
+    client_name: "客户",
+    device_name: "设备",
+    account_name: "账号",
+    order_no: "平台单号",
     pay_amount: "金额",
     currency: "币种",
     pay_status: "支付状态",
@@ -86,10 +86,13 @@ const paymentStates = ["待支付", "已支付", "确认过期未付", "结果�
 
 function cell(key: string, row: AdminRow) {
   const v = row[key];
-  if (key === "order_id") {
-    return v ? (
-      <a href={`/admin/orders/${v}`} class="text-primary hover:underline">
-        #{String(v)}
+  if (key === "order_no") {
+    return row.order_id ? (
+      <a
+        href={`/admin/orders/${row.order_id}`}
+        class="font-mono text-xs text-primary hover:underline"
+      >
+        {String(v ?? "-")}
       </a>
     ) : (
       <span class="text-muted-foreground">未分配</span>
@@ -172,52 +175,18 @@ export function UpstreamPage(props: {
 
       <ListPanel>
         <SimpleFilterBar action={path} resetHref={path}>
-          <FilterInput label="ID" name="id" value={query.id} numeric />
-          {kind !== "pool" ? (
-            <FilterInput
-              label={
-                {
-                  clients: "登录名 / 昵称",
-                  devices: "名称 / 型号 / 标识",
-                  accounts: "外部账号 / 昵称",
-                }[kind]
-              }
-              name="q"
-              value={query.q}
-            />
-          ) : null}
-          {kind !== "clients" ? (
-            <FilterInput
-              label="客户 ID"
-              name="client"
-              value={query.client}
-              numeric
-            />
-          ) : null}
-          {kind === "accounts" || kind === "pool" ? (
-            <FilterInput
-              label="设备 ID"
-              name="device"
-              value={query.device}
-              numeric
-            />
-          ) : null}
-          {kind === "pool" ? (
-            <>
-              <FilterInput
-                label="订单 ID"
-                name="order"
-                value={query.order}
-                numeric
-              />
-              <FilterInput
-                label="账号 ID"
-                name="account"
-                value={query.account}
-                numeric
-              />
-            </>
-          ) : null}
+          <FilterInput
+            label={
+              {
+                clients: "登录名 / 昵称",
+                devices: "设备 / 客户",
+                accounts: "账号 / 设备 / 客户",
+                pool: "平台单号 / 客户 / 设备 / 账号",
+              }[kind]
+            }
+            name="q"
+            value={query.q}
+          />
           <FilterSelect
             label="网关"
             name="gateway"
@@ -317,7 +286,6 @@ export function UpstreamPage(props: {
             <ColumnFilter
               id={scopeId}
               columns={[
-                { key: "id", label: "ID" },
                 { key: "gateway", label: "网关" },
                 ...columnEntries.map(([key, label]) => ({ key, label })),
                 { key: "status", label: "状态" },
@@ -339,7 +307,6 @@ export function UpstreamPage(props: {
           <table class="table data-table" data-column-scope={scopeId}>
             <thead>
               <tr>
-                <th data-column="id">ID</th>
                 <th data-column="gateway">网关</th>
                 {columnEntries.map(([key, label]) => (
                   <th data-column={key}>{label}</th>
@@ -351,7 +318,7 @@ export function UpstreamPage(props: {
             <tbody>
               {props.items.length === 0 ? (
                 <EmptyRow
-                  colSpan={columnEntries.length + 4}
+                  colSpan={columnEntries.length + 3}
                   text={`暂无${title}记录`}
                 />
               ) : (
@@ -397,9 +364,6 @@ export function UpstreamPage(props: {
 
                   return (
                     <tr>
-                      <td data-column="id" class="text-muted-foreground">
-                        {row.id}
-                      </td>
                       <td data-column="gateway" class="font-medium">
                         {row.gateway}
                       </td>

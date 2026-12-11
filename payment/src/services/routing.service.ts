@@ -24,6 +24,7 @@ import type {
 } from "../gateways/base-adapter";
 import { CallbackVerificationError } from "../gateways/base-adapter";
 import { loadAdapter } from "../gateways/factory";
+import { formatStatDate, tzDayStart } from "#library/timezone";
 
 export class ProductNotAuthorizedError extends Error {
   constructor(productCode: string, merchantId: number) {
@@ -403,14 +404,8 @@ async function loadGatewayMetrics(
   const metrics = new Map<number, GatewayMetrics>();
   if (gatewayIds.length === 0) return metrics;
 
-  const statDate = Number(
-    new Date(Date.now() - 6 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .slice(0, 10)
-      .replace(/-/g, ""),
-  );
-  const todayStart = new Date();
-  todayStart.setUTCHours(0, 0, 0, 0);
+  const statDate = formatStatDate(tzDayStart(-6));
+  const todayStart = tzDayStart(0);
 
   const [stats, todayRows] = await Promise.all([
     db

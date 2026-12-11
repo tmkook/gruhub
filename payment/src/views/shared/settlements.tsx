@@ -64,7 +64,7 @@ export function SettlementsPage(props: {
         <FilterBar
           action={path}
           resetHref={path}
-          hideId hideTrash
+          hideTrash
           primary={<FilterInput label="平台单号" name="order_no" value={props.filters.order_no} />}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
@@ -77,7 +77,7 @@ export function SettlementsPage(props: {
           )}
           extra={
             <>
-              <DateRangeField label="结算时间（UTC）" name="settled" inputId="filter-settled-range" from={props.filters.settled_from} to={props.filters.settled_to} />
+              <DateRangeField label="结算时间" name="settled" inputId="filter-settled-range" from={props.filters.settled_from} to={props.filters.settled_to} />
               <FilterInput label="商户单号" name="merchant_no" value={props.filters.merchant_no} />
               {!props.merchantView && <FilterSelect
                 label="商户"

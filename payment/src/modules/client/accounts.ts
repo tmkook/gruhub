@@ -33,8 +33,11 @@ export function openCredential(value: string) {
     decipher.final(),
   ]).toString();
 }
-function verifier(channel: Channel) {
-  const adapter = loadAdapter(channel.adapter_uri, channel.adapter_config);
+function verifier(channel: Channel, deviceId: number) {
+  const adapter = loadAdapter(channel.adapter_uri, {
+    ...channel.adapter_config,
+    deviceId,
+  });
   if (!adapter.getUserInfo) throw new ClientError("当前网关尚未接入账号授权");
   return adapter.getUserInfo.bind(adapter);
 }
@@ -44,7 +47,7 @@ export async function authorize(
   grant: string,
   accountId?: number,
 ) {
-  const info = await verifier(channel)(grant);
+  const info = await verifier(channel, owner.deviceId)(grant);
   if (!info) throw new ClientError("授权无效，请重新获取");
   if (accountId) {
     const existing =
@@ -72,7 +75,7 @@ export async function checkAccounts(owner: Owner, channel: Channel) {
     and enabled and login_status and cookie is not null and deleted_at is null
     and (last_check_at is null or last_check_at <= now()-interval '30 minutes')`;
   if (!accounts.length) return;
-  const verify = verifier(channel);
+  const verify = verifier(channel, owner.deviceId);
   for (const account of accounts) {
     let info;
     try {

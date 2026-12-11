@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { z } from "zod";
 import { client } from "#database";
+import { APP_TIMEZONE } from "#library/timezone";
 import {
   authorize,
   checkAccounts,
@@ -80,7 +81,7 @@ async function snapshot(s: Session) {
   const [summary] =
     await client`select c.nickname,c.balance,c.currency,g.adapter_config->>'authorizationUrl' as authorization_url,d.device_name,d.ready_status,
     coalesce((select sum(pay_amount) from agent_pay_codes where client_id=c.id and pay_status=1 and
-    paid_at >= (date_trunc('day', now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')),0)::text as today
+    paid_at >= (date_trunc('day', now() at time zone ${APP_TIMEZONE}) at time zone ${APP_TIMEZONE})),0)::text as today
     from clients c join gateways g on g.id=c.gateway_id join client_devices d on d.client_id=c.id where c.id=${s.clientId} and d.id=${s.deviceId}`;
   const accounts =
     await client`select id,nickname,external_id,balance,ready_status,enabled,login_status from client_device_accounts
@@ -149,16 +150,188 @@ function reply(ws: Socket, id: string, data: unknown) {
 async function offline(ws: Socket, s: Session) {
   if (active.get(s.deviceId) !== ws) return;
   active.delete(s.deviceId);
+  rejectPendingProxyForDevice(s.deviceId, `设备 #${s.deviceId} 已断开连接`);
   await client`update client_devices set online_status=false,ready_status=false,updated_at=now() where id=${s.deviceId}`;
 }
+const httpResponse = z.object({
+  type: z.literal("http.response"),
+  request_id: name,
+  ok: z.boolean(),
+  status: z.number().int().min(100).max(599).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  body: z.string().optional(),
+  error: z.string().optional(),
+});
+
+interface PendingProxy {
+  deviceId: number;
+  resolve: (res: Response) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const proxyRequests = new Map<string, PendingProxy>();
+
+export function isDeviceOnline(deviceId: number): boolean {
+  const ws = active.get(deviceId);
+  return Boolean(ws && !ws.data.closed);
+}
+
+export async function sendDeviceHttpRequest(
+  deviceId: number,
+  input: {
+    method: "GET" | "POST" | "HEAD";
+    url: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  },
+): Promise<Response> {
+  const ws = active.get(deviceId);
+  if (!ws || ws.data.closed) {
+    throw new ClientError(`设备 #${deviceId} 当前未在线`);
+  }
+  const parsed = new URL(input.url);
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    throw new Error("仅允许通过设备转发 HTTPS 请求");
+  }
+
+  const requestId = `srv-${crypto.randomUUID()}`;
+  const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 20_000, 1000), 30_000);
+
+  return new Promise<Response>((resolve, reject) => {
+    const cleanup = () => {
+      const entry = proxyRequests.get(requestId);
+      if (!entry) return;
+      clearTimeout(entry.timer);
+      proxyRequests.delete(requestId);
+    };
+
+    const onAbort = () => {
+      cleanup();
+      reject(new Error("设备代理请求已取消"));
+    };
+
+    if (input.signal?.aborted) {
+      reject(new Error("设备代理请求已取消"));
+      return;
+    }
+    input.signal?.addEventListener("abort", onAbort, { once: true });
+
+    const timer = setTimeout(() => {
+      input.signal?.removeEventListener("abort", onAbort);
+      cleanup();
+      reject(new Error(`设备 #${deviceId} 代理请求超时`));
+    }, timeoutMs);
+
+    proxyRequests.set(requestId, {
+      deviceId,
+      resolve: (res) => {
+        input.signal?.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+      reject: (err) => {
+        input.signal?.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+      timer,
+    });
+
+    try {
+      ws.send(
+        JSON.stringify({
+          type: "http.request",
+          request_id: requestId,
+          method: input.method,
+          url: parsed.toString(),
+          headers: input.headers ?? {},
+          ...(input.body !== undefined ? { body: input.body } : {}),
+          timeout_ms: timeoutMs,
+        }),
+      );
+    } catch (err) {
+      input.signal?.removeEventListener("abort", onAbort);
+      cleanup();
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+}
+
+export function createDeviceFetch(deviceId: number) {
+  return async (input: string | URL, init?: RequestInit): Promise<Response> => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method !== "GET" && method !== "POST" && method !== "HEAD") {
+      throw new Error(`设备代理不支持的 HTTP 方法: ${method}`);
+    }
+    const headers: Record<string, string> = {};
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => {
+        headers[key] = value;
+      });
+    }
+    const body = typeof init?.body === "string" ? init.body : undefined;
+    return sendDeviceHttpRequest(deviceId, {
+      method,
+      url: String(input),
+      headers,
+      body,
+      signal: init?.signal ?? undefined,
+    });
+  };
+}
+
+function rejectPendingProxyForDevice(deviceId: number, reason: string) {
+  for (const [id, entry] of proxyRequests) {
+    if (entry.deviceId !== deviceId) continue;
+    clearTimeout(entry.timer);
+    proxyRequests.delete(id);
+    entry.reject(new Error(reason));
+  }
+}
+
 export const websocket: Bun.WebSocketHandler<SocketData> = {
-  maxPayloadLength: 16384,
+  maxPayloadLength: 2 * 1024 * 1024,
   idleTimeout: 75,
   sendPings: false,
   open(ws) {
     ws.data.deadline = setTimeout(() => ws.close(4003, "auth timeout"), 10000);
   },
   async message(ws, raw) {
+    if (typeof raw === "string") {
+      let quick: unknown;
+      try {
+        quick = JSON.parse(raw);
+      } catch {
+        ws.close(1008, "invalid JSON");
+        return;
+      }
+      if (
+        quick &&
+        typeof quick === "object" &&
+        (quick as { type?: unknown }).type === "http.response"
+      ) {
+        const res = httpResponse.safeParse(quick);
+        if (!res.success) return;
+        const entry = proxyRequests.get(res.data.request_id);
+        if (!entry || entry.deviceId !== ws.data.session?.deviceId) return;
+        clearTimeout(entry.timer);
+        proxyRequests.delete(res.data.request_id);
+        if (!res.data.ok) {
+          entry.reject(new Error(res.data.error || "设备代理请求失败"));
+        } else {
+          const status = res.data.status ?? 200;
+          const body = status === 204 || status === 304 ? null : (res.data.body ?? "");
+          entry.resolve(
+            new Response(body, {
+              status,
+              headers: res.data.headers ?? {},
+            }),
+          );
+        }
+        return;
+      }
+    }
     if (ws.data.busy) {
       ws.close(1008, "one request at a time");
       return;

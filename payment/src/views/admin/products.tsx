@@ -75,7 +75,6 @@ export function ProductsPage(props: {
           primary={<FilterInput label="主通道名称 / 编码" name="q" value={props.filters.q} />}
           action="/admin/products"
           resetHref="/admin/products"
-          id={props.filters.id}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           trash={props.filters.trash}
@@ -117,7 +116,6 @@ export function ProductsPage(props: {
               <ColumnFilter
                 id="products"
                 columns={[
-                  { key: "id", label: "ID" },
                   { key: "code", label: "编码" },
                   { key: "channels", label: "已绑定子通道" },
                   { key: "status", label: "状态" },
@@ -139,7 +137,6 @@ export function ProductsPage(props: {
                 <th class="w-10 text-center">
                   <SelectAllCheckbox />
                 </th>
-                <th data-column="id">ID</th>
                 <th data-column="code">编码</th>
                 <th>名称</th>
                 <th>备注</th>
@@ -151,15 +148,12 @@ export function ProductsPage(props: {
             </thead>
             <tbody>
               {props.products.length === 0 ? (
-                <EmptyRow colSpan={9} text="暂无主通道" />
+                <EmptyRow colSpan={8} text="暂无主通道" />
               ) : (
                 props.products.map((product) => (
                   <tr>
                     <td class="w-10 text-center">
                       <RowCheckbox value={product.id} />
-                    </td>
-                    <td data-column="id" class="text-muted-foreground">
-                      {product.id}
                     </td>
                     <td data-column="code" class="font-mono text-xs">
                       {product.code}

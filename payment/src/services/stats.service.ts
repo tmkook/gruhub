@@ -1,4 +1,5 @@
 import { acquireJobLock } from "#library/job-lock";
+import { parseStatDateRange, yesterdayStatDate } from "#library/timezone";
 import { eq, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
@@ -67,7 +68,7 @@ const ROLLUP_LEVELS = [
  */
 export const statsService = {
   async rebuild(statDate?: number): Promise<StatsRebuildResult> {
-    const target = statDate ?? yesterdayUtc();
+    const target = statDate ?? yesterdayStatDate();
     const release = await acquireJobLock(LOCK_NAME);
     if (!release) {
       return {
@@ -79,7 +80,7 @@ export const statsService = {
     }
 
     try {
-      const { start, end } = parseStatDate(target);
+      const { start, end } = parseStatDateRange(target);
       const leafRows = await queryLeafRows(start, end);
 
       const merchantRows = buildMerchantRows(leafRows, target);
@@ -280,29 +281,4 @@ function addMetrics(metrics: Metrics, row: LeafRow): void {
 function successRate(metrics: Metrics): number {
   if (metrics.order_count === 0) return 0;
   return Math.round((metrics.success_count * 10000) / metrics.order_count);
-}
-
-/** 默认统计昨天（UTC），与 crontab 每日 0 点触发对齐 */
-function yesterdayUtc(): number {
-  const d = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  return Number(
-    `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(
-      d.getUTCDate(),
-    ).padStart(2, "0")}`,
-  );
-}
-
-function parseStatDate(statDate: number): { start: Date; end: Date } {
-  const text = String(statDate);
-  if (!/^\d{8}$/.test(text)) {
-    throw new Error(`stat_date 必须是 YYYYMMDD，收到 ${statDate}`);
-  }
-  const start = new Date(
-    Date.UTC(
-      Number(text.slice(0, 4)),
-      Number(text.slice(4, 6)) - 1,
-      Number(text.slice(6, 8)),
-    ),
-  );
-  return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
 }

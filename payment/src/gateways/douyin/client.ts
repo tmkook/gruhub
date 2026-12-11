@@ -1,55 +1,21 @@
 import type { GatewayQueryStatus } from "../base-adapter";
 
-export const DEFAULT_DOUYIN_HOST = "webcast.amemv.com";
+export const DEFAULT_DOUYIN_HOST = "www.douyin.com";
 
 export const DEFAULT_DOUYIN_UA =
-  "com.ss.android.ugc.aweme/380700 (Linux; U; Android 14; zh_CN; Pixel 7; " +
-  "Build/AP2A; Cronet/TTNetVersion:6a1d1c68 2024-11-20)";
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
+  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const API = {
-  createOrder: "/webcast/wallet_api/diamond_buy/",
+  createOrderCsrf: "/webcast/wallet_api/diamond_buy_external_safe",
+  createOrder: "/webcast/wallet_api/diamond_buy_external_safe/",
   queryOrder: "/webcast/wallet_api/query_order/",
   walletInfo: "/webcast/wallet/info/",
   userInfoCacheList:
     "/webcast/wallet_diamond_api/recharge_external_user_info_cache/list/",
 } as const;
 
-const COMMON_PARAMS: Record<string, string> = {
-  aid: "1128",
-  app_name: "aweme",
-  device_platform: "android",
-  version_code: "380700",
-  version_name: "38.7.0",
-  manifest_version_code: "380700",
-  update_version_code: "380700",
-  channel: "googleplay",
-  package_name: "com.ss.android.ugc.aweme",
-  os_api: "34",
-  os_version: "14",
-  device_type: "Pixel 7",
-  device_brand: "google",
-  resolution: "1080*2340",
-  dpi: "420",
-  language: "zh",
-  region: "CN",
-  ac: "wifi",
-  abi: "arm64-v8a",
-};
-
 const AUTH_EXPIRED_CODES = new Set([20003, 4005436]);
-
-const PASSTHROUGH_KEYS = [
-  "diamond_safe",
-  "diamond_info",
-  "diamond_extra_safe",
-  "two_factory_auth_verify_info",
-  "anchor_id",
-  "room_type",
-  "continue_pay_info",
-  "coupon_info",
-  "pre_calc_info",
-  "guide_source",
-] as const;
 
 export interface DouyinConfig {
   host?: string;
@@ -58,23 +24,16 @@ export interface DouyinConfig {
   diamond_id?: number | string;
   way?: number | string;
   source?: number | string;
-  trade_type?: number | string;
-  room_id?: number | string;
-  recharge_scene?: number | string;
-  device_id?: string;
-  iid?: string;
-  install_id?: string;
-  openudid?: string;
-  uuid?: string;
-  cdid?: string;
+  guide_source?: string;
+  redirect_url?: string;
   extra?: Record<string, unknown>;
   biz_extra?: Record<string, unknown>;
-  common?: Record<string, string>;
   queries?: Record<string, string>;
   orderExpirySeconds?: number;
   timeoutMs?: number;
   callbackSecret?: string;
   gatewayId?: number;
+  deviceId?: number;
   [key: string]: unknown;
 }
 
@@ -135,15 +94,19 @@ function resolveHost(config: DouyinConfig): string {
   return host;
 }
 
-function buildHeaders(config: DouyinConfig, cookie: string): Record<string, string> {
+function buildHeaders(
+  config: DouyinConfig,
+  cookie: string,
+  extra: Record<string, string> = {},
+): Record<string, string> {
   const host = resolveHost(config);
   return {
     "User-Agent": config.user_agent || DEFAULT_DOUYIN_UA,
     Accept: "application/json, text/plain, */*",
     Cookie: cookie.replace(/\r?\n/g, "").trim(),
-    Referer: `https://${host}/`,
-    "x-tt-store-region": "cn",
-    "x-tt-store-region-src": "uid",
+    Referer: `https://${host}/pay?lang=zh-CN`,
+    Origin: `https://${host}`,
+    ...extra,
   };
 }
 
@@ -180,11 +143,20 @@ function messageOf(payload: Record<string, unknown> | null, fallback: string): s
   return fallback;
 }
 
-async function getJson(
+function buildSignal(config: DouyinConfig, signal?: AbortSignal): AbortSignal {
+  const timeoutMs = config.timeoutMs ?? 20_000;
+  return signal
+    ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    : AbortSignal.timeout(timeoutMs);
+}
+
+async function requestJson(
+  method: "GET" | "POST",
   path: string,
   params: Record<string, string>,
   cookie: string,
   config: DouyinConfig,
+  extraHeaders: Record<string, string> = {},
   signal?: AbortSignal,
   fetchImpl: FetchLike = fetch,
 ): Promise<{ status: number; json: Record<string, unknown> | null }> {
@@ -192,16 +164,11 @@ async function getJson(
   const url = new URL(`https://${host}${path}`);
   url.search = new URLSearchParams(params).toString();
 
-  const timeoutMs = config.timeoutMs ?? 20_000;
-  const requestSignal = signal
-    ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-    : AbortSignal.timeout(timeoutMs);
-
   const response = await fetchImpl(url, {
-    method: "GET",
-    headers: buildHeaders(config, cookie),
+    method,
+    headers: buildHeaders(config, cookie, extraHeaders),
     redirect: "error",
-    signal: requestSignal,
+    signal: buildSignal(config, signal),
   });
 
   if (!response.ok) {
@@ -223,48 +190,58 @@ async function getJson(
   }
 }
 
+async function fetchCsrfToken(
+  cookie: string,
+  config: DouyinConfig,
+  signal?: AbortSignal,
+  fetchImpl: FetchLike = fetch,
+): Promise<string> {
+  const host = resolveHost(config);
+  const url = new URL(`https://${host}${API.createOrderCsrf}`);
+  const response = await fetchImpl(url, {
+    method: "HEAD",
+    headers: buildHeaders(config, cookie, {
+      "x-secsdk-csrf-request": "1",
+      "x-secsdk-csrf-version": "2.0.4",
+    }),
+    redirect: "error",
+    signal: buildSignal(config, signal),
+  });
+  const raw = response.headers.get("x-ware-csrf-token") ?? "";
+  const parts = raw.split(",");
+  return (parts.length > 1 ? parts[1] : parts[0])?.trim() ?? "";
+}
+
 function buildCreateOrderParams(
   amount: number,
   config: DouyinConfig,
 ): Record<string, string> {
-  const now = Date.now();
+  const host = resolveHost(config);
   const params: Record<string, string> = {
-    ...COMMON_PARAMS,
-    ...(config.common ?? {}),
-    diamond_id: String(config.diamond_id ?? 0),
+    diamond_id: String(config.diamond_id ?? 888888),
+    source: String(config.source ?? 8),
     way: String(config.way ?? 0),
-    source: String(config.source ?? 0),
-    currency: "cny",
-    room_id: String(config.room_id ?? 0),
+    aid: "1128",
+    platform: "unknown",
     customized_price: String(amount),
-    trade_type: String(config.trade_type ?? 0),
+    customized_diamond_count_x_10: String(amount),
+    biz_extra: JSON.stringify(config.biz_extra ?? {}),
     extra: JSON.stringify({
-      authorid: "",
-      roomid: String(config.room_id ?? 0),
-      live_type: "",
-      function_type: "",
+      is_net_bank_pay: 1,
+      ab_test_type: "1",
       ...(config.extra ?? {}),
     }),
-    biz_extra: JSON.stringify(config.biz_extra ?? {}),
-    device_id: String(config.device_id ?? "0"),
-    iid: String(config.iid ?? config.install_id ?? "0"),
-    ts: String(Math.floor(now / 1000)),
-    _rticket: String(now),
+    guide_source: String(config.guide_source ?? "pc_official_website"),
+    two_factory_auth_verify_info: "",
+    recharge_channel: JSON.stringify({ l1: "web", l2: "pc", l3: "browser" }),
+    redirect_url: String(config.redirect_url ?? `https://${host}/pay?lang=zh-CN`),
+    webcast_language: "zh",
+    webcast_lang_locale: "zh-CN",
   };
 
-  for (const key of PASSTHROUGH_KEYS) {
-    const val = config[key];
-    if (val !== undefined && val !== null) params[key] = String(val);
-  }
-  if (config.recharge_scene !== undefined) {
-    params.recharge_scene = String(config.recharge_scene);
-  }
   if (config.queries && typeof config.queries === "object") {
     Object.assign(params, config.queries);
   }
-  if (config.openudid) params.openudid = String(config.openudid);
-  if (config.uuid) params.uuid = String(config.uuid);
-  if (config.cdid) params.cdid = String(config.cdid);
 
   return params;
 }
@@ -321,18 +298,13 @@ export async function fetchDouyinUserInfo(
 ): Promise<DouyinUserInfo | null> {
   if (!cookie.trim()) return null;
 
-  const now = Date.now();
-  const walletRes = await getJson(
+  const walletRes = await requestJson(
+    "GET",
     API.walletInfo,
-    {
-      ...COMMON_PARAMS,
-      ...(config.common ?? {}),
-      device_id: String(config.device_id ?? "0"),
-      ts: String(Math.floor(now / 1000)),
-      _rticket: String(now),
-    },
+    { aid: "1128" },
     cookie,
     config,
+    {},
     undefined,
     fetchImpl,
   );
@@ -356,11 +328,13 @@ export async function fetchDouyinUserInfo(
 
   // 尝试补充昵称与头像（非致命，失败时退回 user_id）
   try {
-    const profileRes = await getJson(
+    const profileRes = await requestJson(
+      "GET",
       API.userInfoCacheList,
       { aid: "1128", source: "8", guide_source: "pc_official_website" },
       cookie,
       config,
+      {},
       undefined,
       fetchImpl,
     );
@@ -399,19 +373,27 @@ export async function fetchDouyinUserInfo(
 }
 
 /**
- * 调用抖音钻石充值接口创建订单。
+ * 调用抖音网页端钻石充值接口创建订单：
+ * 1. HEAD /webcast/wallet_api/diamond_buy_external_safe 获取 x-ware-csrf-token
+ * 2. POST /webcast/wallet_api/diamond_buy_external_safe/ 携带 x-secsdk-csrf-token 建单
  */
 export async function createDouyinOrder(
   input: { amount: number; cookie: string; signal?: AbortSignal },
   config: DouyinConfig = {},
   fetchImpl: FetchLike = fetch,
 ): Promise<DouyinCreateOrderResult> {
+  const csrfToken = await fetchCsrfToken(input.cookie, config, input.signal, fetchImpl);
   const params = buildCreateOrderParams(input.amount, config);
-  const res = await getJson(
+  const res = await requestJson(
+    "POST",
     API.createOrder,
     params,
     input.cookie,
     config,
+    {
+      "Content-Type": "application/x-www-form-urlencoded",
+      ...(csrfToken ? { "x-secsdk-csrf-token": csrfToken } : {}),
+    },
     input.signal,
     fetchImpl,
   );
@@ -465,21 +447,17 @@ export async function queryDouyinOrder(
   config: DouyinConfig = {},
   fetchImpl: FetchLike = fetch,
 ): Promise<DouyinQueryOrderResult> {
-  const now = Date.now();
-  const res = await getJson(
+  const res = await requestJson(
+    "GET",
     API.queryOrder,
     {
-      ...COMMON_PARAMS,
-      ...(config.common ?? {}),
-      device_id: String(config.device_id ?? "0"),
+      aid: "1128",
       order_id: input.orderId,
-      currency: "cny",
       source: "3",
-      ts: String(Math.floor(now / 1000)),
-      _rticket: String(now),
     },
     input.cookie,
     config,
+    {},
     input.signal,
     fetchImpl,
   );

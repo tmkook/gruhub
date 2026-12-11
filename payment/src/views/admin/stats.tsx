@@ -30,7 +30,7 @@ export function StatsPage(props: { filters: Record<string, string | undefined>; 
       <ListPanel>
         <SimpleFilterBar action="/admin/stats" resetHref="/admin/stats">
           <label class="flex items-center gap-2 text-sm">
-            <span class="shrink-0">统计日期（UTC）</span>
+            <span class="shrink-0">统计日期</span>
             <input class="input h-9" type="date" name="date" value={props.filters.date} />
           </label>
           <FilterInput label="商户 ID" name="merchant_id" value={props.filters.merchant_id} numeric />

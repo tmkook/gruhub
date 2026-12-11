@@ -1,4 +1,5 @@
 import { containsText } from "#library/list-search";
+import { dayEnd, dayStart, tzDayStart } from "#library/timezone";
 import { and, getTableColumns, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
@@ -124,8 +125,7 @@ export interface OrderListResult {
 /** 管理后台 / 商户后台的只读查询 */
 export const portalService = {
   async overview() {
-    const todayStart = new Date();
-    todayStart.setUTCHours(0, 0, 0, 0);
+    const todayStart = tzDayStart(0);
 
     const [merchantRow] = await db
       .select({ value: sql<number>`count(*)` })
@@ -576,14 +576,3 @@ export const portalService = {
       .limit(limit);
   },
 };
-
-/** 日期筛选输入（YYYY-MM-DD）转 UTC 日界；非法值返回 undefined */
-function dayStart(value: string): Date | undefined {
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date;
-}
-
-function dayEnd(value: string): Date | undefined {
-  const date = new Date(`${value}T23:59:59.999Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date;
-}

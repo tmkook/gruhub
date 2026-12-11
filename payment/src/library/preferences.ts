@@ -1,6 +1,7 @@
 /** 后台用户偏好：主题与时区 */
+import { env } from "#env";
 
-export const DEFAULT_TIMEZONE = "Asia/Shanghai";
+export const DEFAULT_TIMEZONE = env.TZ;
 export const DEFAULT_THEME = "system";
 export const DEFAULT_STYLE = "vega";
 

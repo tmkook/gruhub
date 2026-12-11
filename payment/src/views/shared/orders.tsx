@@ -121,7 +121,7 @@ export function fmtTime(value: Date | string | null): Child {
   );
 }
 
-/** 按指定时区格式化时间（服务端渲染，默认 Asia/Shanghai） */
+/** 按指定时区格式化时间（服务端渲染，默认系统时区） */
 export function fmtTimeInZone(
   value: Date | string | null,
   timeZone = DEFAULT_TIMEZONE,
@@ -280,7 +280,6 @@ export function OrdersView(props: {
         primary={<FilterInput label="平台单号" name="order_no" value={filters.order_no} />}
         action={basePath}
         resetHref={resetHref}
-        id={filters.id}
         createdFrom={filters.created_from}
         createdTo={filters.created_to}
         trash={filters.trash}
@@ -288,8 +287,8 @@ export function OrdersView(props: {
         extraActive={extraActive}
         extra={
           <>
-            <DateRangeField label="支付时间（UTC）" name="paid" inputId="filter-paid-range" from={filters.paid_from} to={filters.paid_to} />
-            <DateRangeField label="更新时间（UTC）" name="updated" inputId="filter-updated-range" from={filters.updated_from} to={filters.updated_to} />
+            <DateRangeField label="支付时间" name="paid" inputId="filter-paid-range" from={filters.paid_from} to={filters.paid_to} />
+            <DateRangeField label="更新时间" name="updated" inputId="filter-updated-range" from={filters.updated_from} to={filters.updated_to} />
             <FilterInput label="订单金额" name="amount" value={filters.amount} />
             {props.showMerchant && <FilterInput label="子通道 ID" name="channel_id" value={filters.channel_id} numeric />}
             <FilterInput label="商户单号" name="merchant_no" value={filters.merchant_no} />

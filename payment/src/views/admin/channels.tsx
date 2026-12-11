@@ -62,7 +62,6 @@ export function ChannelsPage(props: {
           primary={<FilterInput label="子通道名称" name="q" value={props.filters.q} />}
           action="/admin/channels"
           resetHref="/admin/channels"
-          id={props.filters.id}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           trash={props.filters.trash}
@@ -104,7 +103,6 @@ export function ChannelsPage(props: {
               <ColumnFilter
                 id="channels"
                 columns={[
-                  { key: "id", label: "ID" },
                   { key: "gateways", label: "已绑定网关" },
                   { key: "status", label: "状态" },
                 ]}
@@ -125,7 +123,6 @@ export function ChannelsPage(props: {
                 <th class="w-10 text-center">
                   <SelectAllCheckbox />
                 </th>
-                <th data-column="id">ID</th>
                 <th>名称</th>
                 <th>备注</th>
                 <th data-column="gateways">已绑定网关</th>
@@ -136,15 +133,12 @@ export function ChannelsPage(props: {
             </thead>
             <tbody>
               {props.channels.length === 0 ? (
-                <EmptyRow colSpan={8} text="暂无通道" />
+                <EmptyRow colSpan={7} text="暂无通道" />
               ) : (
                 props.channels.map((channel) => (
                   <tr>
                     <td class="w-10 text-center">
                       <RowCheckbox value={channel.id} />
-                    </td>
-                    <td data-column="id" class="text-muted-foreground">
-                      {channel.id}
                     </td>
                     <td class="font-medium">{channel.name}</td>
                     <td class="text-xs text-muted-foreground">

@@ -282,7 +282,7 @@ class _AccountCard extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                formatFenAmount(account.balance),
+                account.balance.toString(),
                 style: const TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,

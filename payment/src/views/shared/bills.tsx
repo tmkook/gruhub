@@ -59,7 +59,7 @@ export function BillsPage(props: {
         <FilterBar
           action={path}
           resetHref={path}
-          hideId hideTrash
+          hideTrash
           primary={<FilterInput label="平台单号" name="order_no" value={props.filters.order_no} />}
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}

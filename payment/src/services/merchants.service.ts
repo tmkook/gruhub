@@ -1,4 +1,5 @@
 import { containsText } from "#library/list-search";
+import { dayEnd, dayStart } from "#library/timezone";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
@@ -512,13 +513,4 @@ function isUniqueViolation(err: unknown): boolean {
   const direct = (err as { code?: string })?.code;
   const cause = (err as { cause?: { code?: string } })?.cause?.code;
   return direct === "23505" || cause === "23505";
-}
-
-function dayStart(value: string): Date | undefined {
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date;
-}
-function dayEnd(value: string): Date | undefined {
-  const date = new Date(`${value}T23:59:59.999Z`);
-  return Number.isNaN(date.getTime()) ? undefined : date;
 }

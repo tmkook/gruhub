@@ -7,7 +7,12 @@ import {
   orders,
 } from "#database/schema";
 import { verifySignature } from "#library/signature";
+import { APP_TIMEZONE } from "#library/timezone";
 import { openCredential } from "../../modules/client/accounts";
+import {
+  createDeviceFetch,
+  isDeviceOnline,
+} from "../../modules/client/socket";
 import {
   AdapterUnsupportedError,
   CallbackVerificationError,
@@ -48,21 +53,18 @@ type MatchedAccount = {
  * adapter_config 配置模板：
  * ```json
  * {
- *   "host": "webcast.amemv.com",
+ *   "host": "www.douyin.com",
  *   "authorizationUrl": "https://www.douyin.com/pay",
- *   "diamond_id": 666666,
+ *   "diamond_id": 888888,
  *   "way": 0,
- *   "source": 0,
- *   "trade_type": 0,
- *   "room_id": 0,
- *   "device_id": "0",
- *   "iid": "0",
+ *   "source": 8,
+ *   "guide_source": "pc_official_website",
+ *   "redirect_url": "https://www.douyin.com/pay?lang=zh-CN",
  *   "orderExpirySeconds": 900,
  *   "timeoutMs": 20000,
  *   "user_agent": "",
  *   "extra": {},
  *   "biz_extra": {},
- *   "common": {},
  *   "queries": {},
  *   "callbackSecret": ""
  * }
@@ -76,9 +78,14 @@ export class DouyinAdapter implements GatewayAdapter {
     this.config = config as DouyinConfig;
   }
 
-  /** 验证抖音 Cookie 有效性并返回用户标识、昵称与余额 */
+  /** 验证抖音 Cookie 有效性并返回用户标识、昵称与余额（优先走对应设备 WSS 代理） */
   async getUserInfo(grant: string) {
-    const info = await fetchDouyinUserInfo(grant, this.config);
+    const deviceId = this.config.deviceId;
+    const fetchImpl =
+      typeof deviceId === "number" && isDeviceOnline(deviceId)
+        ? createDeviceFetch(deviceId)
+        : fetch;
+    const info = await fetchDouyinUserInfo(grant, this.config, fetchImpl);
     if (!info) return null;
     return {
       externalId: info.externalId,
@@ -87,23 +94,31 @@ export class DouyinAdapter implements GatewayAdapter {
     };
   }
 
-  /** 直接向抖音发起建单请求 */
+  /** 直接向抖音发起建单请求（指定 deviceId 时通过该在线手机端 WSS 代理发出） */
   async createOrder(input: {
     amount: number;
     cookie: string;
+    deviceId?: number;
     signal?: AbortSignal;
   }) {
-    return createDouyinOrder(input, this.config);
+    const fetchImpl =
+      input.deviceId !== undefined ? createDeviceFetch(input.deviceId) : fetch;
+    return createDouyinOrder(input, this.config, fetchImpl);
   }
 
-  /** 直接向抖音发起查单请求 */
+  /** 直接向抖音发起查单请求（指定 deviceId 且在线时通过手机端 WSS 代理发出） */
   async queryResult(input: {
     orderId: string;
     cookie: string;
+    deviceId?: number;
     expectedAmount?: number;
     signal?: AbortSignal;
   }) {
-    return queryDouyinOrder(input, this.config);
+    const fetchImpl =
+      input.deviceId !== undefined && isDeviceOnline(input.deviceId)
+        ? createDeviceFetch(input.deviceId)
+        : fetch;
+    return queryDouyinOrder(input, this.config, fetchImpl);
   }
 
   /** 批量预建单（由 upstream-batch.service 调用） */
@@ -141,6 +156,7 @@ export class DouyinAdapter implements GatewayAdapter {
       const created = await this.createOrder({
         amount: input.amount,
         cookie,
+        deviceId: input.deviceId,
         signal: input.signal,
       });
       return {
@@ -199,6 +215,7 @@ export class DouyinAdapter implements GatewayAdapter {
       created = await this.createOrder({
         amount: params.amount,
         cookie,
+        deviceId: candidate.device_id,
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
@@ -247,6 +264,7 @@ export class DouyinAdapter implements GatewayAdapter {
       .select({
         codeId: agent_pay_codes.id,
         clientId: agent_pay_codes.client_id,
+        deviceId: agent_pay_codes.device_id,
         payAmount: agent_pay_codes.pay_amount,
         payStatus: agent_pay_codes.pay_status,
         payParams: agent_pay_codes.pay_params,
@@ -299,6 +317,7 @@ export class DouyinAdapter implements GatewayAdapter {
     const result = await this.queryResult({
       orderId: douyinOrderId,
       cookie,
+      deviceId: record.deviceId,
       expectedAmount: record.payAmount,
     });
 
@@ -482,7 +501,7 @@ async function pickCandidateAccount(
         from agent_pay_codes p
         where p.client_id = c.id
           and p.pay_status = 1
-          and p.paid_at >= (date_trunc('day', now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')
+          and p.paid_at >= (date_trunc('day', now() at time zone ${APP_TIMEZONE}) at time zone ${APP_TIMEZONE})
       ))
     order by d.priority desc, a.priority desc, random()
     limit 1

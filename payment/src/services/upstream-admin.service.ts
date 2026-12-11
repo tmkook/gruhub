@@ -1,5 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "#database";
+import { APP_TIMEZONE } from "#library/timezone";
 import {
   clients,
   client_devices,
@@ -41,11 +42,28 @@ const fields = {
   clients: sql`r.username, r.nickname, r.balance, r.currency, r.min_amount, r.max_amount, r.daily_limit,
     (select count(*) from client_devices where client_id=r.id and deleted_at is null) devices,
     (select count(*) from client_device_accounts where client_id=r.id and deleted_at is null) accounts`,
-  devices: sql`r.client_id, r.device_name, r.device_model, r.device_uid, r.ping_ms, r.priority, r.region, r.city,
+  devices: sql`r.client_id, coalesce(nullif(c.nickname, ''), c.username) client_name,
+    r.device_name, r.device_model, r.device_uid, r.ping_ms, r.priority, r.region, r.city,
     r.online_status, r.ready_status, (select count(*) from client_device_accounts where device_id=r.id and deleted_at is null) accounts`,
-  accounts: sql`r.client_id, r.device_id, r.external_id, r.nickname, r.balance, r.priority, r.ready_status, r.login_status, r.last_check_at`,
-  pool: sql`r.client_id, r.device_id, r.account_id, r.order_id, r.pay_amount, r.pay_expires, r.pay_status,
+  accounts: sql`r.client_id, coalesce(nullif(c.nickname, ''), c.username) client_name,
+    r.device_id, coalesce(nullif(d.device_name, ''), d.device_model, d.device_uid) device_name,
+    r.external_id, r.nickname, r.balance, r.priority, r.ready_status, r.login_status, r.last_check_at`,
+  pool: sql`r.client_id, coalesce(nullif(c.nickname, ''), c.username) client_name,
+    r.device_id, coalesce(nullif(d.device_name, ''), d.device_model, d.device_uid) device_name,
+    r.account_id, coalesce(nullif(a.nickname, ''), a.external_id) account_name,
+    r.order_id, o.order_no, r.pay_amount, r.pay_expires, r.pay_status,
     r.paid_at, r.notify_status, r.notify_count, r.notified_at, r.next_notify_at`,
+};
+
+const relJoins = {
+  clients: sql.empty(),
+  devices: sql`left join clients c on c.id=r.client_id`,
+  accounts: sql`left join clients c on c.id=r.client_id
+    left join client_devices d on d.id=r.device_id`,
+  pool: sql`left join clients c on c.id=r.client_id
+    left join client_devices d on d.id=r.device_id
+    left join client_device_accounts a on a.id=r.account_id
+    left join orders o on o.id=r.order_id`,
 };
 
 export async function listUpstream(
@@ -71,10 +89,13 @@ export async function listUpstream(
     where.push(sql`r.online_status = ${query.online === "true"}`);
   if ((kind === "devices" || kind === "accounts") && ["true", "false"].includes(query.ready ?? ""))
     where.push(sql`r.ready_status = ${query.ready === "true"}`);
-  if (query.q?.trim() && kind !== "pool") {
-    const text = { clients: sql`concat_ws(' ', r.username, r.nickname)`,
-      devices: sql`concat_ws(' ', r.device_name, r.device_model, r.device_uid)`,
-      accounts: sql`concat_ws(' ', r.external_id, r.nickname)` };
+  if (query.q?.trim()) {
+    const text = {
+      clients: sql`concat_ws(' ', r.username, r.nickname)`,
+      devices: sql`concat_ws(' ', r.device_name, r.device_model, r.device_uid, c.username, c.nickname)`,
+      accounts: sql`concat_ws(' ', r.external_id, r.nickname, c.username, c.nickname, d.device_name, d.device_model)`,
+      pool: sql`concat_ws(' ', o.order_no, c.username, c.nickname, d.device_name, a.nickname, a.external_id)`,
+    };
     where.push(sql`strpos(lower(${text[kind]}), lower(${query.q.trim()}::text)) > 0`);
   }
   if (kind === "pool") {
@@ -93,15 +114,15 @@ export async function listUpstream(
       ? sql.empty()
       : sql`left join lateral (
     select coalesce(sum(p.pay_amount),0) lifetime, coalesce(sum(p.pay_amount) filter (
-      where p.paid_at >= (date_trunc('day',now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')),0) today
+      where p.paid_at >= (date_trunc('day',now() at time zone ${APP_TIMEZONE}) at time zone ${APP_TIMEZONE})),0) today
     from agent_pay_codes p where ${owner[kind]} and p.pay_status=1) totals on true`;
   const sort = query.sort === "oldest" ? sql`r.id asc` : sql`r.id desc`;
   const [items, count] = await Promise.all([
     db.execute<AdminRow>(sql`select r.id,r.enabled,g.name gateway,g.currency,${fields[kind]} ${stats}
-      from ${table} r join gateways g on g.id=r.gateway_id ${join}
+      from ${table} r join gateways g on g.id=r.gateway_id ${relJoins[kind]} ${join}
       where ${filter} order by ${sort} limit ${limit} offset ${(page - 1) * limit}`),
     db.execute<{ n: number }>(
-      sql`select count(*) n from ${table} r where ${filter}`,
+      sql`select count(*) n from ${table} r ${relJoins[kind]} where ${filter}`,
     ),
   ]);
   return { items, total: Number(count[0]?.n ?? 0) };

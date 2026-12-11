@@ -71,16 +71,11 @@ export function DashboardPage(props: {
             </p>
           </div>
           <div class="text-right text-sm">
-            <div class="text-xs text-muted-foreground" data-tz-label>
-              当前时区（{timezone}）
-            </div>
+            <div class="text-xs text-muted-foreground">当前时间</div>
             <div class="mt-0.5 font-medium tabular-nums">
               <time datetime={props.now.toISOString()}>
                 {fmtTimeInZone(props.now, timezone)}
               </time>
-            </div>
-            <div class="mt-1 text-xs text-muted-foreground">
-              UTC {fmtTimeInZone(props.now, "UTC")}
             </div>
           </div>
         </section>
@@ -122,7 +117,7 @@ export function DashboardPage(props: {
         <StatCard
           label="近 7 天成功金额"
           value={fmtAmount(summary.last7.success_amount)}
-          hint="UTC 最近 7 天"
+          hint="最近 7 天"
         />
         <StatCard
           label="近 30 天订单"

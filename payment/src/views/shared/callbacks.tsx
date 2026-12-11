@@ -84,7 +84,7 @@ export function CallbacksPage(props: {
         <FilterBar
           action={path}
           resetHref={path}
-          hideId hideTrash
+          hideTrash
           createdFrom={props.filters.created_from}
           createdTo={props.filters.created_to}
           limit={props.result.limit}
