@@ -23,7 +23,7 @@ class DeviceService {
   static const _accountCookiePrefix = 'grupay_account_cookie_';
 
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage(
-    mOptions: MacOsOptions(useDataProtectionKeyChain: false),
+    mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
   final DeviceInfoPlugin _deviceInfo = DeviceInfoPlugin();
 
