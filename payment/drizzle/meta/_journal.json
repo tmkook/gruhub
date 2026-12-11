@@ -5,64 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1796877137749,
+      "when": 1797012933114,
       "tag": "0000_init",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1796905972602,
-      "tag": "0001_menu_tree",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1796907758309,
-      "tag": "0002_retire_wallet_permissions",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1796960000000,
-      "tag": "0003_unify_admin_menu_navigation",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1796961000000,
-      "tag": "0004_seed_menu_management_link",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1796962000000,
-      "tag": "0005_seed_admin_home_link",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "7",
-      "when": 1796963000000,
-      "tag": "0006_drop_payment_interfaces",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "7",
-      "when": 1797008580628,
-      "tag": "0007_tired_exodus",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "7",
-      "when": 1797012488382,
-      "tag": "0008_nosy_overlord",
       "breakpoints": true
     }
   ]

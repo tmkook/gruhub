@@ -80,9 +80,7 @@
 
 四个页面分别使用 `upstream.client`、`upstream.device`、`upstream.account`、`upstream.pool` 前缀。`.view` 允许查询，`.write` 允许执行该页面的管理操作。余额调整单独校验 `upstream.client.balance`。内置管理员拥有全部权限，其余角色通过角色管理授权。
 
-批量预建单使用适配器的 `createPreorder` 能力，单次最多 1000 笔。后台仅列出已就绪设备，每次调用前复核客户额度和授权账号状态。每日支付统计按 UTC+8 自然日计算，金额按网关币种最小单位展示。
-
-核销成功通知的接收地址读取网关配置 `upstreamNotifyUrl`，签名密钥读取服务端环境变量 `UPSTREAM_NOTIFY_KEY_<网关ID>`。发送端以换行连接 POST、路径及查询串、毫秒时间戳、随机数、原始 JSON 请求体，使用 HMAC-SHA256 小写十六进制签名。请求头为 `X-Timestamp`、`X-Nonce`、`X-Signature`。接收方按网关验签、防重放，并按核销记录 ID 幂等入账。后台可重发已绑定且已支付的异常通知，自动重试复用 `notify-retry` 命令。
+批量预建单使用适配器的 `createPreorder` 能力，单次最多 1000 笔。后台仅列出已就绪设备，每次调用前复核客户额度和授权账号状态。每日支付统计按 UTC+8 自然日计算，界面按元展示。
 
 每日归档任务清理已确认过期未支付且超过 30 天的核销记录，已支付和结果未知的记录保留。
 

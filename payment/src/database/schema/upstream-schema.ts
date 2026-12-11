@@ -53,7 +53,6 @@ export const client_devices = pgTable(
     device_uid: text("device_uid").notNull(),
     device_name: text("device_name").notNull(),
     device_model: text("device_model").notNull(),
-    ping_ms: integer("ping_ms").notNull().default(0),
     priority: integer("priority").notNull().default(0),
     region: text("region"),
     city: text("city"),

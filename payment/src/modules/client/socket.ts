@@ -1,7 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { z } from "zod";
 import { client } from "#database";
-import { APP_TIMEZONE, formatStatDate } from "#library/timezone";
+import { formatStatDate } from "#library/timezone";
 import {
   authorize,
   checkAccounts,
