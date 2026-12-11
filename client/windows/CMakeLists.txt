@@ -39,6 +39,8 @@ endif()
 add_definitions(-DUNICODE -D_UNICODE)
 # Allow flutter_inappwebview_windows (WIL/WebView2) to compile under newer MSVC toolsets.
 add_definitions(-D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+# Prevent 0xc0000005 crash in older system MSVCP140.dll (< 14.40) on std::mutex lock.
+add_definitions(-D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
 
 # Compilation settings that should be applied to most targets.
 #

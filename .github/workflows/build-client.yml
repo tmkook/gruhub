@@ -103,6 +103,19 @@ jobs:
           $releaseDir = "build/windows/x64/runner/Release"
           Remove-Item "$releaseDir/*.pdb" -ErrorAction SilentlyContinue
 
+          # Bundle matching MSVC x64 CRT DLLs so older system MSVCP140.dll never causes 0xc0000005
+          $crtDir = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "\\x64\\" -and $_.FullName -notmatch "onecore" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if ($crtDir) {
+            Copy-Item "$($crtDir.FullName)\msvcp140*.dll" -Destination $releaseDir -Force -ErrorAction SilentlyContinue
+            Copy-Item "$($crtDir.FullName)\vcruntime140*.dll" -Destination $releaseDir -Force -ErrorAction SilentlyContinue
+            Write-Host "Bundled CRT DLLs from $($crtDir.FullName)"
+          } else {
+            Write-Warning "Could not locate MSVC x64 CRT redist directory"
+          }
+
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
           if (-not $makensis) { $makensis = "C:\Program Files (x86)\NSIS\makensis.exe" }
           if (-not (Test-Path $makensis)) {
