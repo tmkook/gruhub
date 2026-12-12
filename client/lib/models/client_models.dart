@@ -83,6 +83,7 @@ class ClientSnapshot {
     required this.deviceName,
     required this.readyStatus,
     required this.today,
+    required this.yesterday,
     required this.accounts,
   });
 
@@ -93,6 +94,7 @@ class ClientSnapshot {
   final String deviceName;
   final bool readyStatus;
   final int today;
+  final int yesterday;
   final List<AccountInfo> accounts;
 
   factory ClientSnapshot.fromJson(Map<String, dynamic> json) {
@@ -107,6 +109,7 @@ class ClientSnapshot {
       deviceName: json['device_name'] as String? ?? '',
       readyStatus: json['ready_status'] == true,
       today: _parseInt(json['today']),
+      yesterday: _parseInt(json['yesterday']),
       accounts: rawAccounts
           .whereType<Map<String, dynamic>>()
           .map(AccountInfo.fromJson)

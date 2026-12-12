@@ -3,6 +3,7 @@ import { db } from "#database";
 import { formatStatDate, yesterdayStatDate } from "#library/timezone";
 import { agent_pay_codes, orders, PAY_STATUS } from "#database/schema";
 import { ordersService } from "../modules/orders/orders.service";
+import { expiryService } from "./expiry.service";
 
 const POLL_INTERVAL_MS = 20_000;
 const BATCH_LIMIT = 50;
@@ -72,6 +73,14 @@ export async function pollBoundUpstreamOrders(): Promise<number> {
         console.error(`[upstream-poll] 查单失败 order=${orderId}`, err);
       }
     }
+
+    // 在常驻进程内执行超时关单，确保需要 WSS 设备代理查单的网关（如抖音）可正常核实并关闭
+    try {
+      await expiryService.expireOverdue(100);
+    } catch (err) {
+      console.error("[upstream-poll] 超时关单异常", err);
+    }
+
     return checked;
   } finally {
     polling = false;

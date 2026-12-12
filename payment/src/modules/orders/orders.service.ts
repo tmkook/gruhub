@@ -81,9 +81,13 @@ const CALLBACK_TARGET_STATUS = new Set<string>([
   PAY_STATUS.RETURNED,
 ]);
 
-/** 仅未终态订单接受回调推进 */
+/** 仅未彻底终态的订单接受回调或查单推进（含已超时待关单窗口） */
 function isCallbackUpdatable(status: string): boolean {
-  return status === PAY_STATUS.PENDING || status === PAY_STATUS.PROCESSING;
+  return (
+    status === PAY_STATUS.PENDING ||
+    status === PAY_STATUS.PROCESSING ||
+    status === PAY_STATUS.EXPIRED
+  );
 }
 
 export const ordersService = {
@@ -127,7 +131,7 @@ export const ordersService = {
     const orderNo = generateOrderNo();
     const expiryMinutes = await settingsService.getNumber(
       "order_expiry_minutes",
-      30,
+      5,
     );
 
     let created: Order;
@@ -208,7 +212,7 @@ export const ordersService = {
     const settlementAmount = payoutSettlementAmount(input.amount, feeAmount);
     const orderNo = generateOrderNo();
 
-    const expiryMinutes = await settingsService.getNumber("order_expiry_minutes", 30);
+    const expiryMinutes = await settingsService.getNumber("order_expiry_minutes", 5);
     let created: Order;
     try {
       created = await db.transaction(async (tx) => {
@@ -307,7 +311,7 @@ export const ordersService = {
         !CALLBACK_TARGET_STATUS.has(event.status) ||
         (event.status === PAY_STATUS.RETURNED && order.direction !== DIRECTION.PAYOUT) ||
         order.pay_status === event.status ||
-        order.pay_status !== PAY_STATUS.PROCESSING
+        (order.pay_status !== PAY_STATUS.PROCESSING && order.pay_status !== PAY_STATUS.EXPIRED)
       ) {
         await recordCallbackLog(order, meta.url, raw, startedAt, LOG_RESULT.DUPLICATE, null);
         return { order, duplicate: true };
@@ -380,6 +384,9 @@ export const ordersService = {
       .where(and(eq(orders.id, orderId), isNull(orders.deleted_at)))
       .limit(1);
     if (!order) throw new OrderStateError(orderId, "订单不存在");
+    if (order.pay_status === PAY_STATUS.CLOSED) {
+      throw new OrderStateError(orderId, "已关闭的订单不能操作");
+    }
     if (order.gateway_id === null) {
       throw new OrderStateError(orderId, "订单没有关联网关，无法查单");
     }
@@ -489,7 +496,7 @@ export const ordersService = {
     const { fee_rate, fee_fixed } = routes[0]!.merchantProduct;
     const feeAmount = calcFee(order.amount, fee_rate, fee_fixed);
     const settlementAmount = payoutSettlementAmount(order.amount, feeAmount);
-    const expiryMinutes = await settingsService.getNumber("order_expiry_minutes", 30);
+    const expiryMinutes = await settingsService.getNumber("order_expiry_minutes", 5);
     const pending = await db.transaction(async (tx) => {
       await assertPayoutBalance(tx, order.merchant_id, order.currency, settlementAmount);
       const [updated] = await tx.update(orders).set({
@@ -503,9 +510,48 @@ export const ordersService = {
     return dispatchOrder(pending, routes);
   },
 
-  async close(orderId: number): Promise<Order> {
+  /** 超过支付有效期：核实未付后置为 expired 并停止高频自动查单（保留码池记录待关单前核实） */
+  async expire(orderId: number): Promise<Order> {
     const order = await findOrder(orderId);
     if (order.pay_status === PAY_STATUS.PROCESSING) {
+      if (order.gateway_id === null) throw new OrderStateError(orderId, "缺少本次网关");
+      const [gateway] = await db.select().from(gateways).where(eq(gateways.id, order.gateway_id));
+      if (!gateway) throw new OrderStateError(orderId, "网关不存在");
+      const result = await routingService.queryGateway(gateway, order.gateway_request_no ?? order.order_no);
+      if (
+        result.status === PAY_STATUS.PAID ||
+        result.status === PAY_STATUS.FAILED ||
+        (result.status === PAY_STATUS.RETURNED && order.direction === DIRECTION.PAYOUT)
+      ) {
+        return (await ordersService.queryOrder(orderId)).order;
+      }
+      const isOverdue = order.expires_at !== null && order.expires_at <= new Date();
+      if (!isOverdue || result.status !== PAY_STATUS.PENDING) {
+        throw new OrderStateError(orderId, "尚未确认订单超时未付");
+      }
+    } else if (order.pay_status !== PAY_STATUS.PENDING) {
+      throw new OrderStateError(orderId, "当前状态不能标记超时");
+    }
+    const now = new Date();
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx.update(orders).set({
+        pay_status: PAY_STATUS.EXPIRED, updated_at: now,
+      }).where(and(eq(orders.id, orderId), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
+      if (row) {
+        await tx
+          .update(agent_pay_codes)
+          .set({ enabled: false, updated_at: now })
+          .where(and(eq(agent_pay_codes.order_id, row.id), eq(agent_pay_codes.pay_status, 0)));
+      }
+      return row;
+    });
+    if (!updated) throw new OrderStateError(orderId, "订单状态已变化");
+    return updated;
+  },
+
+  async close(orderId: number): Promise<Order> {
+    const order = await findOrder(orderId);
+    if (order.pay_status === PAY_STATUS.PROCESSING || order.pay_status === PAY_STATUS.EXPIRED) {
       if (order.gateway_id === null) throw new OrderStateError(orderId, "缺少本次网关");
       const [gateway] = await db.select().from(gateways).where(eq(gateways.id, order.gateway_id));
       if (!gateway) throw new OrderStateError(orderId, "网关不存在");

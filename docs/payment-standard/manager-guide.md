@@ -125,9 +125,10 @@
 - **关闭**：置 `closed`，通知商户
 - **重试**：重新路由、计算费用并占用代付额度后提交网关，成功后回到 `processing`
 
-### 订单过期
+### 订单过期与关闭
 
-`expire-orders` 检查超过 `order_expiry_minutes` 的订单，确认不会付款后置为 `closed` 并通知商户；结果未知时继续查原网关；建议每分钟由 crontab 执行一次。
+- **超时（`expired`）**：订单超过 `order_expiry_minutes`（默认 5 分钟）后，核实未付款则置为 `expired`，停止高频自动轮询以节省上游请求；此阶段仍允许延迟回调、人工查单补正为 `paid` 或提前关闭。
+- **关闭（`closed`）**：订单建单超过 `order_close_minutes`（默认 1440 分钟 / 1 天）后，再次兜底核实上游不会付款，置为 `closed`、失效关联码池并通知商户；进入 `closed` 后不可再操作。
 
 ### 手动重发通知
 
@@ -185,7 +186,8 @@
 | Key | 说明 | 默认 |
 | --- | --- | --- |
 | `settlement_cron` | 批量结算频率（cron 表达式） | `0 * * * *`（每小时） |
-| `order_expiry_minutes` | 订单超时时间（分钟） | 30 |
+| `order_expiry_minutes` | 订单超时时间（分钟） | 5 |
+| `order_close_minutes` | 订单关闭时间（分钟，自建单起算） | 1440 |
 | `notify_retry_max` | 通知最大重试次数 | 5 |
 | `data_retention_days` | 数据归档保留天数 | 90 |
 

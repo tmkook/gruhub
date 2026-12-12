@@ -9,6 +9,7 @@ export type Direction = (typeof DIRECTION)[keyof typeof DIRECTION];
 export const PAY_STATUS = {
   PENDING: "pending",
   PROCESSING: "processing",
+  EXPIRED: "expired",
   PAID: "paid",
   FAILED: "failed",
   RETURNED: "returned",

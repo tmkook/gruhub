@@ -23,6 +23,14 @@ class HomePage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: 20),
       children: [
+        _StatCard(
+          icon: Icons.account_balance_wallet_outlined,
+          iconBg: GruPayColors.successSoft,
+          iconColor: GruPayColors.success,
+          label: '可用余额',
+          value: snap != null ? formatFenAmount(snap.balance) : '—',
+        ),
+        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
@@ -37,11 +45,11 @@ class HomePage extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: _StatCard(
-                icon: Icons.account_balance_wallet_outlined,
-                iconBg: GruPayColors.successSoft,
-                iconColor: GruPayColors.success,
-                label: '累计支付',
-                value: snap != null ? formatFenAmount(snap.balance) : '—',
+                icon: Icons.history_outlined,
+                iconBg: GruPayColors.primarySoft,
+                iconColor: GruPayColors.primary,
+                label: '昨日支付',
+                value: snap != null ? formatFenAmount(snap.yesterday) : '—',
               ),
             ),
           ],

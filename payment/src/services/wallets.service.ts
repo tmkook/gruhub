@@ -227,7 +227,7 @@ export async function unsettledAmounts(connection: typeof db | Tx, merchantId: n
         and(
           eq(orders.direction, DIRECTION.PAYOUT),
           or(
-            inArray(orders.pay_status, [PAY_STATUS.PENDING, PAY_STATUS.PROCESSING]),
+            inArray(orders.pay_status, [PAY_STATUS.PENDING, PAY_STATUS.PROCESSING, PAY_STATUS.EXPIRED]),
             and(eq(orders.pay_status, PAY_STATUS.PAID), ne(orders.settlement_status, SETTLEMENT_STATUS.SUCCESS)),
           ),
         ),

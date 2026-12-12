@@ -41,7 +41,7 @@ export function OrderDetailPage(props: {
   const { order } = props;
   const canOperate = props.canOperate ?? true;
   const canReverse = canOperate && order.pay_status === "paid";
-  const canClose = canOperate && ["pending", "processing", "returned"].includes(order.pay_status);
+  const canClose = canOperate && ["pending", "processing", "expired", "returned"].includes(order.pay_status);
   const canRetry = canOperate && order.pay_status === "returned";
 
   const merchantName = (order as Order & { merchant_name?: string | null }).merchant_name;

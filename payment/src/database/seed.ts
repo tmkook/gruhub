@@ -147,8 +147,14 @@ const DEFAULT_SETTINGS = [
   {
     key: "order_expiry_minutes",
     name: "订单超时时间",
-    value: "30",
-    remark: "单位：分钟",
+    value: "5",
+    remark: "单位：分钟，到期转 expired 停止自动查单",
+  },
+  {
+    key: "order_close_minutes",
+    name: "订单关闭时间",
+    value: "1440",
+    remark: "单位：分钟（自建单起算），到期核实未付后彻底关闭",
   },
   {
     key: "pool_code_expiry_minutes",

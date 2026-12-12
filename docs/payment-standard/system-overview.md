@@ -112,7 +112,7 @@
 建单条件：可用额度 > amount + fee_amount
 ```
 
-- 代收只计 `paid + processing` 的 `settlement_amount`。代付从建单起占用本金和手续费，计入 `pay_status IN (pending, processing)` 及已支付但尚未入账的代付（含结算失败待处理）。
+- 代收只计 `paid + processing` 的 `settlement_amount`。代付从建单起占用本金和手续费，计入 `pay_status IN (pending, processing, expired)` 及已支付但尚未入账的代付（含结算失败待处理）。
 - 取得费率后，在同一事务内锁定商户、校验额度并写入占额订单。确认失败、退单或关闭时释放，支付成功后持续占用至入账扣款。
 
 ***
@@ -123,16 +123,17 @@
 
 | 支付状态 | 含义 | 可流转至 |
 | --- | --- | --- |
-| `pending` | 已建单，尚未受理 | processing / failed / closed |
-| `processing` | 已提交，等待上游确认 | paid / failed / returned / closed |
+| `pending` | 已建单，尚未受理 | processing / failed / expired / closed |
+| `processing` | 已提交，等待上游确认 | paid / failed / returned / expired / closed |
+| `expired` | 已超过支付有效期，停止自动轮询 | paid（延迟回调/人工查单核实）/ failed / returned / closed |
 | `paid` | 已支付 | reversed（人工撤销） |
 | `failed` | 已确认失败 | paid（人工核实上游实际成功） |
 | `returned` | 代付网关确认退单 | pending（重试）/ closed |
 | `reversed` | 已撤销支付入账或待入账金额 | — |
-| `closed` | 未支付且已关闭 | — |
+| `closed` | 未支付且已彻底关闭（绝对终态，不可再操作） | — |
 
-- 首次进入 `paid` 时，同一事务置 `settlement_status=processing`。人工纠正误判的失败订单时，从原费用快照恢复结算金额，按成功订单入账一次。
-- `failed / returned / closed` 的结算金额为 0，结算状态为 `pending`。超时或人工关闭须确认上游不会付款；结果未知时继续查原网关。
+- 首次进入 `paid` 时，同一事务置 `settlement_status=processing`。人工纠正误判的失败或已超时订单时，从原费用快照恢复结算金额，按成功订单入账一次。
+- `failed / returned / closed` 的结算金额为 0，结算状态为 `pending`。订单超过 `order_expiry_minutes`（默认 5 分钟）后确认未付则进入 `expired` 并停止自动轮询；超过 `order_close_minutes`（默认 1440 分钟，按 `created_at` 起算）后再次核实上游不会付款则置为 `closed` 并通知商户；结果未知时继续查原网关。
 - 退单重试保留订单号，重新路由、按当前配置重算费用和结算金额，并重新校验、占用代付额度。
 - 人工撤销和定时结算按相同顺序锁定商户及订单。未入账时取消结算，置 `reversed + pending`、结算金额归零；已入账时同一事务置 `reversed`、保留原结算记录，并按原流水变动额的反数调整余额，写一笔冲正流水。
 

@@ -263,6 +263,9 @@ export class DouyinAdapter implements GatewayAdapter {
         await invalidateAccount(account.id, account.cookie);
         throw new GatewayRejectedError(err.message);
       }
+      if (!(err instanceof GatewayRejectedError)) {
+        await pauseAccount(account.id, account.cookie);
+      }
       if (err instanceof DouyinApiError) {
         throw new GatewayRejectedError(err.message);
       }
@@ -323,6 +326,9 @@ export class DouyinAdapter implements GatewayAdapter {
       if (err instanceof DouyinAuthExpiredError) {
         await invalidateAccount(candidate.account_id, candidate.cookie);
         throw new GatewayRejectedError(err.message);
+      }
+      if (!(err instanceof GatewayRejectedError)) {
+        await pauseAccount(candidate.account_id, candidate.cookie);
       }
       if (err instanceof DouyinApiError) {
         throw new GatewayRejectedError(err.message);
@@ -594,6 +600,22 @@ async function pickCandidateAccount(
     limit 1
   `);
   return rows[0] ?? null;
+}
+
+async function pauseAccount(accountId: number, currentCookie: string) {
+  await db
+    .update(client_device_accounts)
+    .set({
+      ready_status: false,
+      updated_at: new Date(),
+    })
+    .where(
+      and(
+        eq(client_device_accounts.id, accountId),
+        eq(client_device_accounts.cookie, currentCookie),
+        isNull(client_device_accounts.deleted_at),
+      ),
+    );
 }
 
 async function invalidateAccount(accountId: number, currentCookie: string) {

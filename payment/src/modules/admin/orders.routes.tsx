@@ -366,11 +366,13 @@ function adminOrderActions(
   const operateCode =
     order.direction === "payin" ? "order.payin.operate" : "order.payout.operate";
   if (hasPermission(c, operateCode)) {
-    items.push({
-      label: "查单",
-      action: `/admin/orders/${order.id}/query`,
-      confirm: "确定向网关发起查单？",
-    });
+    if (order.pay_status !== "closed") {
+      items.push({
+        label: "查单",
+        action: `/admin/orders/${order.id}/query`,
+        confirm: "确定向网关发起查单？",
+      });
+    }
     if (order.pay_status === "paid") {
       items.push({
         label: "冲正",
@@ -378,7 +380,7 @@ function adminOrderActions(
         confirm: "确定冲正该已支付订单？",
       });
     }
-    if (["pending", "processing", "returned"].includes(order.pay_status)) {
+    if (["pending", "processing", "expired", "returned"].includes(order.pay_status)) {
       items.push({
         label: "关闭",
         action: `/admin/orders/${order.id}/close`,

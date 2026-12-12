@@ -1,7 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { z } from "zod";
 import { client } from "#database";
-import { formatStatDate } from "#library/timezone";
+import { formatStatDate, yesterdayStatDate } from "#library/timezone";
 import {
   authorize,
   checkAccounts,
@@ -76,9 +76,11 @@ export function disconnectClients(kind: "clients" | "devices", id: number) {
 }
 async function snapshot(s: Session) {
   const today = formatStatDate(new Date());
+  const yesterday = yesterdayStatDate();
   const [summary] =
     await client`select c.nickname,c.balance,c.currency,g.adapter_config->>'authorizationUrl' as authorization_url,d.device_name,d.ready_status,
-    (case when c.stat_date=${today} then c.today_amount else 0 end)::text as today
+    (case when c.stat_date=${today} then c.today_amount else 0 end)::text as today,
+    (case when c.stat_date=${today} then c.yesterday_amount when c.stat_date=${yesterday} then c.today_amount else 0 end)::text as yesterday
     from clients c join gateways g on g.id=c.gateway_id join client_devices d on d.client_id=c.id where c.id=${s.clientId} and d.id=${s.deviceId}`;
   const accounts =
     await client`select id,nickname,external_id,balance,ready_status,enabled,login_status,

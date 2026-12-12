@@ -37,6 +37,7 @@
 - 每次建单从 `DOUYIN_ENTRIES` 中自动筛选 `supports(channel) === true` 的入口列表。
 - 候选入口数 > 1 时，按网关维度的进程内游标做 Round-Robin 轮询。
 - 遇到非登录失效类错误（风控、上游异常、超时）且存在备用入口时，自动依次切换下一入口重试；遇到 `DouyinAuthExpiredError`（`20003` / `4005436`）立即终止并失效账号凭证，不做切换重试。
+- 若某个账号在所有可用入口轮询切换后仍建单失败（排除设备离线与登录失效），自动将该账号 `ready_status` 置为 `false` 暂停分配（保留登录态，核实后可手动恢复就绪）。
 - 码池 `agent_pay_codes.pay_params` 记录 `mode` 与 `pay_channel`，预建单匹配按 `pay_channel` 匹配。
 
 ---

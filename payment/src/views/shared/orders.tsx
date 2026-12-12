@@ -22,6 +22,7 @@ import {
 const PAY_STATUSES = [
   "pending",
   "processing",
+  "expired",
   "paid",
   "failed",
   "returned",
@@ -32,6 +33,7 @@ const PAY_STATUSES = [
 const PAY_STATUS_LABEL: Record<string, string> = {
   pending: "待支付",
   processing: "处理中",
+  expired: "已超时",
   paid: "已支付",
   failed: "失败",
   returned: "已退单",
@@ -63,6 +65,7 @@ const PAY_STATUS_TONE: Record<string, string> = {
   paid: "bg-emerald-50 text-emerald-700",
   pending: "bg-amber-50 text-amber-700",
   processing: "bg-amber-50 text-amber-700",
+  expired: "bg-orange-50 text-orange-700",
   failed: "bg-red-50 text-red-700",
   returned: "bg-red-50 text-red-700",
   reversed: "bg-red-50 text-red-700",

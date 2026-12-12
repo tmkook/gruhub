@@ -16,7 +16,7 @@ try {
   if (!result.acquired) {
     console.log("已有过期任务在执行，跳过");
   } else {
-    console.log(`过期处理完成：${result.expired} 笔订单`);
+    console.log(`过期处理完成：超时 ${result.expired} 笔，关闭 ${result.closed} 笔`);
   }
 
   process.exit(0);

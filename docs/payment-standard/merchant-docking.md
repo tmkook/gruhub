@@ -237,8 +237,9 @@ if (req.headers["x-notify-signature"] !== expected) throw new Error("invalid sig
 | --- | --- | --- |
 | `pending` | 已建单，待发送网关 | 否 |
 | `processing` | 已发往网关，等待支付结果 | 否 |
+| `expired` | 已超过支付有效期（停止自动查单，仍支持延迟到账核实或等待关单） | 否 |
 | `paid` | 支付成功（触发通知） | 是 |
 | `failed` | 支付失败 | 是 |
 | `returned` | 网关退单（可重试或关闭） | 否 |
 | `reversed` | 已冲正 | 是 |
-| `closed` | 订单已关闭（触发通知） | 是 |
+| `closed` | 订单已关闭（触发通知，不可再操作） | 是 |
