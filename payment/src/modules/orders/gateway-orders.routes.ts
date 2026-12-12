@@ -9,11 +9,11 @@ import {
 const router = new Hono();
 
 /**
- * 上游网关回调：POST /api/gateway/orders
+ * 上游网关回调：POST /api/callback
  * 验签由对应适配器的 parseCallback 完成（每家网关规则不同），
  * 状态更新在 ordersService.handleCallback 中按状态机 + 条件更新保证幂等。
  */
-router.post("/orders", async (c) => {
+router.post("/callback", async (c) => {
   const raw = await c.req.text();
   const headers: Record<string, string> = {};
   c.req.raw.headers.forEach((value, key) => {

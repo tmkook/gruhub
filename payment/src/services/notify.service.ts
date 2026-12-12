@@ -87,6 +87,7 @@ export const notifyService = {
         ? order.amount - order.fee_amount : order.amount + order.fee_amount,
       settlement_status: status === "paid" ? "processing" : "pending",
       currency: order.currency,
+      extra: order.extra ?? null,
       paid_at: order.paid_at?.toISOString() ?? null,
       notify_time: notifyTime,
     });
@@ -108,7 +109,7 @@ export const notifyService = {
           "content-type": "application/json",
           "x-notify-id": `${order.order_no}:${status}`,
           "x-notify-signature": signature,
-          "x-notify-timestamp": String(startedAt),
+          "x-notify-timestamp": String(Math.floor(startedAt / 1000)),
         },
         body,
         signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),

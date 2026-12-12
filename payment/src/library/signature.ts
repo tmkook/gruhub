@@ -1,21 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-/** 不参与签名的字段（签名本身与身份标识） */
-const EXCLUDED_KEYS = new Set([
-  "sign",
-  "signature",
-  "app_key",
-  "app_id",
-  "nonce",
-  "x-app-id",
-  "x-timestamp",
-  "x-signature",
-  "x-nonce",
-]);
-
 /**
  * 待签名串：METHOD + "\n" + PATH + "\n" + 排序后的 key=value
- * - 排除空值、签名与身份字段
+ * - 仅排除空值（undefined / null / ""）
  * - 参数名按 ASCII 升序
  * - 值按 RFC 3986 编码（! ' ( ) * 也要编码）
  */
@@ -26,7 +13,6 @@ export function buildSignString(
 ): string {
   const query = Object.keys(params)
     .filter((key) => {
-      if (EXCLUDED_KEYS.has(key.toLowerCase())) return false;
       const value = params[key];
       return value !== undefined && value !== null && value !== "";
     })

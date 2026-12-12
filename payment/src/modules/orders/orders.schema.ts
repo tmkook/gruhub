@@ -1,7 +1,4 @@
 import { z } from "zod";
-import { PAY_STATUS } from "#database/schema";
-
-const PAY_STATUS_VALUES = Object.values(PAY_STATUS) as [string, ...string[]];
 
 const baseOrderFields = {
   merchant_no: z.string().min(1).max(64),
@@ -11,10 +8,11 @@ const baseOrderFields = {
   /** 指定支付方式时只匹配同 pay_type 的网关；不传则由路由决定 */
   pay_type: z.string().min(1).max(32).optional(),
   notify_url: z.string().url().optional(),
-  description: z.string().max(128).optional(),
+  /** 透传参数：平台不做业务解析，查单与回调通知原样回传 */
+  extra: z.record(z.string(), z.unknown()).optional(),
 };
 
-/** 代收建单：payload 不限制结构，原样透传给网关 */
+/** 代收建单：payload 为网关下单参数 */
 export const payinCreateSchema = z.object({
   ...baseOrderFields,
   payload: z.record(z.string(), z.unknown()).optional(),
@@ -36,25 +34,14 @@ export const payoutCreateSchema = z.object({
 export type CreatePayinInput = z.infer<typeof payinCreateSchema>;
 export type CreatePayoutInput = z.infer<typeof payoutCreateSchema>;
 
-/**
- * 查单 / 列表共用查询参数：
- * - 传 merchant_no 或 order_no → 查单（二选一）
- * - 都不传 → 分页列表
- */
+/** 查单参数：merchant_no 与 order_no 二选一（必传其一） */
 export const orderQuerySchema = z
   .object({
     merchant_no: z.string().min(1).max(64).optional(),
     order_no: z.string().min(1).max(64).optional(),
-    page: z.coerce.number().int().min(1).default(1),
-    limit: z.coerce.number().int().min(1).max(100).default(20),
-    pay_status: z.enum(PAY_STATUS_VALUES).optional(),
-    product_code: z.string().min(1).max(64).optional(),
-    direction: z.enum(["payin", "payout"]).optional(),
-    created_from: z.iso.datetime().optional(),
-    created_to: z.iso.datetime().optional(),
   })
-  .refine((v) => !(v.merchant_no && v.order_no), {
-    message: "merchant_no 与 order_no 只能二选一",
+  .refine((v) => Boolean(v.merchant_no) !== Boolean(v.order_no), {
+    message: "merchant_no 与 order_no 必须二选一",
   });
 
 export type OrderQuery = z.infer<typeof orderQuerySchema>;

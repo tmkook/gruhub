@@ -144,7 +144,8 @@ export const ordersService = {
           order_no: orderNo,
           currency: input.currency,
           amount: input.amount,
-          payload: input.payload,
+          payload: input.payload ?? null,
+          extra: input.extra ?? null,
           notify_url: input.notify_url ?? null,
           direction: DIRECTION.PAYIN,
           pay_type: input.pay_type ?? first.gateway.pay_type,
@@ -167,7 +168,7 @@ export const ordersService = {
       throw err;
     }
 
-    return dispatchOrder(created, routes, input.description);
+    return dispatchOrder(created, routes);
   },
 
   /**
@@ -230,6 +231,7 @@ export const ordersService = {
             currency: input.currency,
             amount: input.amount,
             payload: { ...input.payload },
+            extra: input.extra ?? null,
             notify_url: input.notify_url ?? null,
             direction: DIRECTION.PAYOUT,
             pay_type: input.pay_type ?? first.gateway.pay_type,
@@ -253,7 +255,7 @@ export const ordersService = {
       throw err;
     }
 
-    return dispatchOrder(created, routes, input.description);
+    return dispatchOrder(created, routes);
   },
 
   /**
@@ -565,63 +567,6 @@ export const ordersService = {
     return row;
   },
 
-  /** 商户订单分页列表 */
-  async list(merchantId: number, query: OrderQuery) {
-    const conditions = [
-      eq(orders.merchant_id, merchantId),
-      isNull(orders.deleted_at),
-    ];
-    if (query.pay_status) {
-      conditions.push(eq(orders.pay_status, query.pay_status));
-    }
-    if (query.direction) {
-      conditions.push(eq(orders.direction, query.direction));
-    }
-    if (query.created_from) {
-      conditions.push(gte(orders.created_at, new Date(query.created_from)));
-    }
-    if (query.created_to) {
-      conditions.push(lte(orders.created_at, new Date(query.created_to)));
-    }
-    if (query.product_code) {
-      conditions.push(
-        inArray(
-          orders.product_id,
-          db
-            .select({ id: products.id })
-            .from(products)
-            .where(eq(products.code, query.product_code)),
-        ),
-      );
-    }
-
-    const where = and(...conditions);
-    const offset = (query.page - 1) * query.limit;
-
-    const [countRow, items] = await Promise.all([
-      db
-        .select({ total: sql<number>`count(*)` })
-        .from(orders)
-        .where(where),
-      db
-        .select()
-        .from(orders)
-        .where(where)
-        .orderBy(desc(orders.id))
-        .limit(query.limit)
-        .offset(offset),
-    ]);
-
-    const total = Number(countRow[0]?.total ?? 0);
-    return {
-      total,
-      page: query.page,
-      limit: query.limit,
-      totalPages: Math.ceil(total / query.limit),
-      items,
-    };
-  },
-
   async getByMerchantNo(
     merchantId: number,
     merchantNo: string,
@@ -668,7 +613,7 @@ function requestMatches(order: Order) {
   return order.gateway_request_no ? eq(orders.gateway_request_no, order.gateway_request_no) : isNull(orders.gateway_request_no);
 }
 
-async function dispatchOrder(order: Order, routes: RouteMatch[], description?: string): Promise<Order> {
+async function dispatchOrder(order: Order, routes: RouteMatch[]): Promise<Order> {
   let lastError: unknown;
   for (const route of routes) {
     const requestNo = generateOrderNo();
@@ -684,7 +629,7 @@ async function dispatchOrder(order: Order, routes: RouteMatch[], description?: s
     const params = {
       orderId: order.id, gatewayId: route.gateway.id,
       orderNo: requestNo, merchantNo: order.merchant_no, amount: order.amount,
-      currency: order.currency, notifyUrl: order.notify_url, subject: description, payload: order.payload ?? {},
+      currency: order.currency, notifyUrl: order.notify_url, payload: order.payload ?? {},
     };
     try {
       const response = order.direction === DIRECTION.PAYIN

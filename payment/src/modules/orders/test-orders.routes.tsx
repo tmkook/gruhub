@@ -17,10 +17,10 @@ import { errorHandler } from "../../middlewares/error-handler.middleware";
 import { ErrorAlert, ListHeader, ListPanel } from "../../views/shared/ui";
 import { openOrdersRouter } from "./open-orders.routes";
 
-const apiPath = "/api/payment/orders"
+const apiPath = "/api/payin"
 const signedApi = new Hono()
   .onError(errorHandler)
-  .route("/api/payment", openOrdersRouter);
+  .route("/api", openOrdersRouter);
 const form = z.object({
   app_id: z.string().min(1).max(32),
   product_code: z.string().min(1).max(64),
@@ -199,7 +199,7 @@ export function testOrdersRouter(scope: "admin" | "merchant") {
       );
     if (!app) return fail("APP 不可用");
 
-    const timestamp = String(Date.now());
+    const timestamp = String(Math.floor(Date.now() / 1000));
     const body = {
       merchant_no: `TEST-${crypto.randomUUID()}`,
       product_code: input.product_code,

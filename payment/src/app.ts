@@ -73,11 +73,11 @@ app.get("/static/vendor/sidebar.min.js", (c) =>
   }),
 );
 
-// 商户对接 API（HMAC 签名）
-app.route("/api/payment", openOrdersRouter);
+// 商户对接 API（/api/payin、/api/payout、/api/order，HMAC 签名）
+app.route("/api", openOrdersRouter);
 
-// 上游网关回调（验签由适配器实现）
-app.route("/api/gateway", gatewayOrdersRouter);
+// 上游网关回调（/api/callback，验签由适配器实现）
+app.route("/api", gatewayOrdersRouter);
 
 // Better Auth（登录/注册/session）
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));

@@ -21,8 +21,8 @@ export type AppIdentity = Pick<
 /** 签名中间件写入上下文的契约 */
 export type AppIdentityContext = { Variables: { app: AppIdentity } };
 
-/** 时间戳容差：5 分钟 */
-const MAX_SKEW_MS = 5 * 60 * 1000;
+/** 时间戳容差：5 分钟（秒） */
+const MAX_SKEW_SEC = 5 * 60;
 
 /**
  * 商户对接 API 验签：
@@ -60,10 +60,14 @@ export const signatureMiddleware = defineMiddleware<AppIdentityContext>(
     const ip = clientIp(c.req.raw.headers);
     if (!isIpAllowed(ip, app.allowed_ips ?? [])) throw new IpNotAllowedError();
 
-    const tsNumber = Number(timestamp);
-    // 兼容秒 / 毫秒两种时间戳
-    const tsMs = tsNumber < 1e12 ? tsNumber * 1000 : tsNumber;
-    if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > MAX_SKEW_MS) {
+    const tsSec = Number(timestamp);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      !Number.isSafeInteger(tsSec) ||
+      tsSec < 1e9 ||
+      tsSec >= 1e12 ||
+      Math.abs(nowSec - tsSec) > MAX_SKEW_SEC
+    ) {
       throw new InvalidTimestampError();
     }
 

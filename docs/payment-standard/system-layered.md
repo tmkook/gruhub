@@ -49,8 +49,8 @@ HTTP Server 暴露六类入口：
 | --- | --- | --- |
 | `/admin/*` | Better Auth session | 运营人员（浏览器） |
 | `/merchant/*` | Better Auth session | 商户人员（浏览器） |
-| `/api/payment/*` | app_key + HMAC-SHA256 | 商户系统（服务端） |
-| `/api/gateway/*` | 上游网关签名 | 上游支付渠道 |
+| `/api/payin` / `/api/payout` / `/api/order` | app_key + HMAC-SHA256 | 商户系统（服务端） |
+| `/api/callback` | 上游网关签名 | 上游支付渠道 |
 | `/api/auth/*` | Better Auth 内置 | 登录/注册/OAuth |
 | `/healthz` | 无 | 健康检查 |
 
@@ -168,8 +168,8 @@ modules/orders/
 modules/orders/
 ├── orders.schema.ts
 ├── orders.service.ts
-├── open-orders.routes.ts          # 商户对接 API（/api/payment/orders）
-├── gateway-orders.routes.ts       # 上游网关回调（/api/gateway/orders）
+├── open-orders.routes.ts          # 商户对接 API（/api/payin、/api/payout、/api/order）
+├── gateway-orders.routes.ts       # 上游网关回调（/api/callback）
 ├── orders.routes.ts               # 管理后台路由（返回 JSX 或 JSON）
 ├── merchant-orders.routes.ts      # 商户管理路由
 ├── orders.index.ts                # 重导出各 router
@@ -270,7 +270,7 @@ commands/[name].ts        # 极薄的可执行外壳
 
 ```
 商户系统（外部）
-  │ POST /api/payment/orders
+  │ POST /api/payin
   │ Headers: X-App-Id, X-Timestamp, X-Signature
   │ Body: { product_code, amount, currency, ... }
   ▼
@@ -304,7 +304,7 @@ orders.service.markProcessing()      ← orders.pay_status → processing
 
 ```
 上游网关
-  │ POST /api/gateway/orders
+  │ POST /api/callback
   │ Body: { order_no, status, amount, ... }
   │ Header: X-Gateway-Signature（签名规则由各适配器自定义）
   ▼
@@ -375,8 +375,8 @@ settlement.service.execute()         ← services/settlement.service.ts
 | finance | Better Auth session | `/admin/*` 按 `role_permissions` 授予的权限访问 |
 | 自定义角色 | Better Auth session | 后台创建的非 merchant 角色，按 `role_permissions` 授权 |
 | merchant | Better Auth session | `/merchant/*` 仅自己商户的数据 |
-| merchant-app | app_key + HMAC | `/api/payment/*` 商户对接 API |
-| gateway | 上游签名 | `/api/gateway/*` 回调 |
+| merchant-app | app_key + HMAC | `/api/payin` / `/api/payout` / `/api/order` 商户对接 API |
+| gateway | 上游签名 | `/api/callback` 上游回调 |
 
 admin/operator/finance/自定义角色/merchant 共享 Better Auth session：
 

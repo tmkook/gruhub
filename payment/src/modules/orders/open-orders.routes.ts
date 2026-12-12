@@ -32,7 +32,7 @@ import {
 
 const openPayinHandler: Handler<
   AppIdentityContext,
-  "/orders",
+  "/payin",
   { in: { json: CreatePayinInput }; out: { json: CreatePayinInput } }
 > = async (c) => {
   const input = c.req.valid("json");
@@ -52,7 +52,7 @@ const openPayinHandler: Handler<
 
 const openPayoutHandler: Handler<
   AppIdentityContext,
-  "/payouts",
+  "/payout",
   { in: { json: CreatePayoutInput }; out: { json: CreatePayoutInput } }
 > = async (c) => {
   const input = c.req.valid("json");
@@ -114,33 +114,18 @@ async function mapCreateOrderError(
   throw err;
 }
 
-/** 查单 / 列表 */
+/** 查单 */
 const openQueryHandler: Handler<
   AppIdentityContext,
-  "/orders",
+  "/order",
   { in: { query: OrderQuery }; out: { query: OrderQuery } }
 > = async (c) => {
   const query = c.req.valid("query");
   const app = c.get("app");
 
-  if (query.merchant_no || query.order_no) {
-    const order = await ordersService.findForMerchant(app.merchant_id, query);
-    if (!order) throw new OrderNotFoundError();
-    return c.json({ code: 0, message: "ok", data: serializeOrderDetail(order) });
-  }
-
-  const result = await ordersService.list(app.merchant_id, query);
-  return c.json({
-    code: 0,
-    message: "ok",
-    data: {
-      total: result.total,
-      page: result.page,
-      limit: result.limit,
-      totalPages: result.totalPages,
-      items: result.items.map(serializeOrderDetail),
-    },
-  });
+  const order = await ordersService.findForMerchant(app.merchant_id, query);
+  if (!order) throw new OrderNotFoundError();
+  return c.json({ code: 0, message: "ok", data: serializeOrderDetail(order) });
 };
 
 /** 对外响应字段：snake_case，与商户对接文档一致 */
@@ -155,6 +140,7 @@ function serializeOrder(order: Order) {
     fee_amount: order.fee_amount,
     settlement_amount: order.settlement_amount,
     settlement_status: order.settlement_status,
+    extra: order.extra,
     expires_at: order.expires_at,
     created_at: order.created_at,
   };
@@ -180,7 +166,7 @@ function paramErrorBody(error: unknown) {
 const router = new Hono();
 
 router.get(
-  "/orders",
+  "/order",
   signatureMiddleware,
   sValidator("query", orderQuerySchema, (result, c) =>
     result.success ? undefined : c.json(paramErrorBody(result.error), 200),
@@ -189,7 +175,7 @@ router.get(
 );
 
 router.post(
-  "/orders",
+  "/payin",
   signatureMiddleware,
   sValidator("json", payinCreateSchema, (result, c) =>
     result.success ? undefined : c.json(paramErrorBody(result.error), 200),
@@ -198,7 +184,7 @@ router.post(
 );
 
 router.post(
-  "/payouts",
+  "/payout",
   signatureMiddleware,
   sValidator("json", payoutCreateSchema, (result, c) =>
     result.success ? undefined : c.json(paramErrorBody(result.error), 200),

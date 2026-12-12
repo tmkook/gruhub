@@ -7,7 +7,6 @@ export interface PayinParams {
   amount: number;
   currency: string;
   notifyUrl?: string | null;
-  subject?: string;
 }
 
 export interface PayinResult {
@@ -22,8 +21,7 @@ export interface PayoutParams {
   amount: number;
   currency: string;
   notifyUrl?: string | null;
-  subject?: string;
-  /** 收款方信息（如银行转账要素），由商户 payload 透传 */
+  /** 收款方下单参数（如银行转账要素） */
   payload?: Record<string, unknown>;
 }
 
