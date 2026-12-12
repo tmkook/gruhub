@@ -529,14 +529,11 @@ export const ordersService = {
       const [row] = await tx.update(orders).set({
         pay_status: PAY_STATUS.CLOSED, settlement_amount: 0, failed_at: now, updated_at: now,
       }).where(and(eq(orders.id, orderId), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
-      if (row?.gateway_id) {
-        const [gateway] = await tx.select().from(gateways).where(eq(gateways.id, row.gateway_id));
-        if (gateway?.adapter_uri === "douyin_pc" || gateway?.adapter_uri === "douyin_h5") {
-          await tx
-            .update(agent_pay_codes)
-            .set({ pay_status: 2, enabled: false, updated_at: now })
-            .where(and(eq(agent_pay_codes.order_id, row.id), eq(agent_pay_codes.pay_status, 0)));
-        }
+      if (row) {
+        await tx
+          .update(agent_pay_codes)
+          .set({ pay_status: 2, enabled: false, updated_at: now })
+          .where(and(eq(agent_pay_codes.order_id, row.id), eq(agent_pay_codes.pay_status, 0)));
       }
       return row;
     });

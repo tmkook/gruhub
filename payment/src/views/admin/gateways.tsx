@@ -341,7 +341,7 @@ function GatewayFormFields(props: {
         label="adapter_uri"
         name="adapter_uri"
         value={row?.adapter_uri ?? ""}
-        placeholder="例如 douyin_pc、douyin_h5"
+        placeholder="例如 douyin"
         maxlength={256}
         required
       />

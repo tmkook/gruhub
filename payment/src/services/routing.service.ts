@@ -318,6 +318,7 @@ export const routingService = {
     const adapter = loadAdapter(gateway.adapter_uri, {
       ...gateway.adapter_config,
       gatewayId: gateway.id,
+      gatewayPayType: gateway.pay_type,
     });
     const startedAt = Date.now();
     try {
@@ -372,6 +373,7 @@ export const routingService = {
     const adapter = loadAdapter(gateway.adapter_uri, {
       ...gateway.adapter_config,
       gatewayId: gateway.id,
+      gatewayPayType: gateway.pay_type,
     });
     return adapter.query(orderNo);
   },

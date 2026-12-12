@@ -83,6 +83,7 @@ async function run(task: BatchProgress) {
     const adapter: GatewayAdapter = loadAdapter(gateway.adapter_uri, {
       ...gateway.adapter_config,
       gatewayId: gateway.id,
+      gatewayPayType: gateway.pay_type,
     });
     if (!adapter.createPreorder)
       throw new BatchError("该网关未接入授权预建单能力");

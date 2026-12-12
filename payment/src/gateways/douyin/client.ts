@@ -8,34 +8,23 @@ export const DEFAULT_DOUYIN_H5_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 " +
   "(KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
 
-export type DouyinMode = "pc" | "h5";
-export type DouyinChannel = "wx" | "alipay" | "qrcode";
-
+const DEFAULT_REDIRECT_URL = `https://${DEFAULT_DOUYIN_HOST}/pay`;
+const DEFAULT_TIMEOUT_MS = 20_000;
 const TP_PAY_ORIGIN = "https://tp-pay.snssdk.com";
 const AUTH_EXPIRED_CODES = new Set([20003, 4005436]);
 
+export type DouyinMode = string;
+export type DouyinChannel = "wx" | "alipay" | "qrcode";
+export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
+
+/** 极简抖音网关配置（仅暴露 authorizationUrl；协议参数、超时、码池有效期与入口策略全部由内部控制） */
 export interface DouyinConfig {
-  mode?: DouyinMode;
-  host?: string;
-  user_agent?: string;
   authorizationUrl?: string;
-  pay_channel?: string;
-  diamond_id?: number | string;
-  way?: number | string;
-  source?: number | string;
-  platform?: string;
-  guide_source?: string;
-  redirect_url?: string;
-  caijing_pay_params?: Record<string, unknown>;
-  extra?: Record<string, unknown>;
-  biz_extra?: Record<string, unknown>;
-  queries?: Record<string, string>;
-  orderExpirySeconds?: number;
-  timeoutMs?: number;
-  callbackSecret?: string;
+  /** 以下为框架运行期注入的上下文，无需在 adapter_config 中手填 */
   gatewayId?: number;
+  gatewayPayType?: string;
   deviceId?: number;
-  [key: string]: unknown;
+  user_agent?: string;
 }
 
 export interface DouyinUserInfo {
@@ -47,6 +36,7 @@ export interface DouyinUserInfo {
 
 export interface DouyinCreateOrderResult {
   orderId: string;
+  mode: DouyinMode;
   payUrl: string;
   payType: string;
   payChannel?: DouyinChannel;
@@ -62,6 +52,24 @@ export interface DouyinQueryOrderResult {
   paidAt?: Date;
   amount?: number;
   raw: Record<string, unknown>;
+}
+
+export interface DouyinEntryContext {
+  amount: number;
+  cookie: string;
+  channel?: DouyinChannel;
+  userAgent?: string | null;
+  orderExpirySeconds: number;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  fetchImpl: FetchLike;
+}
+
+/** 抖音建单入口策略接口：新增 app / app_h5 / wx_h5 等入口时实现此接口并注册到 DOUYIN_ENTRIES */
+export interface DouyinEntryStrategy {
+  readonly mode: DouyinMode;
+  supports(channel: DouyinChannel | undefined): boolean;
+  createOrder(ctx: DouyinEntryContext): Promise<DouyinCreateOrderResult>;
 }
 
 export class DouyinAuthExpiredError extends Error {
@@ -81,7 +89,6 @@ export class DouyinApiError extends Error {
   }
 }
 
-type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
 type JsonObj = Record<string, unknown>;
 
 const CHANNEL_SCENE: Record<DouyinChannel, string> = {
@@ -90,30 +97,18 @@ const CHANNEL_SCENE: Record<DouyinChannel, string> = {
   qrcode: "WX_NATIVE,PC",
 };
 
-/** 规范化支付渠道；H5 只允许 wx / alipay，PC 还允许 qrcode。 */
-export function parseDouyinChannel(
-  raw: unknown,
-  mode: DouyinMode,
-): DouyinChannel | null {
+/** 规范化抖音支付渠道；具体哪些入口支持该渠道由各入口策略的 supports() 决定 */
+export function parseDouyinChannel(raw: unknown): DouyinChannel | null {
   if (typeof raw !== "string") return null;
   const v = raw.trim().toLowerCase();
   if (["wx", "wechat", "weixin", "微信"].includes(v)) return "wx";
   if (["alipay", "ali", "支付宝"].includes(v)) return "alipay";
-  if (mode === "pc" && ["qrcode", "qr", "扫码"].includes(v)) return "qrcode";
+  if (["qrcode", "qr", "扫码"].includes(v)) return "qrcode";
   return null;
 }
 
-function getHost(config: DouyinConfig): string {
-  const raw = typeof config.host === "string" && config.host.trim()
-    ? config.host.trim()
-    : DEFAULT_DOUYIN_HOST;
-  const host = raw.replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
-  if (!/^[a-z0-9.-]+$/i.test(host)) throw new Error(`非法的抖音网关主机配置: ${raw}`);
-  return host;
-}
-
-function makeSignal(config: DouyinConfig, signal?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(config.timeoutMs ?? 20_000);
+function makeSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
@@ -157,21 +152,42 @@ function apiCode(json: JsonObj | null): number | null {
 
 function apiMessage(json: JsonObj | null, fallback: string): string {
   const d = (json?.data as JsonObj | undefined) ?? {};
-  for (const v of [d.prompts, d.message, d.status_message, d.status_msg, json?.status_message, json?.status_msg, json?.message]) {
+  for (const v of [
+    d.prompts,
+    d.message,
+    d.status_message,
+    d.status_msg,
+    json?.status_message,
+    json?.status_msg,
+    json?.message,
+  ]) {
     if (typeof v === "string" && v.trim()) return v.trim();
   }
   return fallback;
 }
 
-function douyinHeaders(config: DouyinConfig, cookie: string, extra: Record<string, string> = {}) {
-  const host = getHost(config);
-  const isH5 = config.mode === "h5";
+function resolveUa(isMobile: boolean, accountUserAgent?: string | null): string {
+  if (typeof accountUserAgent === "string" && accountUserAgent.trim()) {
+    const trimmed = accountUserAgent.trim();
+    if (!isMobile || /Mobile|iPhone|iPad|Android/i.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return isMobile ? DEFAULT_DOUYIN_H5_UA : DEFAULT_DOUYIN_UA;
+}
+
+function douyinHeaders(
+  cookie: string,
+  ua: string,
+  referer: string,
+  extra: Record<string, string> = {},
+) {
   return {
-    "User-Agent": config.user_agent || (isH5 ? DEFAULT_DOUYIN_H5_UA : DEFAULT_DOUYIN_UA),
+    "User-Agent": ua,
     Accept: "application/json, text/plain, */*",
     Cookie: cookie,
-    Referer: isH5 ? `https://${host}/pay` : `https://${host}/pay?lang=zh-CN`,
-    Origin: `https://${host}`,
+    Referer: referer,
+    Origin: `https://${DEFAULT_DOUYIN_HOST}`,
     ...extra,
   };
 }
@@ -181,21 +197,50 @@ async function douyinJson(
   path: string,
   params: Record<string, string>,
   cookie: string,
-  config: DouyinConfig,
-  extraHeaders: Record<string, string> = {},
-  signal?: AbortSignal,
-  fetchImpl: FetchLike = fetch,
+  opts: {
+    ua: string;
+    referer: string;
+    timeoutMs: number;
+    extraHeaders?: Record<string, string>;
+    signal?: AbortSignal;
+    fetchImpl: FetchLike;
+  },
 ): Promise<JsonObj | null> {
-  const url = new URL(`https://${getHost(config)}${path}`);
+  const url = new URL(`https://${DEFAULT_DOUYIN_HOST}${path}`);
   url.search = new URLSearchParams(params).toString();
-  const res = await fetchImpl(url, {
+  const res = await opts.fetchImpl(url, {
     method,
-    headers: douyinHeaders(config, cookie, extraHeaders),
+    headers: douyinHeaders(cookie, opts.ua, opts.referer, opts.extraHeaders),
     redirect: "error",
-    signal: makeSignal(config, signal),
+    signal: makeSignal(opts.timeoutMs, opts.signal),
   });
   if (!res.ok) throw new Error(`抖音接口响应异常: HTTP ${res.status}`);
   return parseJson(await res.text());
+}
+
+async function fetchCsrfToken(
+  cookie: string,
+  ua: string,
+  referer: string,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  fetchImpl: FetchLike,
+): Promise<string> {
+  const res = await fetchImpl(
+    `https://${DEFAULT_DOUYIN_HOST}/webcast/wallet_api/diamond_buy_external_safe`,
+    {
+      method: "HEAD",
+      headers: douyinHeaders(cookie, ua, referer, {
+        "x-secsdk-csrf-request": "1",
+        "x-secsdk-csrf-version": "2.0.4",
+      }),
+      redirect: "error",
+      signal: makeSignal(timeoutMs, signal),
+    },
+  );
+  const rawCsrf = res.headers.get("x-ware-csrf-token") ?? "";
+  const parts = rawCsrf.split(",");
+  return (parts.length > 1 ? parts[1] : parts[0])?.trim() ?? "";
 }
 
 /** 调 tp-pay.snssdk.com 收银台接口（无需 Cookie） */
@@ -204,9 +249,9 @@ async function tpPost(
   form: Record<string, string>,
   referer: string,
   ua: string,
-  config: DouyinConfig,
-  signal?: AbortSignal,
-  fetchImpl: FetchLike = fetch,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  fetchImpl: FetchLike,
 ): Promise<JsonObj> {
   const res = await fetchImpl(`${TP_PAY_ORIGIN}${path}`, {
     method: "POST",
@@ -221,7 +266,7 @@ async function tpPost(
     },
     body: new URLSearchParams(form).toString(),
     redirect: "error",
-    signal: makeSignal(config, signal),
+    signal: makeSignal(timeoutMs, signal),
   });
   if (!res.ok) throw new Error(`抖音收银台接口响应异常: HTTP ${res.status}`);
   const json = parseJson(await res.text());
@@ -246,45 +291,72 @@ async function tpPost(
 async function confirmPcCashdesk(
   cashdeskUrl: string,
   channel: DouyinChannel,
-  config: DouyinConfig,
-  signal?: AbortSignal,
-  fetchImpl: FetchLike = fetch,
+  pcUa: string,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  fetchImpl: FetchLike,
 ) {
   const pcPapiId = (() => {
-    try { return new URL(cashdeskUrl).searchParams.get("papi_id")?.trim() ?? ""; } catch { return ""; }
+    try {
+      return new URL(cashdeskUrl).searchParams.get("papi_id")?.trim() ?? "";
+    } catch {
+      return "";
+    }
   })();
   if (!pcPapiId) throw new DouyinApiError("抖音 PC 收银台链接缺少 papi_id");
 
-  const returnUrl = String(config.redirect_url ?? `https://${getHost(config)}/pay?lang=zh-CN`);
-  const pcUa = config.user_agent || DEFAULT_DOUYIN_UA;
-  const riskOf = (ua: string) => JSON.stringify({
-    os_version: "", version_code: "", did: "", iid: "", aid: "",
-    app_name: "", device_platform: "", device_type: "", user_agent: ua,
-  });
+  const riskOf = (ua: string) =>
+    JSON.stringify({
+      os_version: "",
+      version_code: "",
+      did: "",
+      iid: "",
+      aid: "",
+      app_name: "",
+      device_platform: "",
+      device_type: "",
+      user_agent: ua,
+    });
 
   // 1. PC trade_create
-  const pcCreate = await tpPost("/gateway-cashier/tp.cashier.trade_create", {
-    scene: "pc",
-    risk_info: riskOf(pcUa),
-    biz_content: JSON.stringify({ params: { papi_id: pcPapiId } }),
-  }, cashdeskUrl, pcUa, config, signal, fetchImpl);
+  const pcCreate = await tpPost(
+    "/gateway-cashier/tp.cashier.trade_create",
+    {
+      scene: "pc",
+      risk_info: riskOf(pcUa),
+      biz_content: JSON.stringify({ params: { papi_id: pcPapiId } }),
+    },
+    cashdeskUrl,
+    pcUa,
+    timeoutMs,
+    signal,
+    fetchImpl,
+  );
 
   const pcProcess = typeof pcCreate.process === "string" ? pcCreate.process : "";
   const tradeNo = String(((pcCreate.data as JsonObj)?.trade_info as JsonObj)?.trade_no ?? "").trim();
   if (!pcProcess || !tradeNo) throw new DouyinApiError("抖音 PC 收银台缺少 process 或 trade_no");
 
   // 2. PC trade_confirm(qrcode)
-  const qrConfirm = await tpPost("/gateway-cashier/tp.cashier.trade_confirm", {
-    scene: "pc",
-    risk_info: riskOf(pcUa),
-    process: pcProcess,
-    channel_support_scene: CHANNEL_SCENE.qrcode,
-    biz_content: JSON.stringify({
-      trade_no: tradeNo,
-      ptcode: "qrcode",
-      ptcode_info: { return_url: returnUrl },
-    }),
-  }, cashdeskUrl, pcUa, config, signal, fetchImpl);
+  const qrConfirm = await tpPost(
+    "/gateway-cashier/tp.cashier.trade_confirm",
+    {
+      scene: "pc",
+      risk_info: riskOf(pcUa),
+      process: pcProcess,
+      channel_support_scene: CHANNEL_SCENE.qrcode,
+      biz_content: JSON.stringify({
+        trade_no: tradeNo,
+        ptcode: "qrcode",
+        ptcode_info: { return_url: DEFAULT_REDIRECT_URL },
+      }),
+    },
+    cashdeskUrl,
+    pcUa,
+    timeoutMs,
+    signal,
+    fetchImpl,
+  );
 
   const qrData = parseJson(((qrConfirm.data as JsonObj)?.pay_params as JsonObj)?.data) ?? {};
   const qrUrl = httpsUrl(qrData.data);
@@ -298,40 +370,307 @@ async function confirmPcCashdesk(
   if (!qrPapiId) throw new DouyinApiError("抖音聚合扫码链接缺少 papi_id");
 
   const h5Referer = `${TP_PAY_ORIGIN}/cashdesk`;
-  const h5Create = await tpPost("/gateway-cashier/tp.cashier.trade_create", {
-    scene: "h5",
-    risk_info: riskOf(DEFAULT_DOUYIN_H5_UA),
-    biz_content: JSON.stringify({ params: { papi_id: qrPapiId } }),
-  }, h5Referer, DEFAULT_DOUYIN_H5_UA, config, signal, fetchImpl);
+  const h5Create = await tpPost(
+    "/gateway-cashier/tp.cashier.trade_create",
+    {
+      scene: "h5",
+      risk_info: riskOf(DEFAULT_DOUYIN_H5_UA),
+      biz_content: JSON.stringify({ params: { papi_id: qrPapiId } }),
+    },
+    h5Referer,
+    DEFAULT_DOUYIN_H5_UA,
+    timeoutMs,
+    signal,
+    fetchImpl,
+  );
 
   const h5Process = typeof h5Create.process === "string" ? h5Create.process : "";
-  const h5TradeNo = String(((h5Create.data as JsonObj)?.trade_info as JsonObj)?.trade_no ?? "").trim() || tradeNo;
+  const h5TradeNo =
+    String(((h5Create.data as JsonObj)?.trade_info as JsonObj)?.trade_no ?? "").trim() || tradeNo;
   if (!h5Process) throw new DouyinApiError("抖音收银台 H5 trade_create 缺少 process");
 
-  const h5Confirm = await tpPost("/gateway-cashier/tp.cashier.trade_confirm", {
-    scene: "h5",
-    risk_info: riskOf(DEFAULT_DOUYIN_H5_UA),
-    process: h5Process,
-    channel_support_scene: CHANNEL_SCENE[channel],
-    biz_content: JSON.stringify({
-      trade_no: h5TradeNo,
-      ptcode: channel,
-      ptcode_info: { return_url: returnUrl },
-    }),
-  }, h5Referer, DEFAULT_DOUYIN_H5_UA, config, signal, fetchImpl);
+  const h5Confirm = await tpPost(
+    "/gateway-cashier/tp.cashier.trade_confirm",
+    {
+      scene: "h5",
+      risk_info: riskOf(DEFAULT_DOUYIN_H5_UA),
+      process: h5Process,
+      channel_support_scene: CHANNEL_SCENE[channel],
+      biz_content: JSON.stringify({
+        trade_no: h5TradeNo,
+        ptcode: channel,
+        ptcode_info: { return_url: DEFAULT_REDIRECT_URL },
+      }),
+    },
+    h5Referer,
+    DEFAULT_DOUYIN_H5_UA,
+    timeoutMs,
+    signal,
+    fetchImpl,
+  );
 
   const payParams = ((h5Confirm.data as JsonObj)?.pay_params as JsonObj) ?? {};
   const inner = parseJson(payParams.data) ?? {};
   const payUrl = pickChannelUrl(inner, {}, channel);
   if (!payUrl) {
     throw new DouyinApiError(
-      channel === "wx" ? "抖音 PC 收银台确认未返回有效的微信 mweb_url" : "抖音 PC 收银台确认未返回有效的支付宝 url",
+      channel === "wx"
+        ? "抖音 PC 收银台确认未返回有效的微信 mweb_url"
+        : "抖音 PC 收银台确认未返回有效的支付宝 url",
     );
   }
-  const tradeType = typeof payParams.trade_type === "string" && payParams.trade_type.trim()
-    ? payParams.trade_type.trim()
-    : undefined;
+  const tradeType =
+    typeof payParams.trade_type === "string" && payParams.trade_type.trim()
+      ? payParams.trade_type.trim()
+      : undefined;
   return { payUrl, cashdeskUrl, tradeNo: h5TradeNo, ptcode: channel, tradeType };
+}
+
+/** 提交 diamond_buy_external_safe 建单并校验公共响应码与 order_id */
+async function postDiamondBuy(
+  query: Record<string, string>,
+  cookie: string,
+  ua: string,
+  referer: string,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  fetchImpl: FetchLike,
+): Promise<{ orderId: string; payType: string; data: JsonObj }> {
+  const csrfToken = await fetchCsrfToken(cookie, ua, referer, timeoutMs, signal, fetchImpl);
+  const json = await douyinJson(
+    "POST",
+    "/webcast/wallet_api/diamond_buy_external_safe/",
+    query,
+    cookie,
+    {
+      ua,
+      referer,
+      timeoutMs,
+      extraHeaders: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        ...(csrfToken ? { "x-secsdk-csrf-token": csrfToken } : {}),
+      },
+      signal,
+      fetchImpl,
+    },
+  );
+  const code = apiCode(json);
+  if (code !== 0) {
+    const msg = apiMessage(json, `抖音建单失败 (status_code=${code ?? "unknown"})`);
+    if (code !== null && AUTH_EXPIRED_CODES.has(code)) throw new DouyinAuthExpiredError(msg);
+    throw new DouyinApiError(msg, code ?? undefined);
+  }
+  const data = (json?.data as JsonObj) ?? {};
+  const orderId = data.order_id != null ? String(data.order_id).trim() : "";
+  if (!orderId) throw new DouyinApiError("抖音建单响应缺少 order_id", code);
+  return { orderId, payType: String(data.pay_type ?? ""), data };
+}
+
+/** 手机 H5 建单入口（支持 wx / alipay） */
+const h5Entry: DouyinEntryStrategy = {
+  mode: "h5",
+  supports(channel) {
+    return channel === "wx" || channel === "alipay";
+  },
+  async createOrder(ctx) {
+    const channel = ctx.channel ?? "wx";
+    if (channel !== "wx" && channel !== "alipay") {
+      throw new DouyinApiError(`不支持的抖音 H5 支付渠道: ${channel}（仅支持 wx / alipay）`);
+    }
+    const ua = resolveUa(true, ctx.userAgent);
+    const referer = `https://${DEFAULT_DOUYIN_HOST}/pay`;
+    const query: Record<string, string> = {
+      diamond_id: "666666",
+      source: "5",
+      way: "0",
+      aid: "1128",
+      platform: "iphone",
+      customized_price: String(ctx.amount),
+      customized_diamond_count_x_10: String(ctx.amount),
+      biz_extra: JSON.stringify({ is_default_package: "0" }),
+      extra: JSON.stringify({
+        domin_type: 1,
+        create_pay_type: "1",
+        caijing_pay_params: JSON.stringify({
+          ptcode: channel,
+          channel_support_scene: CHANNEL_SCENE[channel],
+          risk_info: JSON.stringify({ is_sdk_standard: "1" }),
+          jh_pass_through: JSON.stringify({
+            jh_ext_info: null,
+            prepay_continue: "1",
+            vid_list: [],
+          }),
+          h5_build_version: "1.0.0",
+          ptcode_info: JSON.stringify({ support_asset_standard: "1" }),
+        }),
+        is_default_package: "0",
+      }),
+      two_factory_auth_verify_info: "",
+      recharge_channel: JSON.stringify({ l1: "web", l2: "h5", l3: "browser" }),
+      redirect_url: DEFAULT_REDIRECT_URL,
+    };
+
+    const { orderId, payType, data } = await postDiamondBuy(
+      query,
+      ctx.cookie,
+      ua,
+      referer,
+      ctx.timeoutMs,
+      ctx.signal,
+      ctx.fetchImpl,
+    );
+    const expiresAt = new Date(Date.now() + Math.max(60, ctx.orderExpirySeconds) * 1000);
+
+    const outer = parseJson(data.params);
+    if (!outer) throw new DouyinApiError("抖音 H5 建单响应缺少渠道确认参数");
+    const actualPtcode = typeof outer.ptcode === "string" ? outer.ptcode.trim().toLowerCase() : "";
+    if (actualPtcode && actualPtcode !== channel) {
+      throw new DouyinApiError(`抖音 H5 返回渠道不匹配: 期望 ${channel}，实际 ${actualPtcode}`);
+    }
+    const inner =
+      parseJson(outer.data) ??
+      (outer.data && typeof outer.data === "object" ? (outer.data as JsonObj) : {});
+    const payUrl = pickChannelUrl(inner, outer, channel);
+    if (!payUrl) {
+      throw new DouyinApiError(
+        channel === "wx"
+          ? "抖音 H5 建单未返回有效的微信 mweb_url"
+          : "抖音 H5 建单未返回有效的支付宝 url",
+      );
+    }
+    const cashdeskUrl = httpsUrl(outer.cashdesk_url) || undefined;
+    const tradeNo =
+      typeof outer.trade_no === "string" && outer.trade_no.trim()
+        ? outer.trade_no.trim()
+        : undefined;
+
+    return {
+      orderId,
+      mode: "h5",
+      payUrl,
+      payType,
+      payChannel: channel,
+      ...(cashdeskUrl ? { cashdeskUrl } : {}),
+      ...(tradeNo ? { tradeNo } : {}),
+      expiresAt,
+      raw: {
+        order_id: orderId,
+        mode: "h5",
+        pay_type: data.pay_type ?? null,
+        pay_channel: channel,
+        ptcode: actualPtcode || channel,
+        trade_type: outer.trade_type ?? null,
+        trade_no: tradeNo ?? null,
+        cashdesk_url: cashdeskUrl ?? null,
+      },
+    };
+  },
+};
+
+/** PC 桌面端建单入口（支持 wx / alipay / qrcode / 收银台） */
+const pcEntry: DouyinEntryStrategy = {
+  mode: "pc",
+  supports() {
+    return true;
+  },
+  async createOrder(ctx) {
+    const ua = resolveUa(false, ctx.userAgent);
+    const referer = DEFAULT_REDIRECT_URL;
+    const query: Record<string, string> = {
+      diamond_id: "888888",
+      source: "8",
+      way: "0",
+      aid: "1128",
+      platform: "unknown",
+      customized_price: String(ctx.amount),
+      customized_diamond_count_x_10: String(ctx.amount),
+      biz_extra: JSON.stringify({}),
+      extra: JSON.stringify({ is_net_bank_pay: 1, ab_test_type: "1" }),
+      guide_source: "pc_official_website",
+      two_factory_auth_verify_info: "",
+      recharge_channel: JSON.stringify({ l1: "web", l2: "pc", l3: "browser" }),
+      redirect_url: DEFAULT_REDIRECT_URL,
+      webcast_language: "zh",
+      webcast_lang_locale: "zh-CN",
+    };
+
+    const { orderId, payType, data } = await postDiamondBuy(
+      query,
+      ctx.cookie,
+      ua,
+      referer,
+      ctx.timeoutMs,
+      ctx.signal,
+      ctx.fetchImpl,
+    );
+    const expiresAt = new Date(Date.now() + Math.max(60, ctx.orderExpirySeconds) * 1000);
+
+    const rawParams = typeof data.params === "string" ? data.params.trim() : "";
+    if (!rawParams) throw new DouyinApiError("抖音建单响应缺少有效支付参数", 0);
+
+    let payUrl = httpsUrl(rawParams);
+    if (!payUrl) {
+      const outer = parseJson(rawParams);
+      const inner = outer ? (parseJson(outer.data) ?? (outer.data as JsonObj) ?? {}) : {};
+      payUrl =
+        httpsUrl(inner.mweb_url) ||
+        httpsUrl(inner.url) ||
+        httpsUrl(inner.alipay_url) ||
+        httpsUrl(outer?.cashdesk_url) ||
+        `snssdk1128://cjpay?params=${encodeURIComponent(rawParams)}`;
+    }
+
+    if (ctx.channel) {
+      const confirmed = await confirmPcCashdesk(
+        payUrl,
+        ctx.channel,
+        ua,
+        ctx.timeoutMs,
+        ctx.signal,
+        ctx.fetchImpl,
+      );
+      return {
+        orderId,
+        mode: "pc",
+        payUrl: confirmed.payUrl,
+        payType,
+        payChannel: ctx.channel,
+        cashdeskUrl: confirmed.cashdeskUrl,
+        ...(confirmed.tradeNo ? { tradeNo: confirmed.tradeNo } : {}),
+        expiresAt,
+        raw: {
+          order_id: orderId,
+          mode: "pc",
+          pay_type: data.pay_type ?? null,
+          pay_channel: ctx.channel,
+          ptcode: confirmed.ptcode,
+          trade_type: confirmed.tradeType ?? null,
+          trade_no: confirmed.tradeNo ?? null,
+          cashdesk_url: confirmed.cashdeskUrl,
+        },
+      };
+    }
+
+    return {
+      orderId,
+      mode: "pc",
+      payUrl,
+      payType,
+      expiresAt,
+      raw: { order_id: orderId, mode: "pc", pay_type: data.pay_type ?? null },
+    };
+  },
+};
+
+/** 已注册的抖音建单入口策略列表（新增 app / app_h5 / wx_h5 等入口时在此注册） */
+export const DOUYIN_ENTRIES: readonly DouyinEntryStrategy[] = [h5Entry, pcEntry];
+
+const entryMap = new Map<string, DouyinEntryStrategy>(
+  DOUYIN_ENTRIES.map((entry) => [entry.mode, entry]),
+);
+
+export function getDouyinEntry(mode: string): DouyinEntryStrategy | undefined {
+  return entryMap.get(mode);
 }
 
 /** 验证抖音 Cookie 并获取用户标识、昵称与钻石余额。 */
@@ -342,7 +681,13 @@ export async function fetchDouyinUserInfo(
 ): Promise<DouyinUserInfo | null> {
   if (!cookie.trim()) return null;
 
-  const wallet = await douyinJson("GET", "/webcast/wallet/info/", { aid: "1128" }, cookie, config, {}, undefined, fetchImpl);
+  const reqOpts = {
+    ua: resolveUa(false, config.user_agent),
+    referer: DEFAULT_REDIRECT_URL,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    fetchImpl,
+  };
+  const wallet = await douyinJson("GET", "/webcast/wallet/info/", { aid: "1128" }, cookie, reqOpts);
   if (apiCode(wallet) !== 0) return null;
 
   const d = (wallet?.data as JsonObj) ?? {};
@@ -362,14 +707,14 @@ export async function fetchDouyinUserInfo(
       "/webcast/wallet_diamond_api/recharge_external_user_info_cache/list/",
       { aid: "1128", source: "8", guide_source: "pc_official_website" },
       cookie,
-      config,
-      {},
-      undefined,
-      fetchImpl,
+      reqOpts,
     );
     const list = (profile?.data as JsonObj)?.user_info;
     const current = Array.isArray(list)
-      ? list.find((item): item is JsonObj => Boolean(item) && typeof item === "object" && (item as JsonObj).is_current_user === true)
+      ? list.find(
+          (item): item is JsonObj =>
+            Boolean(item) && typeof item === "object" && (item as JsonObj).is_current_user === true,
+        )
       : undefined;
     if (apiCode(profile) === 0 && current) {
       const sid = current.short_id != null ? String(current.short_id).trim() : "";
@@ -392,213 +737,59 @@ export async function fetchDouyinUserInfo(
   };
 }
 
-/**
- * 抖音建单（支持 PC 与 H5）：
- * - H5：建单携带 caijing_pay_params，直接提取微信 mweb_url 或支付宝 url
- * - PC：未配置 pay_channel 时返回 cashdesk_pc；配置 pay_channel 时走收银台 trade_confirm 提取直连链接
- */
+/** 通过指定入口策略直接向抖音发起建单请求 */
 export async function createDouyinOrder(
-  input: { amount: number; cookie: string; payChannel?: string; signal?: AbortSignal },
-  config: DouyinConfig = {},
+  input: {
+    amount: number;
+    cookie: string;
+    mode?: DouyinMode;
+    payChannel?: string;
+    userAgent?: string | null;
+    orderExpirySeconds?: number;
+    signal?: AbortSignal;
+  },
+  _config: DouyinConfig = {},
   fetchImpl: FetchLike = fetch,
 ): Promise<DouyinCreateOrderResult> {
-  const mode: DouyinMode = config.mode === "h5" ? "h5" : "pc";
-  const rawChannel = input.payChannel ?? config.pay_channel ?? (mode === "h5" ? "wx" : undefined);
-  const channel = typeof rawChannel === "string" && rawChannel.trim()
-    ? parseDouyinChannel(rawChannel, mode)
-    : null;
-  if (typeof rawChannel === "string" && rawChannel.trim() && !channel) {
-    throw new DouyinApiError(
-      mode === "h5"
-        ? `不支持的抖音 H5 支付渠道: ${rawChannel}（仅支持 wx / alipay）`
-        : `不支持的抖音 PC 支付渠道: ${rawChannel}（仅支持 wx / alipay / qrcode）`,
-    );
+  const mode = input.mode ?? "pc";
+  const entry = getDouyinEntry(mode);
+  if (!entry) {
+    throw new DouyinApiError(`未知的抖音建单入口: ${mode}`);
   }
 
-  const host = getHost(config);
+  let channel: DouyinChannel | undefined;
+  if (typeof input.payChannel === "string" && input.payChannel.trim()) {
+    const parsed = parseDouyinChannel(input.payChannel);
+    if (!parsed || !entry.supports(parsed)) {
+      throw new DouyinApiError(`入口 ${mode} 不支持的抖音支付渠道: ${input.payChannel}`);
+    }
+    channel = parsed;
+  } else if (!entry.supports(undefined)) {
+    channel = "wx";
+  }
 
-  // 1. HEAD 拿 CSRF token
-  const csrfRes = await fetchImpl(`https://${host}/webcast/wallet_api/diamond_buy_external_safe`, {
-    method: "HEAD",
-    headers: douyinHeaders(config, input.cookie, {
-      "x-secsdk-csrf-request": "1",
-      "x-secsdk-csrf-version": "2.0.4",
-    }),
-    redirect: "error",
-    signal: makeSignal(config, input.signal),
-  });
-  const rawCsrf = csrfRes.headers.get("x-ware-csrf-token") ?? "";
-  const csrfParts = rawCsrf.split(",");
-  const csrfToken = (csrfParts.length > 1 ? csrfParts[1] : csrfParts[0])?.trim() ?? "";
-
-  // 2. 组装 PC 或 H5 建单参数并 POST
-  const query: Record<string, string> = mode === "h5" && channel
-    ? {
-        diamond_id: String(config.diamond_id ?? 666666),
-        source: String(config.source ?? 5),
-        way: String(config.way ?? 0),
-        aid: "1128",
-        platform: String(config.platform ?? "iphone"),
-        customized_price: String(input.amount),
-        customized_diamond_count_x_10: String(input.amount),
-        biz_extra: JSON.stringify({ is_default_package: "0", ...(config.biz_extra ?? {}) }),
-        extra: JSON.stringify({
-          domin_type: /douyin/i.test(host) ? 1 : 0,
-          create_pay_type: "1",
-          caijing_pay_params: JSON.stringify({
-            ptcode: channel,
-            channel_support_scene: CHANNEL_SCENE[channel],
-            risk_info: JSON.stringify({ is_sdk_standard: "1" }),
-            jh_pass_through: JSON.stringify({ jh_ext_info: null, prepay_continue: "1", vid_list: [] }),
-            h5_build_version: "1.0.0",
-            ptcode_info: JSON.stringify({ support_asset_standard: "1" }),
-            ...(config.caijing_pay_params ?? {}),
-          }),
-          is_default_package: "0",
-          ...(config.extra ?? {}),
-        }),
-        two_factory_auth_verify_info: "",
-        recharge_channel: JSON.stringify({ l1: "web", l2: "h5", l3: "browser" }),
-        redirect_url: String(config.redirect_url ?? `https://${host}/pay?lang=zh-CN`),
-        ...(typeof config.guide_source === "string" && config.guide_source.trim()
-          ? { guide_source: config.guide_source.trim() }
-          : {}),
-      }
-    : {
-        diamond_id: String(config.diamond_id ?? 888888),
-        source: String(config.source ?? 8),
-        way: String(config.way ?? 0),
-        aid: "1128",
-        platform: String(config.platform ?? "unknown"),
-        customized_price: String(input.amount),
-        customized_diamond_count_x_10: String(input.amount),
-        biz_extra: JSON.stringify(config.biz_extra ?? {}),
-        extra: JSON.stringify({ is_net_bank_pay: 1, ab_test_type: "1", ...(config.extra ?? {}) }),
-        guide_source: String(config.guide_source ?? "pc_official_website"),
-        two_factory_auth_verify_info: "",
-        recharge_channel: JSON.stringify({ l1: "web", l2: "pc", l3: "browser" }),
-        redirect_url: String(config.redirect_url ?? `https://${host}/pay?lang=zh-CN`),
-        webcast_language: "zh",
-        webcast_lang_locale: "zh-CN",
-      };
-  if (config.queries && typeof config.queries === "object") Object.assign(query, config.queries);
-
-  const json = await douyinJson(
-    "POST",
-    "/webcast/wallet_api/diamond_buy_external_safe/",
-    query,
-    input.cookie,
-    config,
-    {
-      "Content-Type": "application/x-www-form-urlencoded",
-      ...(csrfToken ? { "x-secsdk-csrf-token": csrfToken } : {}),
-    },
-    input.signal,
+  return entry.createOrder({
+    amount: input.amount,
+    cookie: input.cookie,
+    channel,
+    userAgent: input.userAgent,
+    orderExpirySeconds: Number(input.orderExpirySeconds ?? 300),
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    signal: input.signal,
     fetchImpl,
-  );
-
-  const code = apiCode(json);
-  if (code !== 0) {
-    const msg = apiMessage(json, `抖音建单失败 (status_code=${code ?? "unknown"})`);
-    if (code !== null && AUTH_EXPIRED_CODES.has(code)) throw new DouyinAuthExpiredError(msg);
-    throw new DouyinApiError(msg, code ?? undefined);
-  }
-
-  const data = (json?.data as JsonObj) ?? {};
-  const orderId = data.order_id != null ? String(data.order_id).trim() : "";
-  if (!orderId) throw new DouyinApiError("抖音建单响应缺少 order_id", code);
-
-  const expiresAt = new Date(Date.now() + Math.max(60, Number(config.orderExpirySeconds ?? 300)) * 1000);
-  const payType = String(data.pay_type ?? "");
-
-  // 3A. H5：严格从 data.params JSON 提取微信 mweb_url 或支付宝 url
-  if (mode === "h5" && (channel === "wx" || channel === "alipay")) {
-    const outer = parseJson(data.params);
-    if (!outer) throw new DouyinApiError("抖音 H5 建单响应缺少渠道确认参数");
-    const actualPtcode = typeof outer.ptcode === "string" ? outer.ptcode.trim().toLowerCase() : "";
-    if (actualPtcode && actualPtcode !== channel) {
-      throw new DouyinApiError(`抖音 H5 返回渠道不匹配: 期望 ${channel}，实际 ${actualPtcode}`);
-    }
-    const inner = parseJson(outer.data) ?? (outer.data && typeof outer.data === "object" ? (outer.data as JsonObj) : {});
-    const payUrl = pickChannelUrl(inner, outer, channel);
-    if (!payUrl) {
-      throw new DouyinApiError(
-        channel === "wx" ? "抖音 H5 建单未返回有效的微信 mweb_url" : "抖音 H5 建单未返回有效的支付宝 url",
-      );
-    }
-    const cashdeskUrl = httpsUrl(outer.cashdesk_url) || undefined;
-    const tradeNo = typeof outer.trade_no === "string" && outer.trade_no.trim() ? outer.trade_no.trim() : undefined;
-    return {
-      orderId,
-      payUrl,
-      payType,
-      payChannel: channel,
-      ...(cashdeskUrl ? { cashdeskUrl } : {}),
-      ...(tradeNo ? { tradeNo } : {}),
-      expiresAt,
-      raw: {
-        order_id: orderId,
-        pay_type: data.pay_type ?? null,
-        pay_channel: channel,
-        ptcode: actualPtcode || channel,
-        trade_type: outer.trade_type ?? null,
-        trade_no: tradeNo ?? null,
-        cashdesk_url: cashdeskUrl ?? null,
-      },
-    };
-  }
-
-  // 3B. PC：拿到 cashdesk_pc（或兜底 scheme），配了渠道则继续走收银台 confirm
-  const rawParams = typeof data.params === "string" ? data.params.trim() : "";
-  if (!rawParams) throw new DouyinApiError("抖音建单响应缺少有效支付参数", code);
-
-  let payUrl = httpsUrl(rawParams);
-  if (!payUrl) {
-    const outer = parseJson(rawParams);
-    const inner = outer ? (parseJson(outer.data) ?? (outer.data as JsonObj) ?? {}) : {};
-    payUrl =
-      httpsUrl(inner.mweb_url) ||
-      httpsUrl(inner.url) ||
-      httpsUrl(inner.alipay_url) ||
-      httpsUrl(outer?.cashdesk_url) ||
-      `snssdk1128://cjpay?params=${encodeURIComponent(rawParams)}`;
-  }
-
-  if (channel) {
-    const confirmed = await confirmPcCashdesk(payUrl, channel, config, input.signal, fetchImpl);
-    return {
-      orderId,
-      payUrl: confirmed.payUrl,
-      payType,
-      payChannel: channel,
-      cashdeskUrl: confirmed.cashdeskUrl,
-      ...(confirmed.tradeNo ? { tradeNo: confirmed.tradeNo } : {}),
-      expiresAt,
-      raw: {
-        order_id: orderId,
-        pay_type: data.pay_type ?? null,
-        pay_channel: channel,
-        ptcode: confirmed.ptcode,
-        trade_type: confirmed.tradeType ?? null,
-        trade_no: confirmed.tradeNo ?? null,
-        cashdesk_url: confirmed.cashdeskUrl,
-      },
-    };
-  }
-
-  return {
-    orderId,
-    payUrl,
-    payType,
-    expiresAt,
-    raw: { order_id: orderId, pay_type: data.pay_type ?? null },
-  };
+  });
 }
 
-/** 抖音查单接口。 */
+/** 抖音查单接口（全入口共用） */
 export async function queryDouyinOrder(
-  input: { orderId: string; cookie: string; expectedAmount?: number; signal?: AbortSignal },
-  config: DouyinConfig = {},
+  input: {
+    orderId: string;
+    cookie: string;
+    userAgent?: string | null;
+    expectedAmount?: number;
+    signal?: AbortSignal;
+  },
+  _config: DouyinConfig = {},
   fetchImpl: FetchLike = fetch,
 ): Promise<DouyinQueryOrderResult> {
   const json = await douyinJson(
@@ -606,10 +797,13 @@ export async function queryDouyinOrder(
     "/webcast/wallet_api/query_order/",
     { aid: "1128", order_id: input.orderId, source: "3" },
     input.cookie,
-    config,
-    {},
-    input.signal,
-    fetchImpl,
+    {
+      ua: resolveUa(false, input.userAgent),
+      referer: DEFAULT_REDIRECT_URL,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      signal: input.signal,
+      fetchImpl,
+    },
   );
 
   const code = apiCode(json);
@@ -624,10 +818,12 @@ export async function queryDouyinOrder(
   const d = (json?.data as JsonObj) ?? {};
   const rawStatus = Number(d.status);
   const rawAmount = d.money ?? d.price;
-  const amount = rawAmount != null && Number.isFinite(Number(rawAmount)) ? Number(rawAmount) : undefined;
+  const amount =
+    rawAmount != null && Number.isFinite(Number(rawAmount)) ? Number(rawAmount) : undefined;
   const returnedId = d.order_id != null ? String(d.order_id).trim() : null;
   const matchesOrder = returnedId === null || returnedId === input.orderId;
-  const matchesAmount = input.expectedAmount === undefined || amount === undefined || amount === input.expectedAmount;
+  const matchesAmount =
+    input.expectedAmount === undefined || amount === undefined || amount === input.expectedAmount;
 
   let status: GatewayQueryStatus = "unknown";
   let paidAt: Date | undefined;
@@ -645,6 +841,10 @@ export async function queryDouyinOrder(
     gatewayNo: input.orderId,
     ...(paidAt ? { paidAt } : {}),
     ...(amount !== undefined ? { amount } : {}),
-    raw: { status: d.status ?? null, money: d.money ?? d.price ?? null, create_time: d.create_time ?? null },
+    raw: {
+      status: d.status ?? null,
+      money: d.money ?? d.price ?? null,
+      create_time: d.create_time ?? null,
+    },
   };
 }

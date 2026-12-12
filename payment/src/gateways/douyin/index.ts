@@ -6,7 +6,6 @@ import {
   clients,
   orders,
 } from "#database/schema";
-import { verifySignature } from "#library/signature";
 import { APP_TIMEZONE, formatStatDate, yesterdayStatDate } from "#library/timezone";
 import { openCredential } from "../../modules/client/accounts";
 import { settingsService } from "../../services/settings.service";
@@ -16,11 +15,9 @@ import {
 } from "../../modules/client/socket";
 import {
   AdapterUnsupportedError,
-  CallbackVerificationError,
   GatewayRejectedError,
   type CallbackEvent,
   type GatewayAdapter,
-  type GatewayCallbackStatus,
   type PayinParams,
   type PayinResult,
   type PayoutParams,
@@ -31,14 +28,25 @@ import {
 } from "../base-adapter";
 import {
   createDouyinOrder,
+  DOUYIN_ENTRIES,
   DouyinApiError,
   DouyinAuthExpiredError,
   fetchDouyinUserInfo,
+  getDouyinEntry,
   parseDouyinChannel,
   queryDouyinOrder,
+  type DouyinChannel,
   type DouyinConfig,
   type DouyinMode,
+  type FetchLike,
 } from "./client";
+
+/** 进程内按网关维度维护入口轮询游标 */
+const modeCursors = new Map<number, number>();
+
+export function resetDouyinModeCursors(): void {
+  modeCursors.clear();
+}
 
 type MatchedAccount = {
   client_id: number;
@@ -49,56 +57,68 @@ type MatchedAccount = {
 };
 
 /**
- * 抖音钱包充值网关适配器：
+ * 抖音钱包充值统一网关适配器（adapter_uri = "douyin"）：
  * - getUserInfo: 验证客户端提交的抖音登录 Cookie 并同步用户身份与余额
- * - createOrder / createPreorder / createPayin: 按 client 规则先匹配预订单，无预订单时匹配在线设备与账号实时建单
+ * - createOrder / createPreorder / createPayin: 根据网关自身 pay_type 分发 wx / alipay / qrcode，
+ *   内部基于 DOUYIN_ENTRIES 入口策略注册表筛选支持入口、轮询分发，默认开启失败自动切换备用入口
  * - queryResult / query: 通过下单账号 Cookie 查询抖音订单状态，首次确认支付时事务内扣减核销客户余额
- *
- * adapter_config 配置模板：
- * ```json
- * {
- *   "host": "www.douyin.com",
- *   "authorizationUrl": "https://www.douyin.com/pay",
- *   "diamond_id": 888888,
- *   "way": 0,
- *   "source": 8,
- *   "guide_source": "pc_official_website",
- *   "redirect_url": "https://www.douyin.com/pay?lang=zh-CN",
- *   "orderExpirySeconds": 300,
- *   "timeoutMs": 20000,
- *   "user_agent": "",
- *   "extra": {},
- *   "biz_extra": {},
- *   "queries": {},
- *   "callbackSecret": ""
- * }
- * ```
  */
-class BaseDouyinAdapter implements GatewayAdapter {
-  readonly uri: string;
-  protected readonly mode: DouyinMode;
+export class DouyinAdapter implements GatewayAdapter {
+  readonly uri = "douyin";
   private readonly config: DouyinConfig;
 
-  constructor(
-    config: Record<string, unknown> = {},
-    options: { uri: string; mode: DouyinMode },
-  ) {
-    this.uri = options.uri;
-    this.mode = options.mode;
-    this.config = { ...(config as DouyinConfig), mode: this.mode };
+  constructor(config: Record<string, unknown> = {}) {
+    this.config = { ...(config as DouyinConfig) };
   }
 
-  private resolveOrderUserAgent(accountUserAgent?: string | null): string | undefined {
-    if (typeof this.config.user_agent === "string" && this.config.user_agent.trim()) {
-      return this.config.user_agent.trim();
+  private resolvePayChannel(overrideChannel?: string): DouyinChannel | undefined {
+    const gatewayPayType =
+      typeof this.config.gatewayPayType === "string" &&
+      this.config.gatewayPayType.trim().toLowerCase() !== "other"
+        ? this.config.gatewayPayType.trim()
+        : undefined;
+    const rawChannel = overrideChannel ?? gatewayPayType;
+    const channelText =
+      typeof rawChannel === "string" && rawChannel.trim() ? rawChannel.trim() : undefined;
+    if (!channelText) return undefined;
+    const parsed = parseDouyinChannel(channelText);
+    if (!parsed) {
+      throw new GatewayRejectedError(`不支持的抖音支付渠道: ${channelText}`);
     }
-    if (typeof accountUserAgent === "string" && accountUserAgent.trim()) {
-      if (this.mode === "h5" && !/Mobile|iPhone|iPad|Android/i.test(accountUserAgent)) {
-        return undefined;
+    return parsed;
+  }
+
+  private selectAttemptModes(
+    payChannel: DouyinChannel | undefined,
+    gatewayId?: number,
+    explicitMode?: DouyinMode,
+  ): DouyinMode[] {
+    if (explicitMode) {
+      const entry = getDouyinEntry(explicitMode);
+      if (!entry) {
+        throw new GatewayRejectedError(`未知的抖音建单入口: ${explicitMode}`);
       }
-      return accountUserAgent.trim();
+      if (!entry.supports(payChannel)) {
+        throw new GatewayRejectedError(`入口 ${explicitMode} 不支持当前支付渠道`);
+      }
+      return [entry.mode];
     }
-    return undefined;
+
+    const eligible = DOUYIN_ENTRIES.filter((entry) => entry.supports(payChannel));
+    if (eligible.length === 0) {
+      throw new GatewayRejectedError("当前支付渠道没有可用的抖音建单入口");
+    }
+
+    let ordered = eligible;
+    if (eligible.length > 1) {
+      const key = gatewayId ?? this.config.gatewayId ?? 0;
+      const cursor = modeCursors.get(key) ?? 0;
+      modeCursors.set(key, cursor + 1);
+      const start = cursor % eligible.length;
+      ordered = [...eligible.slice(start), ...eligible.slice(0, start)];
+    }
+
+    return ordered.map((entry) => entry.mode);
   }
 
   private requireDeviceFetch(deviceId?: number) {
@@ -123,30 +143,51 @@ class BaseDouyinAdapter implements GatewayAdapter {
     };
   }
 
-  /** 直接向抖音发起建单请求（必须通过在线设备 WSS 代理发出） */
+  /** 直接向抖音发起建单请求（按已注册入口轮询，失败自动切换备用入口） */
   async createOrder(input: {
     amount: number;
     cookie: string;
     deviceId?: number;
     userAgent?: string | null;
     payChannel?: string;
+    mode?: DouyinMode;
+    gatewayId?: number;
+    orderExpirySeconds?: number;
     signal?: AbortSignal;
+    fetchImpl?: FetchLike;
   }) {
+    const payChannel = this.resolvePayChannel(input.payChannel);
+    const attemptModes = this.selectAttemptModes(payChannel, input.gatewayId, input.mode);
     const orderExpirySeconds =
-      this.config.orderExpirySeconds ??
+      input.orderExpirySeconds ??
       Math.max(1, await settingsService.getNumber("pool_code_expiry_minutes", 5)) *
         60;
-    const resolvedUa = this.resolveOrderUserAgent(input.userAgent);
-    return createDouyinOrder(
-      input,
-      {
-        ...this.config,
-        mode: this.mode,
-        orderExpirySeconds,
-        ...(resolvedUa ? { user_agent: resolvedUa } : {}),
-      },
-      this.requireDeviceFetch(input.deviceId),
-    );
+    const deviceFetch = input.fetchImpl ?? this.requireDeviceFetch(input.deviceId);
+
+    let lastError: unknown;
+    for (const mode of attemptModes) {
+      try {
+        return await createDouyinOrder(
+          {
+            amount: input.amount,
+            cookie: input.cookie,
+            mode,
+            userAgent: input.userAgent,
+            orderExpirySeconds,
+            ...(payChannel ? { payChannel } : {}),
+            signal: input.signal,
+          },
+          this.config,
+          deviceFetch,
+        );
+      } catch (err) {
+        if (err instanceof DouyinAuthExpiredError) {
+          throw err;
+        }
+        lastError = err;
+      }
+    }
+    throw lastError;
   }
 
   /** 直接向抖音发起查单请求（必须通过在线设备 WSS 代理发出） */
@@ -158,14 +199,9 @@ class BaseDouyinAdapter implements GatewayAdapter {
     expectedAmount?: number;
     signal?: AbortSignal;
   }) {
-    const resolvedUa = this.resolveOrderUserAgent(input.userAgent);
     return queryDouyinOrder(
       input,
-      {
-        ...this.config,
-        mode: this.mode,
-        ...(resolvedUa ? { user_agent: resolvedUa } : {}),
-      },
+      this.config,
       this.requireDeviceFetch(input.deviceId),
     );
   }
@@ -215,6 +251,7 @@ class BaseDouyinAdapter implements GatewayAdapter {
         expiresAt: created.expiresAt,
         payParams: {
           douyin_order_id: created.orderId,
+          mode: created.mode,
           pay_type: created.payType,
           ...(created.payChannel ? { pay_channel: created.payChannel } : {}),
           ...(created.cashdeskUrl ? { cashdesk_url: created.cashdeskUrl } : {}),
@@ -244,18 +281,7 @@ class BaseDouyinAdapter implements GatewayAdapter {
       throw new GatewayRejectedError("抖音网关缺少 gatewayId 上下文");
     }
 
-    const rawChannel =
-      params.payload?.pay_channel ??
-      params.payload?.pay_type ??
-      params.payload?.channel ??
-      this.config.pay_channel ??
-      (this.mode === "h5" ? "wx" : undefined);
-    const channelText =
-      typeof rawChannel === "string" && rawChannel.trim() ? rawChannel.trim() : undefined;
-    const payChannel = channelText ? parseDouyinChannel(channelText, this.mode) : undefined;
-    if (channelText && !payChannel) {
-      throw new GatewayRejectedError(`不支持的抖音支付渠道: ${channelText}`);
-    }
+    const payChannel = this.resolvePayChannel();
 
     // 1. 优先匹配固定金额预订单（临近过期优先）
     if (params.orderId) {
@@ -263,7 +289,7 @@ class BaseDouyinAdapter implements GatewayAdapter {
         gatewayId,
         params.orderId,
         params.amount,
-        payChannel ?? undefined,
+        payChannel,
       );
       if (claimed) {
         const douyinOrderId = readDouyinOrderId(claimed.pay_params) ?? String(claimed.id);
@@ -289,6 +315,7 @@ class BaseDouyinAdapter implements GatewayAdapter {
         cookie,
         deviceId: candidate.device_id,
         userAgent: candidate.user_agent,
+        gatewayId,
         ...(payChannel ? { payChannel } : {}),
         signal: AbortSignal.timeout(30_000),
       });
@@ -313,6 +340,7 @@ class BaseDouyinAdapter implements GatewayAdapter {
       pay_url: created.payUrl,
       pay_params: {
         douyin_order_id: created.orderId,
+        mode: created.mode,
         pay_type: created.payType,
         ...(created.payChannel ? { pay_channel: created.payChannel } : {}),
         ...(created.cashdeskUrl ? { cashdesk_url: created.cashdeskUrl } : {}),
@@ -477,88 +505,10 @@ class BaseDouyinAdapter implements GatewayAdapter {
   }
 
   async parseCallback(
-    raw: string,
-    headers: Record<string, string>,
+    _raw: string,
+    _headers: Record<string, string>,
   ): Promise<CallbackEvent> {
-    const secret = this.config.callbackSecret;
-    const signature = headers["x-gateway-signature"];
-    if (!secret || !signature || !verifySignature(secret, raw, signature)) {
-      throw new CallbackVerificationError("douyin: invalid callback signature");
-    }
-    let body: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object") throw new Error();
-      body = parsed as Record<string, unknown>;
-    } catch {
-      throw new CallbackVerificationError("douyin: invalid JSON body");
-    }
-    if (typeof body.order_no !== "string" || !body.order_no) {
-      throw new CallbackVerificationError("douyin: missing order_no");
-    }
-    const status = mapCallbackStatus(body.status);
-    if (status === "unknown") {
-      throw new CallbackVerificationError("douyin: unknown status");
-    }
-    return {
-      orderNo: body.order_no,
-      gatewayNo: typeof body.gateway_no === "string" ? body.gateway_no : undefined,
-      status,
-      amount: typeof body.amount === "number" ? body.amount : undefined,
-      paidAt: typeof body.paid_at === "string" ? new Date(body.paid_at) : undefined,
-      raw: body,
-    };
-  }
-}
-
-/** 抖音 PC 桌面端充值网关适配器（adapter_uri = "douyin_pc"） */
-export class DouyinPcAdapter extends BaseDouyinAdapter {
-  constructor(config: Record<string, unknown> = {}) {
-    super(config, { uri: "douyin_pc", mode: "pc" });
-  }
-}
-
-/**
- * 抖音手机 H5 充值网关适配器（adapter_uri = "douyin_h5"）：
- * 建单时携带 caijing_pay_params 确认支付渠道，直接提取微信 mweb_url 或支付宝 url。
- *
- * adapter_config 配置模板：
- * ```json
- * {
- *   "host": "www.douyin.com",
- *   "authorizationUrl": "https://www.douyin.com/pay",
- *   "pay_channel": "wx",
- *   "diamond_id": 666666,
- *   "way": 0,
- *   "source": 5,
- *   "platform": "iphone",
- *   "redirect_url": "https://www.douyin.com/pay?lang=zh-CN",
- *   "orderExpirySeconds": 300,
- *   "timeoutMs": 20000,
- *   "user_agent": "",
- *   "caijing_pay_params": {},
- *   "extra": {},
- *   "biz_extra": {},
- *   "queries": {},
- *   "callbackSecret": ""
- * }
- * ```
- */
-export class DouyinH5Adapter extends BaseDouyinAdapter {
-  constructor(config: Record<string, unknown> = {}) {
-    super(config, { uri: "douyin_h5", mode: "h5" });
-  }
-}
-
-function mapCallbackStatus(value: unknown): GatewayCallbackStatus {
-  switch (value) {
-    case "paid":
-    case "failed":
-    case "expired":
-    case "processing":
-      return value;
-    default:
-      return "unknown";
+    throw new AdapterUnsupportedError("douyin parseCallback");
   }
 }
 
