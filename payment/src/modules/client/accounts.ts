@@ -49,8 +49,10 @@ export async function authorize(
   accountId?: number,
   userAgent?: string,
 ) {
+  const normalizedGrant = grant.replace(/\r?\n/g, "").trim();
+  if (!normalizedGrant) throw new ClientError("授权无效，请重新获取");
   const ua = userAgent?.trim() || null;
-  const info = await verifier(channel, owner.deviceId, ua)(grant);
+  const info = await verifier(channel, owner.deviceId, ua)(normalizedGrant);
   if (!info) throw new ClientError("授权无效，请重新获取");
   if (accountId) {
     const existing =
@@ -58,7 +60,7 @@ export async function authorize(
       and external_id=${info.externalId} and enabled and deleted_at is null`;
     if (!existing.length) throw new ClientError("授权身份与当前账号不符");
   }
-  const encrypted = seal(grant);
+  const encrypted = seal(normalizedGrant);
   const rows = await client`insert into client_device_accounts as a
     (gateway_id,client_id,device_id,external_id,nickname,balance,cookie,user_agent,login_status,last_check_at)
     select g.id,c.id,d.id,${info.externalId},${info.nickname},${info.balance},${encrypted},${ua},true,now()

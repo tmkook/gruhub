@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { loadAdapter } from "../factory";
+import { loadAdapter, UnsupportedAdapterError } from "../factory";
 import {
   createDouyinOrder,
+  DEFAULT_DOUYIN_H5_UA,
   DouyinApiError,
   DouyinAuthExpiredError,
   fetchDouyinUserInfo,
@@ -182,12 +183,315 @@ describe("douyin gateway client", () => {
     expect(expired.status).toBe("unknown");
   });
 
-  test("factory loads registered douyin adapter", () => {
-    const adapter = loadAdapter("douyin");
-    expect(adapter.uri).toBe("douyin");
-    expect(typeof adapter.getUserInfo).toBe("function");
-    expect(typeof adapter.createPreorder).toBe("function");
-    expect(typeof adapter.createPayin).toBe("function");
-    expect(typeof adapter.query).toBe("function");
+  test("createDouyinH5Order sends H5 caijing_pay_params and extracts WeChat mweb_url", async () => {
+    const mockFetch = async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (init?.method === "HEAD") {
+        expect(url.pathname).toBe("/webcast/wallet_api/diamond_buy_external_safe");
+        return headCsrfResponse("0,tok_h5_wx");
+      }
+      expect(init?.method).toBe("POST");
+      expect(url.pathname).toBe("/webcast/wallet_api/diamond_buy_external_safe/");
+      expect(url.searchParams.get("diamond_id")).toBe("666666");
+      expect(url.searchParams.get("source")).toBe("5");
+      expect(url.searchParams.get("platform")).toBe("iphone");
+      expect(url.searchParams.get("customized_price")).toBe("500");
+      expect(url.searchParams.get("customized_diamond_count_x_10")).toBe("500");
+      expect(JSON.parse(url.searchParams.get("recharge_channel") ?? "{}")).toEqual({
+        l1: "web",
+        l2: "h5",
+        l3: "browser",
+      });
+      const extra = JSON.parse(url.searchParams.get("extra") ?? "{}");
+      expect(extra.create_pay_type).toBe("1");
+      expect(extra.domin_type).toBe(1);
+      const caijing = JSON.parse(extra.caijing_pay_params);
+      expect(caijing.ptcode).toBe("wx");
+      expect(caijing.channel_support_scene).toBe("WX_H5");
+      const headers = init?.headers as Record<string, string>;
+      expect(headers["User-Agent"]).toBe(DEFAULT_DOUYIN_H5_UA);
+      expect(headers["x-secsdk-csrf-token"]).toBe("tok_h5_wx");
+
+      return jsonResponse({
+        status_code: 0,
+        data: {
+          order_id: "10000017718267521652347954",
+          pay_type: "2",
+          params: JSON.stringify({
+            ptcode: "wx",
+            trade_type: "MWEB",
+            data: JSON.stringify({
+              app_id: "wx022be1e720bdab28",
+              mweb_url:
+                "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=wx123&package=456",
+            }),
+            trade_no: "2001002612120704327540892239",
+            cashdesk_url: "https://tp-pay.snssdk.com/cashdesk?papi_id=abc",
+            url_type: "h5",
+          }),
+        },
+      });
+    };
+
+    const res = await createDouyinOrder(
+      { amount: 500, cookie: "sessionid=ok" },
+      { mode: "h5", pay_channel: "wechat" },
+      mockFetch,
+    );
+    expect(res.orderId).toBe("10000017718267521652347954");
+    expect(res.payChannel).toBe("wx");
+    expect(res.payUrl).toBe(
+      "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=wx123&package=456",
+    );
+    expect(res.cashdeskUrl).toBe("https://tp-pay.snssdk.com/cashdesk?papi_id=abc");
+    expect(res.tradeNo).toBe("2001002612120704327540892239");
+  });
+
+  test("createDouyinH5Order extracts Alipay url and supports input payChannel override", async () => {
+    const mockFetch = async (input: string | URL, init?: RequestInit) => {
+      if (init?.method === "HEAD") return headCsrfResponse("0,tok_h5_ali");
+      const url = new URL(String(input));
+      const extra = JSON.parse(url.searchParams.get("extra") ?? "{}");
+      const caijing = JSON.parse(extra.caijing_pay_params);
+      expect(caijing.ptcode).toBe("alipay");
+      expect(caijing.channel_support_scene).toBe("ALI_H5");
+
+      return jsonResponse({
+        status_code: 0,
+        data: {
+          order_id: "10000017718267401112392754",
+          pay_type: "2",
+          params: JSON.stringify({
+            ptcode: "alipay",
+            trade_type: "ALI_WAP",
+            data: JSON.stringify({
+              url: "https://mclient.alipay.com/cashier/mobilepay.htm?alipay_exterface_invoke_assign_target=invoke_123",
+              alipay_url: "",
+            }),
+            trade_no: "2001002612120704321700794381",
+            cashdesk_url: "https://tp-pay.snssdk.com/cashdesk?papi_id=ali",
+            url_type: "h5",
+          }),
+        },
+      });
+    };
+
+    const res = await createDouyinOrder(
+      { amount: 100, cookie: "sessionid=ok", payChannel: "alipay" },
+      { mode: "h5", pay_channel: "wx" },
+      mockFetch,
+    );
+    expect(res.payChannel).toBe("alipay");
+    expect(res.payUrl).toBe(
+      "https://mclient.alipay.com/cashier/mobilepay.htm?alipay_exterface_invoke_assign_target=invoke_123",
+    );
+  });
+
+  test("createDouyinOrder H5 rejects missing direct channel url, channel mismatch, or invalid channel", async () => {
+    await expect(
+      createDouyinOrder(
+        { amount: 100, cookie: "sessionid=ok", payChannel: "bank" },
+        { mode: "h5" },
+        async () => headCsrfResponse(),
+      ),
+    ).rejects.toBeInstanceOf(DouyinApiError);
+
+    await expect(
+      createDouyinOrder(
+        { amount: 100, cookie: "sessionid=ok", payChannel: "wx" },
+        { mode: "h5" },
+        async (_u, init) =>
+          init?.method === "HEAD"
+            ? headCsrfResponse()
+            : jsonResponse({
+                status_code: 0,
+                data: {
+                  order_id: "1002",
+                  pay_type: "2",
+                  params: JSON.stringify({
+                    ptcode: "wx",
+                    data: "{}",
+                    cashdesk_url: "https://tp-pay.snssdk.com/cashdesk?papi_id=only_cashdesk",
+                  }),
+                },
+              }),
+      ),
+    ).rejects.toThrow("微信 mweb_url");
+
+    await expect(
+      createDouyinOrder(
+        { amount: 100, cookie: "sessionid=ok", payChannel: "wx" },
+        { mode: "h5" },
+        async (_u, init) =>
+          init?.method === "HEAD"
+            ? headCsrfResponse()
+            : jsonResponse({
+                status_code: 0,
+                data: {
+                  order_id: "1003",
+                  pay_type: "2",
+                  params: JSON.stringify({
+                    ptcode: "alipay",
+                    data: JSON.stringify({ url: "https://mclient.alipay.com/cashier/mobilepay.htm" }),
+                  }),
+                },
+              }),
+      ),
+    ).rejects.toThrow("渠道不匹配");
+  });
+
+  test("createDouyinOrder PC mode confirms via tp-pay cashdesk to extract wx mweb_url, alipay url, or qrcode", async () => {
+    const createPcConfirmMock = (expectedChannel: "wx" | "alipay" | "qrcode") => {
+      const steps: string[] = [];
+      const mockFetch = async (input: string | URL, init?: RequestInit) => {
+        const url = new URL(String(input));
+        if (init?.method === "HEAD") {
+          steps.push("head");
+          return headCsrfResponse("0,tok_pc");
+        }
+        if (url.pathname === "/webcast/wallet_api/diamond_buy_external_safe/") {
+          steps.push("create");
+          return jsonResponse({
+            status_code: 0,
+            data: {
+              order_id: "10000017718273121916294194",
+              pay_type: "0",
+              params: "https://tp-pay.snssdk.com/cashdesk_pc?papi_id=pc_papi_1",
+            },
+          });
+        }
+        const form = new URLSearchParams(String(init?.body ?? ""));
+        const scene = form.get("scene");
+        if (url.pathname === "/gateway-cashier/tp.cashier.trade_create" && scene === "pc") {
+          steps.push("tp_create_pc");
+          expect(JSON.parse(form.get("biz_content") ?? "{}")).toEqual({
+            params: { papi_id: "pc_papi_1" },
+          });
+          return jsonResponse({
+            code: "CA0000",
+            error: null,
+            process: "pc_proc_1",
+            data: { trade_info: { trade_no: "2001002612120704324861051458" } },
+          });
+        }
+        if (url.pathname === "/gateway-cashier/tp.cashier.trade_confirm" && scene === "pc") {
+          steps.push("tp_confirm_pc_qr");
+          const biz = JSON.parse(form.get("biz_content") ?? "{}");
+          expect(biz.ptcode).toBe("qrcode");
+          expect(form.get("process")).toBe("pc_proc_1");
+          return jsonResponse({
+            code: "CA0000",
+            error: null,
+            data: {
+              pay_params: {
+                ptcode: "qrcode",
+                data: JSON.stringify({
+                  data: "https://tp-pay.snssdk.com/caijing/qrcode/redirect?amount=&papi_id=qr_papi_1&use_native=1",
+                }),
+              },
+            },
+          });
+        }
+        if (url.pathname === "/gateway-cashier/tp.cashier.trade_create" && scene === "h5") {
+          steps.push("tp_create_h5");
+          expect(JSON.parse(form.get("biz_content") ?? "{}")).toEqual({
+            params: { papi_id: "qr_papi_1" },
+          });
+          return jsonResponse({
+            code: "CA0000",
+            error: null,
+            process: "h5_proc_1",
+            data: { trade_info: { trade_no: "2001002612120704324861051458" } },
+          });
+        }
+        if (url.pathname === "/gateway-cashier/tp.cashier.trade_confirm" && scene === "h5") {
+          steps.push(`tp_confirm_h5_${expectedChannel}`);
+          const biz = JSON.parse(form.get("biz_content") ?? "{}");
+          expect(biz.ptcode).toBe(expectedChannel);
+          expect(form.get("process")).toBe("h5_proc_1");
+          return jsonResponse({
+            code: "CA0000",
+            error: null,
+            data: {
+              pay_params:
+                expectedChannel === "wx"
+                  ? {
+                      ptcode: "wx",
+                      trade_type: "MWEB",
+                      data: JSON.stringify({
+                        mweb_url:
+                          "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=pc_wx_1",
+                      }),
+                    }
+                  : {
+                      ptcode: "alipay",
+                      trade_type: "ALI_WAP",
+                      data: JSON.stringify({
+                        url: "https://mclient.alipay.com/cashier/mobilepay.htm?invoke=pc_ali_1",
+                      }),
+                    },
+            },
+          });
+        }
+        throw new Error(`unexpected request: ${url.href} scene=${scene}`);
+      };
+      return { mockFetch, steps };
+    };
+
+    const wxMock = createPcConfirmMock("wx");
+    const wxRes = await createDouyinOrder(
+      { amount: 100, cookie: "sessionid=ok" },
+      { pay_channel: "wx" },
+      wxMock.mockFetch,
+    );
+    expect(wxRes.payChannel).toBe("wx");
+    expect(wxRes.payUrl).toBe(
+      "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=pc_wx_1",
+    );
+    expect(wxRes.cashdeskUrl).toBe("https://tp-pay.snssdk.com/cashdesk_pc?papi_id=pc_papi_1");
+    expect(wxRes.tradeNo).toBe("2001002612120704324861051458");
+    expect(wxMock.steps).toEqual([
+      "head",
+      "create",
+      "tp_create_pc",
+      "tp_confirm_pc_qr",
+      "tp_create_h5",
+      "tp_confirm_h5_wx",
+    ]);
+
+    const aliMock = createPcConfirmMock("alipay");
+    const aliRes = await createDouyinOrder(
+      { amount: 100, cookie: "sessionid=ok", payChannel: "alipay" },
+      {},
+      aliMock.mockFetch,
+    );
+    expect(aliRes.payChannel).toBe("alipay");
+    expect(aliRes.payUrl).toBe(
+      "https://mclient.alipay.com/cashier/mobilepay.htm?invoke=pc_ali_1",
+    );
+
+    const qrMock = createPcConfirmMock("qrcode");
+    const qrRes = await createDouyinOrder(
+      { amount: 100, cookie: "sessionid=ok", payChannel: "qrcode" },
+      {},
+      qrMock.mockFetch,
+    );
+    expect(qrRes.payChannel).toBe("qrcode");
+    expect(qrRes.payUrl).toBe(
+      "https://tp-pay.snssdk.com/caijing/qrcode/redirect?amount=&papi_id=qr_papi_1&use_native=1",
+    );
+    expect(qrMock.steps).toEqual(["head", "create", "tp_create_pc", "tp_confirm_pc_qr"]);
+  });
+
+  test("factory loads only douyin_pc and douyin_h5 (no legacy douyin alias)", () => {
+    for (const uri of ["douyin_pc", "douyin_h5"]) {
+      const adapter = loadAdapter(uri);
+      expect(adapter.uri).toBe(uri);
+      expect(typeof adapter.getUserInfo).toBe("function");
+      expect(typeof adapter.createPreorder).toBe("function");
+      expect(typeof adapter.createPayin).toBe("function");
+      expect(typeof adapter.query).toBe("function");
+    }
+    expect(() => loadAdapter("douyin")).toThrow(UnsupportedAdapterError);
   });
 });

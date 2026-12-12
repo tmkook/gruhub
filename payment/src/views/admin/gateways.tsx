@@ -340,8 +340,8 @@ function GatewayFormFields(props: {
       <TextField
         label="adapter_uri"
         name="adapter_uri"
-        value={row?.adapter_uri ?? "mock"}
-        placeholder="例如 mock、douyin"
+        value={row?.adapter_uri ?? ""}
+        placeholder="例如 douyin_pc、douyin_h5"
         maxlength={256}
         required
       />

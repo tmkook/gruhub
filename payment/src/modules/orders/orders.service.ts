@@ -1,4 +1,3 @@
-import { bindMockPool, finishMockPool } from "../../services/mock-pool.service";
 import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
@@ -7,6 +6,7 @@ import {
   LOG_TYPE,
   PAY_STATUS,
   SETTLEMENT_STATUS,
+  agent_pay_codes,
   gateways,
   merchants,
   merchant_ledgers,
@@ -340,7 +340,6 @@ export const ordersService = {
       const updated = await db.transaction(async (tx) => {
         const [row] = await tx.update(orders).set(patch)
           .where(and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
-        if (row && gateway.adapter_uri === "mock" && gateway.adapter_config.simulatePool === true) await finishMockPool(tx,row);
         return row;
       });
 
@@ -421,7 +420,6 @@ export const ordersService = {
       const updated = await db.transaction(async (tx) => {
         const [row] = await tx.update(orders).set(patch)
           .where(and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
-        if (row && gateway.adapter_uri === "mock" && gateway.adapter_config.simulatePool === true) await finishMockPool(tx,row);
         return row;
       });
       if (updated?.pay_status === PAY_STATUS.PAID) fireNotify(updated.id);
@@ -530,12 +528,13 @@ export const ordersService = {
         pay_status: PAY_STATUS.CLOSED, settlement_amount: 0, failed_at: now, updated_at: now,
       }).where(and(eq(orders.id, orderId), eq(orders.pay_status, order.pay_status), requestMatches(order))).returning();
       if (row?.gateway_id) {
-        const [gateway] = await tx.select().from(gateways).where(eq(gateways.id,row.gateway_id));
-        if (
-          (gateway?.adapter_uri === "mock" && gateway.adapter_config.simulatePool === true) ||
-          gateway?.adapter_uri === "douyin"
-        )
-          await finishMockPool(tx,row);
+        const [gateway] = await tx.select().from(gateways).where(eq(gateways.id, row.gateway_id));
+        if (gateway?.adapter_uri === "douyin_pc" || gateway?.adapter_uri === "douyin_h5") {
+          await tx
+            .update(agent_pay_codes)
+            .set({ pay_status: 2, enabled: false, updated_at: now })
+            .where(and(eq(agent_pay_codes.order_id, row.id), eq(agent_pay_codes.pay_status, 0)));
+        }
       }
       return row;
     });
@@ -695,9 +694,7 @@ async function dispatchOrder(order: Order, routes: RouteMatch[], description?: s
         const [row] = await tx.select().from(orders).where(and(eq(orders.id,order.id),
           eq(orders.pay_status,PAY_STATUS.PROCESSING),requestMatches(attempt))).for("update");
         if (!row) return;
-        let payUrl = "payUrl" in response ? String(response.payUrl) : undefined;
-        if (payUrl && route.gateway.adapter_uri === "mock" && route.gateway.adapter_config.simulatePool === true)
-          payUrl = await bindMockPool(tx,row,payUrl);
+        const payUrl = "payUrl" in response ? String(response.payUrl) : undefined;
         const [saved] = await tx.update(orders).set({
           gateway_no: response.gatewayNo, ...(payUrl ? {pay_url:payUrl} : {}), updated_at:new Date(),
         }).where(eq(orders.id,row.id)).returning();

@@ -34,8 +34,10 @@ import {
   DouyinApiError,
   DouyinAuthExpiredError,
   fetchDouyinUserInfo,
+  parseDouyinChannel,
   queryDouyinOrder,
   type DouyinConfig,
+  type DouyinMode,
 } from "./client";
 
 type MatchedAccount = {
@@ -72,12 +74,31 @@ type MatchedAccount = {
  * }
  * ```
  */
-export class DouyinAdapter implements GatewayAdapter {
-  readonly uri = "douyin";
+class BaseDouyinAdapter implements GatewayAdapter {
+  readonly uri: string;
+  protected readonly mode: DouyinMode;
   private readonly config: DouyinConfig;
 
-  constructor(config: Record<string, unknown> = {}) {
-    this.config = config as DouyinConfig;
+  constructor(
+    config: Record<string, unknown> = {},
+    options: { uri: string; mode: DouyinMode },
+  ) {
+    this.uri = options.uri;
+    this.mode = options.mode;
+    this.config = { ...(config as DouyinConfig), mode: this.mode };
+  }
+
+  private resolveOrderUserAgent(accountUserAgent?: string | null): string | undefined {
+    if (typeof this.config.user_agent === "string" && this.config.user_agent.trim()) {
+      return this.config.user_agent.trim();
+    }
+    if (typeof accountUserAgent === "string" && accountUserAgent.trim()) {
+      if (this.mode === "h5" && !/Mobile|iPhone|iPad|Android/i.test(accountUserAgent)) {
+        return undefined;
+      }
+      return accountUserAgent.trim();
+    }
+    return undefined;
   }
 
   private requireDeviceFetch(deviceId?: number) {
@@ -108,18 +129,21 @@ export class DouyinAdapter implements GatewayAdapter {
     cookie: string;
     deviceId?: number;
     userAgent?: string | null;
+    payChannel?: string;
     signal?: AbortSignal;
   }) {
     const orderExpirySeconds =
       this.config.orderExpirySeconds ??
       Math.max(1, await settingsService.getNumber("pool_code_expiry_minutes", 5)) *
         60;
+    const resolvedUa = this.resolveOrderUserAgent(input.userAgent);
     return createDouyinOrder(
       input,
       {
         ...this.config,
+        mode: this.mode,
         orderExpirySeconds,
-        ...(input.userAgent ? { user_agent: input.userAgent } : {}),
+        ...(resolvedUa ? { user_agent: resolvedUa } : {}),
       },
       this.requireDeviceFetch(input.deviceId),
     );
@@ -134,11 +158,13 @@ export class DouyinAdapter implements GatewayAdapter {
     expectedAmount?: number;
     signal?: AbortSignal;
   }) {
+    const resolvedUa = this.resolveOrderUserAgent(input.userAgent);
     return queryDouyinOrder(
       input,
       {
         ...this.config,
-        ...(input.userAgent ? { user_agent: input.userAgent } : {}),
+        mode: this.mode,
+        ...(resolvedUa ? { user_agent: resolvedUa } : {}),
       },
       this.requireDeviceFetch(input.deviceId),
     );
@@ -190,6 +216,9 @@ export class DouyinAdapter implements GatewayAdapter {
         payParams: {
           douyin_order_id: created.orderId,
           pay_type: created.payType,
+          ...(created.payChannel ? { pay_channel: created.payChannel } : {}),
+          ...(created.cashdeskUrl ? { cashdesk_url: created.cashdeskUrl } : {}),
+          ...(created.tradeNo ? { trade_no: created.tradeNo } : {}),
         },
       };
     } catch (err) {
@@ -215,9 +244,27 @@ export class DouyinAdapter implements GatewayAdapter {
       throw new GatewayRejectedError("抖音网关缺少 gatewayId 上下文");
     }
 
+    const rawChannel =
+      params.payload?.pay_channel ??
+      params.payload?.pay_type ??
+      params.payload?.channel ??
+      this.config.pay_channel ??
+      (this.mode === "h5" ? "wx" : undefined);
+    const channelText =
+      typeof rawChannel === "string" && rawChannel.trim() ? rawChannel.trim() : undefined;
+    const payChannel = channelText ? parseDouyinChannel(channelText, this.mode) : undefined;
+    if (channelText && !payChannel) {
+      throw new GatewayRejectedError(`不支持的抖音支付渠道: ${channelText}`);
+    }
+
     // 1. 优先匹配固定金额预订单（临近过期优先）
     if (params.orderId) {
-      const claimed = await claimPreorder(gatewayId, params.orderId, params.amount);
+      const claimed = await claimPreorder(
+        gatewayId,
+        params.orderId,
+        params.amount,
+        payChannel ?? undefined,
+      );
       if (claimed) {
         const douyinOrderId = readDouyinOrderId(claimed.pay_params) ?? String(claimed.id);
         return {
@@ -242,6 +289,7 @@ export class DouyinAdapter implements GatewayAdapter {
         cookie,
         deviceId: candidate.device_id,
         userAgent: candidate.user_agent,
+        ...(payChannel ? { payChannel } : {}),
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
@@ -266,6 +314,9 @@ export class DouyinAdapter implements GatewayAdapter {
       pay_params: {
         douyin_order_id: created.orderId,
         pay_type: created.payType,
+        ...(created.payChannel ? { pay_channel: created.payChannel } : {}),
+        ...(created.cashdeskUrl ? { cashdesk_url: created.cashdeskUrl } : {}),
+        ...(created.tradeNo ? { trade_no: created.tradeNo } : {}),
       },
       pay_amount: params.amount,
       pay_expires: created.expiresAt,
@@ -460,6 +511,45 @@ export class DouyinAdapter implements GatewayAdapter {
   }
 }
 
+/** 抖音 PC 桌面端充值网关适配器（adapter_uri = "douyin_pc"） */
+export class DouyinPcAdapter extends BaseDouyinAdapter {
+  constructor(config: Record<string, unknown> = {}) {
+    super(config, { uri: "douyin_pc", mode: "pc" });
+  }
+}
+
+/**
+ * 抖音手机 H5 充值网关适配器（adapter_uri = "douyin_h5"）：
+ * 建单时携带 caijing_pay_params 确认支付渠道，直接提取微信 mweb_url 或支付宝 url。
+ *
+ * adapter_config 配置模板：
+ * ```json
+ * {
+ *   "host": "www.douyin.com",
+ *   "authorizationUrl": "https://www.douyin.com/pay",
+ *   "pay_channel": "wx",
+ *   "diamond_id": 666666,
+ *   "way": 0,
+ *   "source": 5,
+ *   "platform": "iphone",
+ *   "redirect_url": "https://www.douyin.com/pay?lang=zh-CN",
+ *   "orderExpirySeconds": 300,
+ *   "timeoutMs": 20000,
+ *   "user_agent": "",
+ *   "caijing_pay_params": {},
+ *   "extra": {},
+ *   "biz_extra": {},
+ *   "queries": {},
+ *   "callbackSecret": ""
+ * }
+ * ```
+ */
+export class DouyinH5Adapter extends BaseDouyinAdapter {
+  constructor(config: Record<string, unknown> = {}) {
+    super(config, { uri: "douyin_h5", mode: "h5" });
+  }
+}
+
 function mapCallbackStatus(value: unknown): GatewayCallbackStatus {
   switch (value) {
     case "paid":
@@ -482,8 +572,12 @@ async function claimPreorder(
   gatewayId: number,
   orderId: number,
   amount: number,
+  payChannel?: string,
 ): Promise<{ id: number; pay_url: string; pay_params: unknown } | null> {
   return db.transaction(async (tx) => {
+    const channelFilter = payChannel
+      ? sql`and p.pay_params->>'pay_channel' = ${payChannel}`
+      : sql``;
     const rows = await tx.execute<{
       id: number;
       pay_url: string;
@@ -505,6 +599,7 @@ async function claimPreorder(
         and c.enabled and c.deleted_at is null
         and d.enabled and d.deleted_at is null
         and a.enabled and a.deleted_at is null
+        ${channelFilter}
       order by p.pay_expires asc, p.id asc
       limit 1
       for update of p skip locked

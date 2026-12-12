@@ -1,13 +1,12 @@
 import type { GatewayAdapter } from "./base-adapter";
-import { DouyinAdapter } from "./douyin";
-import { MockAdapter } from "./mock";
+import { DouyinH5Adapter, DouyinPcAdapter } from "./douyin";
 
 type AdapterFactory = (config: Record<string, unknown>) => GatewayAdapter;
 
 /** adapter_uri → 构造器。新增网关在此注册。 */
 const registry = new Map<string, AdapterFactory>([
-  ["mock", (config) => new MockAdapter(config)],
-  ["douyin", (config) => new DouyinAdapter(config)],
+  ["douyin_pc", (config) => new DouyinPcAdapter(config)],
+  ["douyin_h5", (config) => new DouyinH5Adapter(config)],
 ]);
 
 export class UnsupportedAdapterError extends Error {

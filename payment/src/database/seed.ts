@@ -4,9 +4,7 @@ import { auth } from "../auth";
 import { client, db } from "./index";
 import {
   admin_menu_items,
-  channel_gateways,
   channels,
-  gateways,
   merchant_apps,
   merchant_products,
   merchants,
@@ -60,56 +58,6 @@ const DEMO_PAYOUT_PRODUCT = { code: "999", name: "演示代付" } as const;
 const DEMO_TEST_PRODUCT = { code: "886", name: "演示收银台" } as const;
 const DEMO_CHANNEL = { name: "演示模拟通道", remark: "本地模拟测试通道" } as const;
 const DEMO_TEST_CHANNEL = { name: "演示收银台通道", remark: "测试收银台专用通道" } as const;
-
-type GatewaySeed = {
-  name: string;
-  currency: string;
-  direction: "payin" | "payout";
-  pay_type: string;
-  fee_rate: number;
-  fee_fixed: number;
-  adapter_uri: string;
-  adapter_config: Record<string, unknown>;
-  enabled: boolean;
-};
-
-const DEMO_GATEWAYS = [
-  {
-    name: "演示代收网关 A",
-    currency: "USD",
-    direction: "payin",
-    pay_type: "other",
-    fee_rate: 80,
-    fee_fixed: 0,
-    adapter_uri: "mock",
-    adapter_config: { latencyMs: 20 },
-    enabled: true,
-  },
-  {
-    name: "演示代收网关 B",
-    currency: "USD",
-    direction: "payin",
-    pay_type: "other",
-    fee_rate: 120,
-    fee_fixed: 0,
-    adapter_uri: "mock",
-    adapter_config: { latencyMs: 20 },
-    enabled: true,
-  },
-] as const;
-
-/** 代付网关：模拟银行转账 */
-const DEMO_PAYOUT_GATEWAY: GatewaySeed = {
-  name: "演示代付网关",
-  currency: "USD",
-  direction: "payout",
-  pay_type: "bank",
-  fee_rate: 50,
-  fee_fixed: 0,
-  adapter_uri: "mock",
-  adapter_config: { latencyMs: 20 },
-  enabled: true,
-} as const;
 
 const ADMIN_MENU_SEEDS: Array<
   | { label: string; icon: string; href: string; sort_order: number }
@@ -272,25 +220,15 @@ async function seedDemo() {
   const product = await ensureProduct(DEMO_PRODUCT);
   const payoutProduct = await ensureProduct(DEMO_PAYOUT_PRODUCT);
   const channel = await ensureChannel();
-  const gatewayA = await ensureGateway(DEMO_GATEWAYS[0]);
-  const gatewayB = await ensureGateway(DEMO_GATEWAYS[1]);
-  const payoutGateway = await ensureGateway(DEMO_PAYOUT_GATEWAY);
   const testProduct = await ensureProduct(DEMO_TEST_PRODUCT);
   const testChannel = await ensureChannel(DEMO_TEST_CHANNEL);
-  const testGateway = await ensureGateway({
-    ...DEMO_GATEWAYS[0], name: "演示收银台网关", adapter_config: {},
-  });
 
   await ensureMerchantProduct(merchant.id, product.id, "payin", 100);
   await ensureMerchantProduct(merchant.id, payoutProduct.id, "payout", 150);
   await ensureProductChannel(product.id, channel.id);
   await ensureProductChannel(payoutProduct.id, channel.id);
-  await ensureChannelGateway(channel.id, gatewayA.id, 1, 10);
-  await ensureChannelGateway(channel.id, gatewayB.id, 2, 1);
-  await ensureChannelGateway(channel.id, payoutGateway.id, 1, 1);
   await ensureMerchantProduct(merchant.id, testProduct.id, "payin", 100);
   await ensureProductChannel(testProduct.id, testChannel.id);
-  await ensureChannelGateway(testChannel.id, testGateway.id, 1, 1);
   await ensureUsers(merchant.id);
 
   console.log("seed ok（幂等，可重复执行）");
@@ -301,7 +239,6 @@ async function seedDemo() {
     checkout_product_code: testProduct.code,
     payout_product_code: payoutProduct.code,
     channel: channel.name,
-    gateways: [gatewayA.name, gatewayB.name, payoutGateway.name, testGateway.name],
     settings: DEFAULT_SETTINGS.map((item) => item.key),
     admin_login: `admin@demo.com / ${DEMO_PASSWORD}`,
     operator_login: `operator@demo.com / ${DEMO_PASSWORD}`,
@@ -373,19 +310,6 @@ async function ensureChannel(values: { name: string; remark: string } = DEMO_CHA
   return created!;
 }
 
-/** gateways 没有唯一键，按名称 + 方向去重 */
-async function ensureGateway(values: GatewaySeed) {
-  const [existing] = await db
-    .select()
-    .from(gateways)
-    .where(eq(gateways.name, values.name))
-    .limit(1);
-  if (existing) return existing;
-
-  const [created] = await db.insert(gateways).values({ ...values }).returning();
-  return created!;
-}
-
 async function ensureMerchantProduct(
   merchantId: number,
   productId: number,
@@ -439,26 +363,6 @@ async function ensureProductChannel(productId: number, channelId: number) {
       enabled: true,
     })
     .onConflictDoNothing({ target: [product_channels.product_id, product_channels.channel_id] });
-}
-
-async function ensureChannelGateway(
-  channelId: number,
-  gatewayId: number,
-  priority: number,
-  weight: number,
-) {
-  await db
-    .insert(channel_gateways)
-    .values({
-      channel_id: channelId,
-      gateway_id: gatewayId,
-      min_amount: 0,
-      max_amount: 0,
-      priority,
-      weight,
-      enabled: true,
-    })
-    .onConflictDoNothing({ target: [channel_gateways.channel_id, channel_gateways.gateway_id] });
 }
 
 main()

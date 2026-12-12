@@ -1,8 +1,10 @@
+import { hkdfSync } from "node:crypto";
+
 /**
  * 环境配置：唯一读取 process.env 的地方，业务层只 import env。
  * 变量清单与默认值以根目录 `.env.example` 为准。
  */
-const DEFAULT_SECRET_KEY = 'zKnvmVAvvme6LkslvTeAUXkpeoEpo'
+const DEFAULT_SECRET_KEY = 'eNIvHd+pFtg6CRi+39yJGTN77U3w104fx29PmGkz4JE='
 const TZ = process.env.TZ?.trim() || "Asia/Shanghai"
 const PORT = Number(process.env.PORT ?? 3333)
 const HOST = process.env.HOST ?? "localhost"
@@ -27,8 +29,17 @@ export const env = {
   DATABASE_POOL_MAX,
 } as const;
 
-export function upstreamCredentialKey() {
-  const key = Buffer.from(process.env.UPSTREAM_CREDENTIAL_KEY ?? "", "base64");
-  if (key.length !== 32) throw new Error("缺少授权加密配置");
-  return key;
+let cachedCredentialKey: Buffer | null = null;
+
+/** 由全局 APP_KEY 经 HKDF-SHA256 派生 32 字节 AES-256-GCM 密钥，用于加解密上游账号凭证。 */
+export function upstreamCredentialKey(): Buffer {
+  if (!APP_KEY || (NODE_ENV === "production" && APP_KEY === DEFAULT_SECRET_KEY)) {
+    throw new Error("生产环境必须配置独立的 APP_KEY");
+  }
+  if (!cachedCredentialKey) {
+    cachedCredentialKey = Buffer.from(
+      hkdfSync("sha256", APP_KEY, "", "upstream-credential", 32),
+    );
+  }
+  return cachedCredentialKey;
 }
