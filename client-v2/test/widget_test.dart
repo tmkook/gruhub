@@ -106,11 +106,13 @@ void main() {
         accountId: acc.id,
         amount: 100,
         channel: PayChannel.wechat,
+        result: const WebViewCreateResult(
+          ok: true,
+          tradeNo: 'DY_TEST_1',
+          payUrl: 'https://tp-pay.snssdk.com/cashdesk?id=1',
+        ),
         isTest: true,
-        success: true,
         enableAcceptOnSuccess: true,
-        tradeNo: 'DY_TEST_1',
-        payUrl: 'https://tp-pay.snssdk.com/cashdesk?id=1',
       );
       expect(ctrl.accounts.first.acceptStatus, AcceptStatus.receiving);
       expect(ctrl.accounts.first.accountStatus, AccountHealthStatus.normal);
@@ -121,10 +123,11 @@ void main() {
         accountId: acc.id,
         amount: 100,
         channel: PayChannel.wechat,
-        isTest: false,
-        success: false,
-        errorMessage: '操作频繁',
-        abnormalType: AccountAbnormalType.frequent,
+        result: const WebViewCreateResult(
+          ok: false,
+          reason: '操作频繁',
+          abnormalType: AccountAbnormalType.frequent,
+        ),
         recoverDelaySeconds: 0,
       );
       expect(failed, isNull);
@@ -139,11 +142,12 @@ void main() {
         accountId: acc.id,
         amount: 100,
         channel: PayChannel.wechat,
+        result: const WebViewCreateResult(
+          ok: true,
+          tradeNo: 'DY_RECOVER_1',
+          payUrl: 'https://tp-pay.snssdk.com/cashdesk?id=2',
+        ),
         isTest: true,
-        success: true,
-        enableAcceptOnSuccess: false,
-        tradeNo: 'DY_RECOVER_1',
-        payUrl: 'https://tp-pay.snssdk.com/cashdesk?id=2',
       );
       expect(ctrl.accounts.first.accountStatus, AccountHealthStatus.normal);
       expect(ctrl.accounts.first.acceptStatus, AcceptStatus.paused);
@@ -175,10 +179,11 @@ void main() {
         accountId: accId,
         amount: 600,
         channel: PayChannel.alipay,
-        isTest: false,
-        success: true,
-        tradeNo: 'DY_LIM_1',
-        payUrl: 'https://mclient.alipay.com/pay',
+        result: const WebViewCreateResult(
+          ok: true,
+          tradeNo: 'DY_LIM_1',
+          payUrl: 'https://mclient.alipay.com/pay',
+        ),
       );
       ctrl.markOrderPaid(ord!.id);
       expect(ctrl.accounts.first.todayAmount, 600);
@@ -191,10 +196,11 @@ void main() {
         accountId: accId,
         amount: 400,
         channel: PayChannel.alipay,
-        isTest: false,
-        success: true,
-        tradeNo: 'DY_LIM_2',
-        payUrl: 'https://mclient.alipay.com/pay2',
+        result: const WebViewCreateResult(
+          ok: true,
+          tradeNo: 'DY_LIM_2',
+          payUrl: 'https://mclient.alipay.com/pay2',
+        ),
       );
       ctrl.markOrderPaid(ord2!.id);
       expect(ctrl.accounts.first.isDailyLimitReached, true);
@@ -281,11 +287,13 @@ void main() {
         accountId: acc.id,
         amount: 100,
         channel: PayChannel.wechat,
+        result: const WebViewCreateResult(
+          ok: true,
+          tradeNo: 'POOL_ORD_1',
+          payUrl: 'https://tp-pay.snssdk.com/cashdesk?id=1',
+        ),
         isTest: true,
-        success: true,
         enableAcceptOnSuccess: true,
-        tradeNo: 'POOL_ORD_1',
-        payUrl: 'https://tp-pay.snssdk.com/cashdesk?id=1',
       );
       expect(ctrl.poolAvailableCount, 1);
 
@@ -371,12 +379,14 @@ void main() {
           accountId: accId,
           amount: 2000,
           channel: PayChannel.wechat,
+          result: const WebViewCreateResult(
+            ok: true,
+            tradeNo: 'DY_SYNC_1',
+            payUrl: 'https://wx.tenpay.com/pay/1',
+            schemaUrl: 'weixin://wap/pay?prepayid=1',
+          ),
           isTest: true,
-          success: true,
           enableAcceptOnSuccess: true,
-          tradeNo: 'DY_SYNC_1',
-          payUrl: 'https://wx.tenpay.com/pay/1',
-          schemaUrl: 'weixin://wap/pay?prepayid=1',
         );
         expect(syncedAccounts.isNotEmpty, true);
         expect(syncedOrders.length, 1);

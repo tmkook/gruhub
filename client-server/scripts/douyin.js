@@ -252,13 +252,9 @@
           encodeURIComponent(tradeNo) +
           '&source=3',
       );
+      // 该接口以 order_id 为查询条件，返回体不含 order_id，按状态与金额判定。
       const data = json?.data;
-      return {
-        paid:
-          Number(data?.status) === 1 &&
-          text(data.order_id) === text(tradeNo) &&
-          Number(data.money ?? data.price) === amount,
-      };
+      return { paid: Number(data?.status) === 1 && Number(data?.money) === amount };
     },
   };
 })();

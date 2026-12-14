@@ -87,7 +87,7 @@ export class ClientServerAdapter implements PaymentAdapter {
 
   async parseCallback(raw: string) {
     const result = callback.safeParse(JSON.parse(raw));
-    const secret = env.CALLBACK_SECRET;
+    const secret = env.CLIENT_SERVER_API_KEY;
     if (!result.success || !secret) throw new CallbackVerificationError("无效回调");
     const row = result.data;
     if (

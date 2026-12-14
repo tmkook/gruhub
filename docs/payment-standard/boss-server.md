@@ -14,7 +14,7 @@
 
 登录及个人资料路由由 routes/login.tsx、routes/profile.tsx 共享，管理端校验员工角色，商户端校验商户绑定与启用状态。modules/gateway 负责网关配置校验与管理，modules/routing 只做路由与适配器调用。test/integration.ts 在独立空测试库验证跨服务调用，生产进程不引入 client-server 源码。
 
-建单参数校验失败或核销服务明确返回 accepted=false 时可切换网关。其他异常按结果未知处理。生产环境分别配置 APP_KEY、ADMIN_API_KEY、GATEWAY_API_KEY、CALLBACK_SECRET。商户通知按订单所属商户和应用查找密钥，禁止跨应用回退。
+建单参数校验失败或核销服务明确返回 accepted=false 时可切换网关。其他异常按结果未知处理。生产环境配置 APP_KEY 与 CLIENT_SERVER_API_KEY（与客户端服务的 API_KEY 一致）。商户通知按订单所属商户和应用查找密钥，禁止跨应用回退。
 
 后台登录和账号维护通过服务端 Better Auth API 完成。不开放直接注册入口。系统初始化使用 seed:system，本地演示使用 seed:demo。商户通知只接受 HTTP(S) 地址，不跟随重定向。
 

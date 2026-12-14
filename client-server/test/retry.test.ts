@@ -12,9 +12,8 @@ test('回调任务鉴权、并发去重、自动次数上限和人工重推', as
       return new Response('', { status: calls <= 5 ? 503 : 200 });
     },
   });
-  const apiKey = crypto.randomUUID(),
-    gatewayKey = crypto.randomUUID();
-  const { db, server } = startServer({ dbPath: ':memory:', port: 0, apiKey, gatewayKey });
+  const apiKey = crypto.randomUUID();
+  const { db, server } = startServer({ dbPath: ':memory:', port: 0, apiKey });
   try {
     const owner = { deviceId: 'd', userId: 1, accountKey: 'a', productName: 'douyin' };
     db.upsertDevice({ ...owner, name: 'd' });
@@ -35,7 +34,7 @@ test('回调任务鉴权、并发去重、自动次数上限和人工重推', as
         method: 'POST',
         headers: { authorization: 'Bearer ' + key },
       });
-    expect((await post('notify/retry', gatewayKey)).status).toBe(401);
+    expect((await post('notify/retry', crypto.randomUUID())).status).toBe(401);
     await Promise.all([post(), post()]);
     expect(calls).toBe(1);
     for (let i = 0; i < 6; i++) await post();

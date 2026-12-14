@@ -87,6 +87,71 @@ class SettingsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _showUpdateDialog(BuildContext context) async {
+    final url = controller.updateUrl;
+    final notes = controller.updateNotes;
+    final copy = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          controller.hasNewVersion
+              ? '发现新版本 v${controller.latestVersion}'
+              : '更新说明',
+        ),
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '当前版本 v${LocalClientController.appVersion}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: GruPayColors.muted,
+                  ),
+                ),
+                if (notes.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    notes,
+                    style: const TextStyle(fontSize: 13, height: 1.5),
+                  ),
+                ],
+                if (url.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    url,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: GruPayColors.primary,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('关闭'),
+          ),
+          if (url.isNotEmpty)
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('复制下载链接'),
+            ),
+        ],
+      ),
+    );
+    if (copy == true) {
+      await Clipboard.setData(ClipboardData(text: url));
+      controller.emitNotice('下载链接已复制', tone: BadgeTone.info);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cfg = controller.config;
@@ -95,13 +160,75 @@ class SettingsPage extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         _SettingsGroup(
-          title: '设备信息',
+          title: '接单',
           children: [
-            const _InfoTile(
-              icon: Icons.info_outline,
-              label: '当前版本',
-              value: 'v1.0.0',
+            SwitchListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 2,
+              ),
+              secondary: const Icon(
+                Icons.power_settings_new,
+                size: 20,
+                color: GruPayColors.muted,
+              ),
+              title: const Text(
+                '全局接单',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+              ),
+              subtitle: Text(
+                controller.versionBlocked
+                    ? '版本过低，请升级到 v${controller.minVersion}'
+                    : (controller.deviceReady ? '接单中' : '未开启'),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: controller.versionBlocked
+                      ? GruPayColors.danger
+                      : (controller.deviceReady
+                            ? GruPayColors.success
+                            : GruPayColors.muted),
+                ),
+              ),
+              value: controller.deviceReady,
+              onChanged: controller.accounts.isEmpty || controller.versionBlocked
+                  ? null
+                  : controller.setDeviceReady,
             ),
+          ],
+        ),
+        _SettingsGroup(
+          title: '账号',
+          children: [
+            _InfoTile(
+              icon: Icons.person_outline,
+              label: '登录账号',
+              value: controller.loginUsername.isNotEmpty
+                  ? controller.loginUsername
+                  : '未登录',
+            ),
+            _InfoTile(
+              icon: Icons.extension_outlined,
+              label: '关联产品',
+              value: controller.productName.isNotEmpty
+                  ? controller.productName
+                  : '未关联',
+            ),
+            _InfoTile(
+              icon: Icons.lock_outline,
+              label: '修改密码',
+              value: '其他设备将退出登录',
+              onTap: () => showDialog<void>(
+                context: context,
+                barrierDismissible: false,
+                builder: (_) => _PasswordDialog(controller),
+              ),
+            ),
+          ],
+        ),
+        _SettingsGroup(
+          title: '设备',
+          children: [
             _InfoTile(
               icon: Icons.badge_outlined,
               label: '设备名称',
@@ -127,66 +254,39 @@ class SettingsPage extends StatelessWidget {
                       controller.emitNotice('已复制设备ID', tone: BadgeTone.info);
                     },
             ),
-          ],
-        ),
-        _SettingsGroup(
-          title: '服务信息',
-          children: [
             _InfoTile(
-              icon: Icons.lock_outline,
-              label: '修改密码',
-              value: '其他设备将退出登录',
-              onTap: () => showDialog<void>(
-                context: context,
-                barrierDismissible: false,
-                builder: (_) => _PasswordDialog(controller),
-              ),
-            ),
-            _InfoTile(
-              icon: Icons.person_outline,
-              label: '登录账号',
-              value: controller.loginUsername.isNotEmpty
-                  ? controller.loginUsername
-                  : '未登录',
-            ),
-            _InfoTile(
-              icon: Icons.extension_outlined,
-              label: '关联产品',
-              value: controller.productName.isNotEmpty
-                  ? controller.productName
-                  : '未关联',
-            ),
-            SwitchListTile(
-              dense: true,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 2,
-              ),
-              secondary: const Icon(
-                Icons.power_settings_new,
-                size: 20,
-                color: GruPayColors.muted,
-              ),
-              title: const Text(
-                '接单状态',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-              ),
-              subtitle: Text(
-                controller.deviceReady ? '接单中' : '已暂停',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: controller.deviceReady
-                      ? GruPayColors.success
-                      : GruPayColors.muted,
+              icon: Icons.devices_other_outlined,
+              label: '模拟设备管理',
+              value: '${controller.devices.length} 个设备',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => DeviceProfilesPage(controller: controller),
                 ),
               ),
-              value: controller.deviceReady,
-              onChanged: controller.setDeviceReady,
             ),
+            if (KeepAliveService.instance.isDesktop)
+              SwitchListTile(
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 2,
+                ),
+                secondary: const Icon(
+                  Icons.rocket_launch_outlined,
+                  size: 20,
+                  color: GruPayColors.muted,
+                ),
+                title: const Text(
+                  '开机自启',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                ),
+                value: controller.autostartEnabled,
+                onChanged: controller.setAutostart,
+              ),
           ],
         ),
         _SettingsGroup(
-          title: '冷却设置',
+          title: '调度与限额',
           children: [
             _InfoTile(
               icon: Icons.timer_outlined,
@@ -236,71 +336,6 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
             ),
-          ],
-        ),
-        _SettingsGroup(
-          title: '本地设置',
-          children: [
-            _InfoTile(
-              icon: Icons.devices_other_outlined,
-              label: '模拟设备管理',
-              value: '${controller.devices.length} 个设备',
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => DeviceProfilesPage(controller: controller),
-                ),
-              ),
-            ),
-            _InfoTile(
-              icon: Icons.public,
-              label: '充值页面地址',
-              value: cfg.defaultPayUrl,
-              onTap: () => _editText(
-                context: context,
-                title: '充值页面地址',
-                current: cfg.defaultPayUrl,
-                hint: 'https://www.douyin.com/pay',
-                onSaved: (v) =>
-                    controller.updateConfig(cfg.copyWith(defaultPayUrl: v)),
-              ),
-            ),
-            _InfoTile(
-              icon: Icons.login_outlined,
-              label: '登录页面地址',
-              value: cfg.defaultLoginUrl,
-              onTap: () => _editText(
-                context: context,
-                title: '登录页面地址',
-                current: cfg.defaultLoginUrl,
-                hint: 'https://www.douyin.com/',
-                onSaved: (v) =>
-                    controller.updateConfig(cfg.copyWith(defaultLoginUrl: v)),
-              ),
-            ),
-            if (KeepAliveService.instance.isDesktop)
-              SwitchListTile(
-                dense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 2,
-                ),
-                secondary: const Icon(
-                  Icons.rocket_launch_outlined,
-                  size: 20,
-                  color: GruPayColors.muted,
-                ),
-                title: const Text(
-                  '开机自启',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-                ),
-                value: controller.autostartEnabled,
-                onChanged: controller.setAutostart,
-              ),
-          ],
-        ),
-        _SettingsGroup(
-          title: '限额设置',
-          children: [
             _InfoTile(
               icon: Icons.today_outlined,
               label: '默认日限额',
@@ -336,6 +371,59 @@ class SettingsPage extends StatelessWidget {
                   cfg.copyWith(defaultTotalLimit: v * 100),
                 ),
               ),
+            ),
+          ],
+        ),
+        _SettingsGroup(
+          title: '浏览器',
+          children: [
+            _InfoTile(
+              icon: Icons.public,
+              label: '充值页面地址',
+              value: cfg.defaultPayUrl,
+              onTap: () => _editText(
+                context: context,
+                title: '充值页面地址',
+                current: cfg.defaultPayUrl,
+                hint: 'https://www.douyin.com/pay',
+                onSaved: (v) =>
+                    controller.updateConfig(cfg.copyWith(defaultPayUrl: v)),
+              ),
+            ),
+            _InfoTile(
+              icon: Icons.login_outlined,
+              label: '登录页面地址',
+              value: cfg.defaultLoginUrl,
+              onTap: () => _editText(
+                context: context,
+                title: '登录页面地址',
+                current: cfg.defaultLoginUrl,
+                hint: 'https://www.douyin.com/',
+                onSaved: (v) =>
+                    controller.updateConfig(cfg.copyWith(defaultLoginUrl: v)),
+              ),
+            ),
+          ],
+        ),
+        _SettingsGroup(
+          title: '版本与更新',
+          children: [
+            _InfoTile(
+              icon: Icons.info_outline,
+              label: '当前版本',
+              value: 'v${LocalClientController.appVersion}',
+            ),
+            _InfoTile(
+              icon: Icons.system_update_alt,
+              label: '更新说明',
+              value: controller.hasNewVersion
+                  ? '发现 v${controller.latestVersion}'
+                  : (controller.updateNotes.isNotEmpty ? '查看' : '已是最新'),
+              onTap:
+                  controller.updateNotes.isNotEmpty ||
+                      controller.updateUrl.isNotEmpty
+                  ? () => _showUpdateDialog(context)
+                  : null,
             ),
           ],
         ),

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { env } from "#env";
 import { clientServer, segment } from "../../clients/client-server";
 
-const admin = clientServer(env.ADMIN_API_KEY);
+const admin = clientServer(env.CLIENT_SERVER_API_KEY);
 export const resources = {
   ledger: { title: "核销流水", key: "id", search: "keyword", filters: ["kind"] },
   user: { title: "核销用户", key: "id", search: "keyword", filters: ["status", "product_name"] },

@@ -8,11 +8,9 @@ Bun + Hono + Drizzle + PostgreSQL。服务只提供 HTTP。业务边界见[支�
 
 | boss-server | client-server | 用途 |
 | --- | --- | --- |
-| ADMIN_API_KEY | API_KEY | 核销管理 |
-| GATEWAY_API_KEY | GATEWAY_API_KEY | 建单和查单 |
-| CALLBACK_SECRET | CALLBACK_SECRET | 支付回调签名 |
+| CLIENT_SERVER_API_KEY | API_KEY | 核销管理、建单查单、支付回调签名 |
 
-分别生成三个独立密钥，另设至少 32 字符的 APP_KEY。开发时留空 APP_KEY 会在重启后使会话失效。生产设置 NODE_ENV=production，并对商户通知配置出口访问限制。
+生成一把 CLIENT_SERVER_API_KEY，另设至少 32 字符的 APP_KEY。开发时留空 APP_KEY 会在重启后使会话失效。生产设置 NODE_ENV=production，并对商户通知配置出口访问限制。
 
 1. 执行 `bun run db:migrate`。
 2. 设置 SEED_ADMIN_EMAIL 和 SEED_ADMIN_PASSWORD，执行 `bun run seed:system` 后移除初始化凭证。仅本地演示可用 `bun run seed:demo`。

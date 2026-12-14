@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../models/client_models.dart';
 import '../services/local_client_controller.dart';
@@ -132,6 +133,83 @@ class HomePage extends StatelessWidget {
     }
   }
 
+  Future<void> _showUpdateDialog(BuildContext context) async {
+    final url = controller.updateUrl;
+    final notes = controller.updateNotes;
+    final copy = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('发现新版本 v${controller.latestVersion}'),
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '当前版本 v${LocalClientController.appVersion}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: GruPayColors.muted,
+                  ),
+                ),
+                if (notes.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    '更新说明',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  SelectableText(
+                    notes,
+                    style: const TextStyle(fontSize: 13, height: 1.5),
+                  ),
+                ],
+                if (url.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    '下载地址',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  SelectableText(
+                    url,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: GruPayColors.primary,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('稍后'),
+          ),
+          if (url.isNotEmpty)
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('复制下载链接'),
+            ),
+        ],
+      ),
+    );
+    if (copy == true) {
+      await Clipboard.setData(ClipboardData(text: url));
+      controller.emitNotice('下载链接已复制', tone: BadgeTone.info);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final accounts = controller.accounts;
@@ -142,6 +220,76 @@ class HomePage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: 20),
       children: [
+        // 新版本提示（服务端 WS 下发或手动检查后展示）
+        if (controller.hasNewVersion) ...[
+          InkWell(
+            onTap: () => _showUpdateDialog(context),
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: GruPayColors.primarySoft,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: GruPayColors.primary.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.system_update_alt,
+                    size: 16,
+                    color: GruPayColors.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '发现新版本 v${controller.latestVersion}，点击查看更新说明',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: GruPayColors.primary,
+                      ),
+                    ),
+                  ),
+                  const Icon(
+                    Icons.chevron_right,
+                    size: 16,
+                    color: GruPayColors.primary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        // 全局接单未开启提示（紧贴顶栏开关下方）
+        if (!controller.deviceReady) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: GruPayColors.warnSoft,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: GruPayColors.warn.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.info_outline, size: 16, color: GruPayColors.warn),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    controller.versionBlocked
+                        ? '当前版本 v${LocalClientController.appVersion} 低于最低支持版本 v${controller.minVersion}，请更新后再开启接单。'
+                        : '当前全局接单状态未开启，请准备好后在设置中开启。',
+                    style: TextStyle(fontSize: 12.5, color: GruPayColors.warn),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         // 可用余额 / 今日支付 / 昨日支付 一行三列
         Row(
           children: [
@@ -431,12 +579,21 @@ class _AccountCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isAbnormal = account.accountStatus == AccountHealthStatus.abnormal;
+    final isReceiving = account.acceptStatus == AcceptStatus.receiving;
+    final healthBadge = account.accountStatus == AccountHealthStatus.normal
+        ? '正常'
+        : switch (account.abnormalType) {
+            AccountAbnormalType.frequent => '异常(操作频繁)',
+            AccountAbnormalType.risk => '异常(违规操作)',
+            AccountAbnormalType.authExpired => '异常(登录失效)',
+            AccountAbnormalType.needsVerify => '异常(需验证)',
+            AccountAbnormalType.none => '异常',
+          };
     final stateSub = account.displayStatusSubtitle(
       now,
       config.minCooldownSeconds,
     );
-    final isAbnormal = account.accountStatus == AccountHealthStatus.abnormal;
-    final isReceiving = account.acceptStatus == AcceptStatus.receiving;
 
     final uidText = account.externalId.isEmpty ? '未识别 UID' : account.externalId;
     final avatarChar = account.nickname.trim().isNotEmpty
@@ -444,9 +601,6 @@ class _AccountCard extends StatelessWidget {
         : '账';
     final dailyLimitText = account.dailyLimit > 0
         ? '${formatAmount(account.todayAmount)}/${formatAmount(account.dailyLimit)}'
-        : '不限';
-    final totalLimitText = account.totalLimit > 0
-        ? '${formatAmount(account.totalAmount)}/${formatAmount(account.totalLimit)}'
         : '不限';
 
     return Material(
@@ -518,13 +672,18 @@ class _AccountCard extends StatelessWidget {
                             children: [
                               Flexible(
                                 child: Text(
-                                  account.rechargeTarget.isEmpty
-                                      ? 'UID: $uidText'
-                                      : 'UID: $uidText · 帮充: ${account.rechargeTarget}',
-                                  style: const TextStyle(
+                                  'ID: $uidText  权重: ${account.weight}  限额: $dailyLimitText',
+                                  style: TextStyle(
                                     fontSize: 12,
-                                    color: GruPayColors.primary,
+                                    color:
+                                        (account.isDailyLimitReached ||
+                                            account.isTotalLimitReached)
+                                        ? GruPayColors.danger
+                                        : GruPayColors.primary,
                                     fontWeight: FontWeight.w500,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -537,24 +696,6 @@ class _AccountCard extends StatelessWidget {
                               ),
                             ],
                           ),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      InkWell(
-                        onTap: onEditSettings,
-                        borderRadius: BorderRadius.circular(6),
-                        child: Text(
-                          '权重: ${account.weight} · 日限: $dailyLimitText · 总限: $totalLimitText',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color:
-                                (account.isDailyLimitReached ||
-                                    account.isTotalLimitReached)
-                                ? GruPayColors.danger
-                                : GruPayColors.muted,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],
@@ -570,11 +711,13 @@ class _AccountCard extends StatelessWidget {
                       alignment: WrapAlignment.end,
                       children: [
                         PillBadge(
-                          text: account.acceptStatus.label,
-                          tone: account.acceptStatus.tone,
+                          text: isReceiving ? '启用' : '暂停',
+                          tone: isReceiving
+                              ? BadgeTone.success
+                              : BadgeTone.neutral,
                         ),
                         PillBadge(
-                          text: account.accountStatus.label,
+                          text: healthBadge,
                           tone: account.accountStatus.tone,
                         ),
                       ],
@@ -649,12 +792,12 @@ class _AccountCard extends StatelessWidget {
                 OutlinedButton(
                   onPressed: onOpenBrowser,
                   style: _smallBtnStyle,
-                  child: const Text('打开浏览器'),
+                  child: const Text('打开'),
                 ),
                 OutlinedButton(
                   onPressed: onToggleAccept,
                   style: _smallBtnStyle,
-                  child: Text(isReceiving ? '暂停接单' : '开启接单'),
+                  child: Text(isReceiving ? '暂停' : '启用'),
                 ),
                 OutlinedButton(
                   onPressed: isTesting ? null : onTestRecover,
@@ -666,7 +809,7 @@ class _AccountCard extends StatelessWidget {
                       BorderSide(color: GruPayColors.primary),
                     ),
                   ),
-                  child: Text(isTesting ? '测试中…' : '测试恢复'),
+                  child: Text(isTesting ? '恢复中…' : '恢复'),
                 ),
                 OutlinedButton(
                   onPressed: onDelete,
@@ -681,7 +824,7 @@ class _AccountCard extends StatelessWidget {
                       BorderSide(color: GruPayColors.dangerBorder),
                     ),
                   ),
-                  child: const Text('移除账号'),
+                  child: const Text('删除'),
                 ),
               ],
             ),

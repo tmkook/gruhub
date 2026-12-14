@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:web_socket_channel/io.dart';
@@ -19,6 +20,7 @@ class WsClientService {
   StreamSubscription<dynamic>? _sub;
   Timer? _heartbeatTimer;
   Timer? _reconnectTimer;
+  final Random _random = Random();
 
   String _wsUrl = '';
   String _token = '';
@@ -245,7 +247,7 @@ class WsClientService {
 
       _send('client.hello', {
         'device_model': controller.deviceModel,
-        'app_version': '1.0.0',
+        'app_version': LocalClientController.appVersion,
         'capacity': _capacityPayload(),
       });
 
@@ -301,12 +303,18 @@ class WsClientService {
   void _onDisconnected() {
     _closeSocket();
     controller.setConnectionState(online: false, pingMs: 0);
-    if (_manualClosed || !controller.loggedIn) return;
+    if (_manualClosed || !controller.loggedIn) {
+      controller.setReconnecting(false);
+      return;
+    }
 
+    controller.setReconnecting(true);
     _reconnectAttempt++;
-    final delaySec = (1 << _reconnectAttempt.clamp(0, 5)).clamp(2, 30);
+    final baseMs = (1 << _reconnectAttempt.clamp(0, 5)).clamp(2, 30) * 1000;
+    // 叠加 0~50% 随机抖动，避免服务端重启后所有在线设备同一时刻集中重连。
+    final delayMs = baseMs + _random.nextInt(baseMs ~/ 2 + 1);
     _reconnectTimer?.cancel();
-    _reconnectTimer = Timer(Duration(seconds: delaySec), () {
+    _reconnectTimer = Timer(Duration(milliseconds: delayMs), () {
       unawaited(connect());
     });
   }
@@ -333,7 +341,12 @@ class WsClientService {
       'data': data,
     };
     final encoded = jsonEncode(envelope);
-    _channel?.sink.add(encoded);
+    try {
+      _channel?.sink.add(encoded);
+    } catch (_) {
+      // 连接已断开时忽略，交给 onDone/onError 的重连流程处理。
+      return msgId;
+    }
     if (type != 'client.heartbeat') {
       controller.logWsMessage(
         direction: 'OUT',
@@ -346,6 +359,19 @@ class WsClientService {
   }
 
   void _onRawMessage(dynamic raw) {
+    try {
+      _handleRawMessage(raw);
+    } catch (e) {
+      controller.logWsMessage(
+        direction: 'IN',
+        type: 'ws.parse_error',
+        message: '消息处理异常：$e',
+        level: LogLevel.warn,
+      );
+    }
+  }
+
+  void _handleRawMessage(dynamic raw) {
     final text = raw is String ? raw : utf8.decode(raw as List<int>);
     Map<String, dynamic> msg;
     try {
@@ -389,9 +415,12 @@ class WsClientService {
           final accounts = <LocalAccount>[];
           if (rawAccounts is List) {
             for (final item in rawAccounts) {
-              if (item is Map<String, dynamic>) {
+              if (item is! Map<String, dynamic>) continue;
+              try {
                 final acc = LocalAccount.fromSyncMap(item);
                 if (acc.id.isNotEmpty) accounts.add(acc);
+              } catch (_) {
+                // 单条账号异常不影响其余账号回填。
               }
             }
           }
@@ -399,8 +428,8 @@ class WsClientService {
           if (rawOrders is List) {
             for (final item in rawOrders) {
               if (item is Map<String, dynamic>) {
-                final ord = LocalOrderRecord.fromSyncMap(item);
-                if (ord.id.isNotEmpty) orders.add(ord);
+                final ord = LocalOrderRecord.tryFromSyncMap(item);
+                if (ord != null && ord.id.isNotEmpty) orders.add(ord);
               }
             }
           }
@@ -425,6 +454,9 @@ class WsClientService {
           ready: data['ready'] as bool?,
         );
         break;
+      case 'app.update':
+        controller.applyAppUpdate(data);
+        break;
       case 'account.saved':
         controller.confirmAccount(data['account_key']?.toString() ?? '');
         break;
@@ -438,7 +470,10 @@ class WsClientService {
         controller.removeRemoteOrder(data['order_key']?.toString() ?? '');
         break;
       case 'order.sync':
-        controller.applyRemoteOrder(LocalOrderRecord.fromSyncMap(data));
+        final remote = LocalOrderRecord.tryFromSyncMap(data);
+        if (remote != null && remote.id.isNotEmpty) {
+          controller.applyRemoteOrder(remote);
+        }
         break;
       case 'account.test.req':
       case 'order.query.req':
@@ -478,6 +513,8 @@ class WsClientService {
 
       case 'order.paid.ack':
         final orderNo = data['order_no']?.toString() ?? '';
+        // 空单号会误匹配到尚未绑定单号的测试单/池单。
+        if (orderNo.isEmpty) break;
         final ok = data['ok'] == true;
         final match = controller.orders.where((o) => o.orderNo == orderNo);
         if (match.isNotEmpty) {
@@ -511,7 +548,7 @@ class WsClientService {
         final order =
             controller.orders.where((o) => o.id == key).firstOrNull ??
             (snapshot is Map<String, dynamic>
-                ? LocalOrderRecord.fromSyncMap(snapshot)
+                ? LocalOrderRecord.tryFromSyncMap(snapshot)
                 : null);
         final query = controller.onQueryOrder;
         if (order == null ||
@@ -520,8 +557,13 @@ class WsClientService {
             order.tradeNo.isEmpty) {
           throw StateError('缺少订单、交易号或查单执行器');
         }
-        ack['paid'] =
+        final paid =
             order.status == OrderRecordStatus.paid || await query(order);
+        if (paid && order.status != OrderRecordStatus.paid) {
+          // 服务端发起的查单同样回写本地，避免下一轮 20 秒轮询重复建连查单。
+          controller.markOrderPaid(order.id);
+        }
+        ack['paid'] = paid;
         ack['ok'] = true;
       }
     } catch (_) {

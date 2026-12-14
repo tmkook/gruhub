@@ -371,7 +371,8 @@ class _OrdersPageState extends State<OrdersPage> {
               order: order,
               now: now,
               onDetail: () => _showOrderDetailDialog(order),
-              onQuery: order.status == OrderRecordStatus.pending
+              onQuery: order.status != OrderRecordStatus.paid &&
+                      order.tradeNo.trim().isNotEmpty
                   ? () => widget.controller.queryOrderStatus(order.id)
                   : null,
               onNotify:
@@ -406,6 +407,7 @@ class _OrderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final inPool = order.isPoolAvailable(now);
     final remSec = order.remainingExpirySeconds(now);
+    final isPaid = order.status == OrderRecordStatus.paid;
     final badgeText = inPool
         ? '码池可用'
         : (order.status == OrderRecordStatus.pending && order.orderNo.isNotEmpty
@@ -413,7 +415,7 @@ class _OrderCard extends StatelessWidget {
               : order.status.label);
     final badgeTone = inPool ? BadgeTone.info : order.status.tone;
     final accountText = order.accountUid.isNotEmpty
-        ? '${order.accountNickname} (${order.accountUid})'
+        ? '${order.accountNickname}(${order.accountUid})'
         : order.accountNickname;
 
     return Container(
@@ -426,91 +428,95 @@ class _OrderCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // 第一行：昵称(ID) + 渠道 + 状态 + 通知状态 ｜ 右侧金额
           Row(
             children: [
               Expanded(
                 child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
+                  spacing: 6,
+                  runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text(
-                      '¥${formatAmount(order.amount)}',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 170),
+                      child: Text(
+                        accountText,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                    PillBadge(text: badgeText, tone: badgeTone),
                     PillBadge(
                       text: order.channel.label,
                       tone: BadgeTone.neutral,
                       showDot: false,
                     ),
+                    PillBadge(text: badgeText, tone: badgeTone),
+                    if (isPaid)
+                      PillBadge(
+                        text:
+                            '${order.notifyStatus.label}(${order.notifyCount})',
+                        tone: order.notifyStatus.tone,
+                      ),
                     if (order.isTest)
                       const PillBadge(
                         text: '测试入池',
                         tone: BadgeTone.info,
                         showDot: false,
                       ),
+                    if (!isPaid &&
+                        order.status == OrderRecordStatus.pending &&
+                        remSec > 0)
+                      Text(
+                        '剩 ${remSec ~/ 60}m${remSec % 60}s',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: GruPayColors.warn,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
-                order.status == OrderRecordStatus.pending && remSec > 0
-                    ? '剩 ${remSec ~/ 60}m${remSec % 60}s'
-                    : formatClock(order.createdAt),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: order.status == OrderRecordStatus.pending && remSec > 0
-                      ? GruPayColors.warn
-                      : GruPayColors.muted,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                '¥${formatAmount(order.amount)}',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            '账号：$accountText',
-            style: const TextStyle(fontSize: 12.5, color: GruPayColors.text),
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 3),
-          Text(
-            '订单号：${order.orderNo.isNotEmpty ? order.orderNo : "未分配"}',
-            style: const TextStyle(
-              fontSize: 12,
-              color: GruPayColors.muted,
-              fontFamily: 'monospace',
-            ),
-            overflow: TextOverflow.ellipsis,
-          ),
-          if (order.status == OrderRecordStatus.paid) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                const Text(
-                  '服务端通知：',
-                  style: TextStyle(fontSize: 12, color: GruPayColors.muted),
-                ),
-                PillBadge(
-                  text: order.notifyStatus.label,
-                  tone: order.notifyStatus.tone,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '通知次数 ${order.notifyCount}',
+          const SizedBox(height: 6),
+          // 第二行：订单号 ｜ 右侧时间
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '订单号：${order.orderNo.isNotEmpty ? order.orderNo : "未分配"}',
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 12,
                     color: GruPayColors.muted,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                    fontFamily: 'monospace',
                   ),
                 ),
-              ],
-            ),
-          ],
+              ),
+              const SizedBox(width: 8),
+              Text(
+                formatDateTimeShort(order.createdAt),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: GruPayColors.muted,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
           const Divider(height: 20, color: GruPayColors.border),
           Wrap(
             spacing: 8,

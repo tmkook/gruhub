@@ -1,4 +1,4 @@
-import { resolveProduct } from './products';
+import { resolveProduct } from './config';
 import { Hono } from 'hono';
 import { decryptUserToken, encryptUserToken, verifyPassword } from './crypto';
 import { isPtCode, paymentChannels, type ClientServerDb, type UserRow } from './db';
@@ -22,7 +22,6 @@ export function createApp(opts: {
   db: ClientServerDb;
   hub: WsHub;
   apiKey: string;
-  gatewayKey?: string;
 }): Hono {
   const { db, hub, apiKey } = opts;
   const app = new Hono();
@@ -170,15 +169,6 @@ export function createApp(opts: {
 
   // 以下 /api/* 管理与业务接口统一 API_KEY 鉴权
   app.use('/api/*', async (c, next) => {
-    const path = new URL(c.req.url).pathname;
-    const gateway = opts.gatewayKey && extractBearer(c.req.header('authorization')) === opts.gatewayKey;
-    if (
-      gateway &&
-      ((c.req.method === 'POST' &&
-        (path === '/api/order' || /^\/api\/order\/[^/]+\/query$/.test(path))) ||
-        (c.req.method === 'GET' && /^\/api\/order\/[^/]+$/.test(path)))
-    )
-      return next();
     if (!requireApiKey(c.req.header('authorization'))) {
       return c.json(fail('Unauthorized', 401), 401);
     }

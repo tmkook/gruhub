@@ -17,11 +17,9 @@ assert.equal(
   )[0]?.existing,
   undefined,
 );
-const apiKey = crypto.randomUUID(),
-  gatewayKey = crypto.randomUUID(),
-  callbackSecret = crypto.randomUUID();
+const apiKey = crypto.randomUUID();
 process.env.DEFAULT_USER_PASSWORD = crypto.randomUUID();
-const upstream = startServer({ port: 0, dbPath: ":memory:", apiKey, gatewayKey, callbackSecret });
+const upstream = startServer({ port: 0, dbPath: ":memory:", apiKey });
 const base = "http://127.0.0.1:" + upstream.server.port;
 const flutterNotifications: string[] = [];
 let received = 0;
@@ -65,9 +63,7 @@ Object.assign(process.env, {
   APP_URL: origin,
   APP_KEY: crypto.randomUUID(),
   DATABASE_URL: url.href,
-  ADMIN_API_KEY: apiKey,
-  GATEWAY_API_KEY: gatewayKey,
-  CALLBACK_SECRET: callbackSecret,
+  CLIENT_SERVER_API_KEY: apiKey,
   CLIENT_SERVER_URL: base,
 });
 try {
@@ -104,10 +100,9 @@ try {
   await sql`with gw as (insert into gateways(name,currency,pay_type,adapter_uri,adapter_config)
     values ('local','CNY','wechat','client-server','{"product_name":"douyin"}') returning id)
     insert into sub_channel_gateways(sub_channel_id,gateway_id) select 1,id from gw`;
-  const gatewayHeaders = { authorization: "Bearer " + gatewayKey };
-  assert.equal((await fetch(base + "/api/user", { headers: gatewayHeaders })).status, 401);
+  const apiHeaders = { authorization: "Bearer " + apiKey };
   assert.equal(
-    (await fetch(base + "/api/order/missing/mark-paid", { method: "POST", headers: gatewayHeaders }))
+    (await fetch(base + "/api/order/missing/mark-paid", { method: "POST", headers: { authorization: "Bearer wrong" } }))
       .status,
     401,
   );
@@ -285,7 +280,7 @@ try {
     status: "paid",
     amount: 1000,
     ptcode: "wechat",
-    sign: hmacSha256Hex(callbackSecret, order.order_no + ":" + order.trade_no),
+    sign: hmacSha256Hex(apiKey, order.order_no + ":" + order.trade_no),
   };
   const callback = (payload: object) =>
     fetch(origin + "/api/callback", { method: "POST", body: JSON.stringify(payload) });
@@ -323,7 +318,7 @@ try {
   for (let i = 0; i < 100 && creates < 3; i++) await Bun.sleep(5);
   const blocked = await fetch(base + "/api/order", {
     method: "POST",
-    headers: gatewayHeaders,
+    headers: apiHeaders,
     body: JSON.stringify({ order_no: "EXCESS", amount: 1 }),
   });
   assert.equal(blocked.status, 502);

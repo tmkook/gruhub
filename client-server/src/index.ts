@@ -2,14 +2,13 @@ import { join } from 'node:path';
 import { createApp } from './app';
 import { decryptUserToken } from './crypto';
 import { ClientServerDb } from './db';
+import { appUpdateInfo } from './config';
 import { type WsClientData, WsHub } from './ws-hub';
 
 export function startServer(options?: {
   port?: number;
   dbPath?: string;
   apiKey?: string;
-  gatewayKey?: string;
-  callbackSecret?: string;
 }) {
   const port = options?.port ?? Number(process.env.PORT ?? 8787);
   const dbPath =
@@ -17,17 +16,11 @@ export function startServer(options?: {
     process.env.DB_PATH ??
     join(process.cwd(), 'data', 'client-server.db');
   const apiKey = options?.apiKey ?? process.env.API_KEY ?? 'dev-api-key';
-
-  const gatewayKey = options?.gatewayKey ?? process.env.GATEWAY_API_KEY;
-  const callbackSecret = options?.callbackSecret ?? process.env.CALLBACK_SECRET ?? apiKey;
-  if (!apiKey || !callbackSecret || (gatewayKey && [apiKey,callbackSecret].includes(gatewayKey))) {
-    throw new Error('请独立配置网关凭证');
-  }
+  if (!apiKey) throw new Error('请配置 API_KEY');
   const db = new ClientServerDb(dbPath);
   db.markAllDevicesOffline();
-  const hub = new WsHub(db, callbackSecret);
-  const app = createApp({ db, hub, apiKey, gatewayKey });
-
+  const hub = new WsHub(db, apiKey, appUpdateInfo);
+  const app = createApp({ db, hub, apiKey });
   const server = Bun.serve<WsClientData>({
     port,
     hostname: port === 0 ? "127.0.0.1" : undefined,

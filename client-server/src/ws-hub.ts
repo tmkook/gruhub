@@ -2,6 +2,7 @@ import type { ServerWebSocket } from 'bun';
 import { randomUUID } from 'node:crypto';
 import { signOrder, verifyOrderSign } from './crypto';
 import { isPtCode, type ClientServerDb, type OrderRow, type PtCode } from './db';
+import type { AppUpdateInfo } from './config';
 
 export interface WsClientData {
   userId: number;
@@ -51,6 +52,7 @@ export class WsHub {
   constructor(
     private readonly db: ClientServerDb,
     private readonly callbackSecret: string,
+    private readonly appUpdate: AppUpdateInfo | null = null,
   ) {}
 
   get onlineCount(): number {
@@ -168,6 +170,10 @@ export class WsHub {
           accounts_total: total,
           orders: orders.map(clientOrder),
         });
+        // 连接建立后主动下发最新版本，客户端自行比较版本号决定是否提示更新。
+        if (this.appUpdate) {
+          this.sendRaw(ws, 'app.update', { ...this.appUpdate });
+        }
         break;
       }
 
@@ -347,6 +353,9 @@ export class WsHub {
         });
         if (updated && updated.notify_url) {
           void this.notifyUpstream(updated);
+        } else if (owned && existing.notify_url && existing.notify_status !== 'success') {
+          // 订单已确认支付但上游未通知成功：客户端重试通知时直接重推回调。
+          void this.notifyUpstream(existing);
         }
         break;
       }

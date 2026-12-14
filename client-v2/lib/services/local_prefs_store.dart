@@ -106,6 +106,17 @@ class LocalPrefsStore {
     return _persist();
   }
 
+  /// 服务端下发的最新版本信息（离线时也能继续提示更新）
+  Map<String, dynamic>? loadAppUpdate() {
+    final raw = _data['app_update'];
+    return raw is Map<String, dynamic> ? Map<String, dynamic>.from(raw) : null;
+  }
+
+  Future<void> saveAppUpdate(Map<String, dynamic> info) {
+    _data['app_update'] = info;
+    return _persist();
+  }
+
   SchedulerConfig loadConfig() {
     final raw = _data['config'];
     if (raw is Map<String, dynamic>) {

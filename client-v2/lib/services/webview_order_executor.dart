@@ -21,29 +21,14 @@ class WebViewOrderExecutor {
   }
 
   static UnmodifiableListView<UserScript> _screenScripts(LocalAccount acc) {
-    if (acc.screenWidth <= 0 || acc.screenHeight <= 0) {
+    final script = screenSpoofScript(
+      acc.screenWidth,
+      acc.screenHeight,
+      acc.dpr,
+    );
+    if (script.isEmpty) {
       return UnmodifiableListView<UserScript>(const []);
     }
-    final script =
-        '''
-      (() => {
-        const w = ${acc.screenWidth}, h = ${acc.screenHeight}, dpr = ${acc.dpr};
-        const define = (obj, prop, val) => {
-          try { Object.defineProperty(obj, prop, { get: () => val, configurable: true }); } catch {}
-        };
-        if (window.screen) {
-          define(window.screen, 'width', w);
-          define(window.screen, 'height', h);
-          define(window.screen, 'availWidth', w);
-          define(window.screen, 'availHeight', h);
-        }
-        define(window, 'outerWidth', w);
-        define(window, 'outerHeight', h);
-        define(window, 'innerWidth', w);
-        define(window, 'innerHeight', h);
-        define(window, 'devicePixelRatio', dpr);
-      })();
-    ''';
     return UnmodifiableListView<UserScript>([
       UserScript(
         source: script,
@@ -124,7 +109,7 @@ class WebViewOrderExecutor {
             ? WebSession.serial('android-worker', () => run(true))
             : run(false));
       } catch (e) {
-        return {'ok': false, 'reason': '浏览器任务异常：$e'};
+        return {'ok': false, 'reason': '浏览器任务异常：$e', 'local': true};
       }
     });
   }
@@ -175,6 +160,7 @@ class WebViewOrderExecutor {
     InAppWebViewController? web;
     final loaded = Completer<void>();
     var suppressNav = false;
+    String? loadError;
 
     try {
       headless = HeadlessInAppWebView(
@@ -189,6 +175,11 @@ class WebViewOrderExecutor {
           if (suppressNav) return NavigationActionPolicy.CANCEL;
           return NavigationActionPolicy.ALLOW;
         },
+        onReceivedError: (c, request, error) {
+          if (request.isForMainFrame != true) return;
+          loadError ??= error.description;
+          if (!loaded.isCompleted) loaded.complete();
+        },
         onLoadStop: (c, url) {
           if (!loaded.isCompleted) loaded.complete();
         },
@@ -197,7 +188,18 @@ class WebViewOrderExecutor {
       await headless.run();
       await loaded.future.timeout(const Duration(seconds: 15));
       if (web == null) {
-        return const WebViewCreateResult(ok: false, reason: '无头浏览器初始化失败');
+        return const WebViewCreateResult(
+          ok: false,
+          reason: '无头浏览器初始化失败',
+          localError: true,
+        );
+      }
+      if (loadError != null) {
+        return WebViewCreateResult(
+          ok: false,
+          reason: '充值页加载失败：$loadError',
+          localError: true,
+        );
       }
 
       await web!.evaluateJavascript(source: scriptSource);
@@ -215,9 +217,11 @@ class WebViewOrderExecutor {
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }
       if (!ready) {
+        // 适配脚本存在但未就绪，通常是登录态失效而不是平台风控。
         return const WebViewCreateResult(
           ok: false,
           reason: '充值页未就绪或未登录，请打开浏览器检查登录态',
+          abnormalType: AccountAbnormalType.authExpired,
         );
       }
 
@@ -233,7 +237,11 @@ class WebViewOrderExecutor {
         session: session,
       );
     } catch (e) {
-      return WebViewCreateResult(ok: false, reason: '无头建单异常：$e');
+      return WebViewCreateResult(
+        ok: false,
+        reason: '无头建单异常：$e',
+        localError: true,
+      );
     } finally {
       await headless?.dispose();
     }
@@ -314,7 +322,14 @@ class WebViewOrderExecutor {
       headless = HeadlessInAppWebView(
         webViewEnvironment: session.environment,
         initialUrlRequest: URLRequest(url: WebUri(cashdeskUrl)),
-        initialSettings: session.settings(userAgent),
+        initialSettings: session.settings(userAgent, intercept: true),
+        shouldOverrideUrlLoading: (c, action) async {
+          final scheme = action.request.url?.scheme.toLowerCase();
+          // 只放行站点页面，weixin:// 等深链交回脚本提取，不交给系统外部应用。
+          return scheme == 'https' || scheme == 'http'
+              ? NavigationActionPolicy.ALLOW
+              : NavigationActionPolicy.CANCEL;
+        },
         onWebViewCreated: (c) => web = c,
         onLoadStop: (c, url) {
           if (!loaded.isCompleted) loaded.complete();
@@ -323,7 +338,11 @@ class WebViewOrderExecutor {
       await headless.run();
       await loaded.future.timeout(const Duration(seconds: 15));
       if (web == null) {
-        return const WebViewCreateResult(ok: false, reason: '收银台无头页面初始化失败');
+        return const WebViewCreateResult(
+          ok: false,
+          reason: '收银台无头页面初始化失败',
+          localError: true,
+        );
       }
 
       await web!.evaluateJavascript(source: scriptSource);
@@ -348,7 +367,11 @@ class WebViewOrderExecutor {
           (v is Map ? v['reason']?.toString() : null) ?? '收银台 confirm 失败';
       return WebViewCreateResult(ok: false, reason: reason);
     } catch (e) {
-      return WebViewCreateResult(ok: false, reason: '收银台 confirm 异常：$e');
+      return WebViewCreateResult(
+        ok: false,
+        reason: '收银台 confirm 异常：$e',
+        localError: true,
+      );
     } finally {
       await headless?.dispose();
     }
@@ -479,14 +502,8 @@ class WebViewOrderExecutor {
       accountId: account.id,
       amount: 100,
       channel: PayChannel.wechat,
+      result: res,
       isTest: true,
-      success: res.ok,
-      enableAcceptOnSuccess: false,
-      tradeNo: res.tradeNo,
-      payUrl: res.payUrl,
-      schemaUrl: res.schemaUrl,
-      errorMessage: res.reason,
-      abnormalType: res.abnormalType,
     );
   }
 }

@@ -67,7 +67,7 @@ const order = z.object({
   paid_at: z.int().positive().nullish(),
 });
 
-const request = clientServer(env.GATEWAY_API_KEY);
+const request = clientServer(env.CLIENT_SERVER_API_KEY);
 
 export async function readOrder(no: string, remote = false) {
   const path = "/api/order/" + segment(no);

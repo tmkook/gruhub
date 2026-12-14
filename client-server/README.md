@@ -61,7 +61,7 @@
 
 ## 二、产品脚本目录与认证签名
 
-1. **产品配置**在 `src/products.ts`。启动时读取配置指定的 JS 文件并计算 SHA-256。修改后重启服务，客户端重新登录。仅在认证成功后下发绑定产品的 `login_url`、`pay_url`、`scripts`（源码字符串）和 `script_sha256`，不提供公开下载。
+1. **产品配置**在 `src/config.ts`。启动时读取配置指定的 JS 文件并计算 SHA-256。修改后重启服务，客户端重新登录。仅在认证成功后下发绑定产品的 `login_url`、`pay_url`、`scripts`（源码字符串）和 `script_sha256`，不提供公开下载。
 2. **客户端可逆加密 Token**：使用 `password_hash` 作为密钥（AES-256-GCM，Key = `SHA256(password_hash)`）加密 `{ id, username }`；客户端修改密码或服务端重置密码后旧 Token 自动失效。
 3. **支付成功通知签名**：`HMAC-SHA256("${order_no}:${trade_no}", secret)`。
 
@@ -130,7 +130,7 @@
 连接地址：`ws(s)://<host>/ws/client?device_id=<device_id>`，使用 `Authorization: Bearer <token>`（也支持 token 查询参数），统一信封 `{ id, type, ts, data }`。
 
 - **上行（客户端 → 服务端）**：`client.hello`、`client.heartbeat`、`account.upsert`、`account.delete`、`account.test.ack`、`order.upsert`、`order.create.ack`、`order.query.ack`、`order.paid.notify`
-- **下行（服务端 → 客户端）**：`server.welcome`、`server.pong`、`server.balance.sync`、`device.sync`、`account.sync`、`account.remove`、`account.test.req`、`order.create.req`、`order.query.req`、`order.sync`、`order.remove`、`order.paid.ack`、`client.kick`
+- **下行（服务端 → 客户端）**：`server.welcome`、`app.update`、`server.pong`、`server.balance.sync`、`device.sync`、`account.sync`、`account.remove`、`account.test.req`、`order.create.req`、`order.query.req`、`order.sync`、`order.remove`、`order.paid.ack`、`client.kick`
 
 ### 管理同步约定
 
@@ -138,11 +138,12 @@
 
 - 客户端发起 `account.delete` 后，服务端校验账号归属并完成级联删除，通过 `account.remove` 确认移除。
 - 设备 ID 绑定所属用户，其他用户不能复用。重连时以 `server.welcome` 的 `name`、`ready` 为准，客户端回报实际容量。暂停设备不参与自动或指定设备建单。
+- 客户端上报 `client.hello` 后，服务端立即推送 `app.update`（`{ latest_version, min_version, update_url, notes }`），内容来自 `src/config.ts` 的 `appUpdateInfo` 常量；客户端自行比较版本号并在主页横幅提示更新，低于 `min_version` 时禁止开启全局接单。该机制只做推送，不建表、不提供配置接口。
 - `account.test.req` 携带 `account_key`，`order.query.req` 携带 `order_key` 和订单快照 `order`。回执原样返回 `req_id`、`ok`，查单另返回 `paid`，失败可附 `message`。
 - 上游订单以签名通知、远程查单或补单首次确认支付。重复确认不重复回调，重推使用 `/notify`。订单表的 `notify_status`、`notify_count` 仅记录上游回调，客户端到服务端的通知状态仅在本机维护。
 
 ### boss-server 对接
-管理接口仍使用 API_KEY。配置独立 GATEWAY_API_KEY 时只授予 POST /api/order、GET /api/order/:orderNo 和 POST /api/order/:keyOrNo/query。回调签名优先使用 CALLBACK_SECRET，未配置时沿用 API_KEY。重复建单保留 409，调用方使用原订单号查单，并发中的同号请求也返回 409。
+管理与订单接口统一使用一把 API_KEY（Bearer），回调签名同样由该密钥派生 HMAC。重复建单保留 409，调用方使用原订单号查单，并发中的同号请求也返回 409。
 
 建单未选中可用设备时，HTTP 502 响应额外返回 `accepted: false`，表示请求尚未下发。其他 502、连接中断或冲突均应按原订单号查询，避免重复派单。
 

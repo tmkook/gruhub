@@ -176,7 +176,13 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
   Future<bool> _ensureAdapterInjected(InAppWebViewController web) async {
     final source = widget.script;
     if (source.trim().isEmpty) return false;
-    await web.evaluateJavascript(source: source);
+    // 页面通常已在文档结束时注入脚本，避免二次执行覆盖适配器状态。
+    final injected = await web.evaluateJavascript(
+      source: 'Boolean(window.__GRUPAY_ADAPTER__)',
+    );
+    if (injected != true) {
+      await web.evaluateJavascript(source: source);
+    }
     return true;
   }
 
@@ -549,35 +555,12 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
 
   UnmodifiableListView<UserScript> _buildUserScripts() {
     final scripts = <UserScript>[];
-    final w = _effectiveScreenWidth;
-    final h = _effectiveScreenHeight;
-    if (w > 0 && h > 0) {
-      final dpr = _effectiveDpr;
-      final screenScript =
-          '''
-        (() => {
-          const w = $w, h = $h, dpr = $dpr;
-          const define = (obj, prop, val) => {
-            try {
-              Object.defineProperty(obj, prop, {
-                get: () => val,
-                configurable: true,
-              });
-            } catch {}
-          };
-          if (window.screen) {
-            define(window.screen, 'width', w);
-            define(window.screen, 'height', h);
-            define(window.screen, 'availWidth', w);
-            define(window.screen, 'availHeight', h);
-          }
-          define(window, 'outerWidth', w);
-          define(window, 'outerHeight', h);
-          define(window, 'innerWidth', w);
-          define(window, 'innerHeight', h);
-          define(window, 'devicePixelRatio', dpr);
-        })();
-      ''';
+    final screenScript = screenSpoofScript(
+      _effectiveScreenWidth,
+      _effectiveScreenHeight,
+      _effectiveDpr,
+    );
+    if (screenScript.isNotEmpty) {
       scripts.add(
         UserScript(
           source: screenScript,

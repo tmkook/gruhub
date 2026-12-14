@@ -50,6 +50,7 @@ class WebViewCreateResult {
     this.schemaUrl = '',
     this.reason = '',
     this.abnormalType,
+    this.localError = false,
   });
 
   Map<String, dynamic> toMap() => {
@@ -59,6 +60,7 @@ class WebViewCreateResult {
     'schemaUrl': schemaUrl,
     'reason': reason,
     'abnormal': abnormalType?.name,
+    'local': localError,
   };
 
   factory WebViewCreateResult.fromMap(Map<String, dynamic> v) =>
@@ -70,6 +72,7 @@ class WebViewCreateResult {
         schemaUrl: v['schemaUrl'] ?? '',
         reason: v['reason'] ?? '',
         abnormalType: AccountAbnormalType.values.asNameMap()[v['abnormal']],
+        localError: v['local'] == true,
       );
 
   final bool ok;
@@ -79,6 +82,9 @@ class WebViewCreateResult {
   final String schemaUrl;
   final String reason;
   final AccountAbnormalType? abnormalType;
+
+  /// 本机浏览器故障（进程异常、页面加载失败等），与账号健康无关。
+  final bool localError;
 }
 
 /// 客户端本地状态控制器（轻量 JSON 本机配置 + 账号/订单 WS 双向同步 + 双状态账号模型 + 日/总限额 + 本地码池 + 自动恢复调度 + 审计日志）
@@ -88,6 +94,9 @@ class LocalClientController extends ChangeNotifier {
       _deviceName = _detectDeviceName(),
       _deviceModel = _detectDeviceModel(),
       _devices = List<DeviceProfile>.from(DeviceProfile.defaults);
+
+  /// 当前客户端版本，需与 pubspec.yaml 的 version 保持一致。
+  static const appVersion = '1.0.0';
 
   final LocalPrefsStore _prefs;
   final SiteScriptManager scriptManager = SiteScriptManager();
@@ -99,8 +108,13 @@ class LocalClientController extends ChangeNotifier {
   final List<LocalLogEntry> _logs = [];
   final List<DeviceProfile> _devices;
   final _browsing = <String>{};
+  final _dispatchingAccountIds = <String>{};
+  final _clock = ValueNotifier<DateTime>(DateTime.now());
   Future<void> Function(String id)? onDeleteWebSession;
   bool isBrowsing(String accountId) => _browsing.contains(accountId);
+
+  /// 倒计时/冷却等纯时间驱动 UI 的刷新源，避免每秒触发整棵状态树重建。
+  ValueListenable<DateTime> get clock => _clock;
 
   Future<void> browse(
     String accountId,
@@ -131,6 +145,7 @@ class LocalClientController extends ChangeNotifier {
   String _deviceId = '';
   SchedulerConfig _config = const SchedulerConfig();
   bool _deviceReady = false;
+  bool _readyBlockedNotified = false;
   bool _online = false;
   int _pingMs = 0;
   int _availableBalance = 0;
@@ -141,6 +156,11 @@ class LocalClientController extends ChangeNotifier {
   String _loginUsername = '';
   String _productName = '';
   String _lastStatsDate = '';
+  String _latestVersion = '';
+  String _minVersion = '';
+  String _updateUrl = '';
+  String _updateNotes = '';
+  bool _reconnecting = false;
   int _pollTickCounter = 0;
   final Set<String> _pollingOrderIds = {};
   Timer? _tickTimer;
@@ -256,6 +276,20 @@ class LocalClientController extends ChangeNotifier {
   String get loginUsername => _loginUsername;
   String get productName => _productName;
 
+  // ---- 版本更新 ----
+  String get latestVersion => _latestVersion;
+  String get minVersion => _minVersion;
+  String get updateUrl => _updateUrl;
+  String get updateNotes => _updateNotes;
+  bool get hasNewVersion => compareVersion(_latestVersion, appVersion) > 0;
+
+  /// 低于服务端最低版本时禁止开启全局接单。
+  bool get versionBlocked =>
+      _minVersion.isNotEmpty && compareVersion(appVersion, _minVersion) < 0;
+
+  /// WS 断线后正在重连（用于顶栏展示连接状态）。
+  bool get reconnecting => _reconnecting;
+
   int get poolAvailableCount {
     final now = DateTime.now();
     return orders.where((o) => o.isPoolAvailable(now)).length;
@@ -277,6 +311,19 @@ class LocalClientController extends ChangeNotifier {
         .where((a) => a.isDueForAutoRecover(now))
         .toList(growable: false);
   }
+
+  /// 过期后仍保留待支付状态并继续查单的宽限期，避免临界时间付款被漏判。
+  static const expiryGrace = Duration(minutes: 2);
+
+  bool _isDueExpired(LocalOrderRecord order, DateTime now) =>
+      !order.expiresAt.add(expiryGrace).isAfter(now);
+
+  int _unpaidFor(String accountId) => _orders
+      .where(
+        (o) =>
+            o.accountId == accountId && o.status == OrderRecordStatus.pending,
+      )
+      .length;
 
   DeviceCapacitySummary get capacity {
     final now = DateTime.now();
@@ -365,6 +412,13 @@ class LocalClientController extends ChangeNotifier {
       }
 
       _lastStatsDate = _prefs.loadLastStatsDate() ?? '';
+      final savedUpdate = _prefs.loadAppUpdate();
+      if (savedUpdate != null) {
+        _latestVersion = (savedUpdate['latest_version'] ?? '').toString();
+        _minVersion = (savedUpdate['min_version'] ?? '').toString();
+        _updateUrl = (savedUpdate['update_url'] ?? '').toString();
+        _updateNotes = (savedUpdate['notes'] ?? '').toString();
+      }
       final savedDeviceId = _prefs.loadDeviceId();
       if (savedDeviceId != null && savedDeviceId.isNotEmpty) {
         _deviceId = savedDeviceId;
@@ -428,7 +482,17 @@ class LocalClientController extends ChangeNotifier {
     _orders
       ..clear()
       ..addAll(orders);
+    final now = DateTime.now();
+    final stalePending = _orders
+        .where(
+          (o) =>
+              o.status == OrderRecordStatus.pending &&
+              o.tradeNo.trim().isNotEmpty &&
+              _isDueExpired(o, now),
+        )
+        .toList(growable: false);
     _reconcileState(syncToServer: true);
+    _verifyPendingOrders(stalePending);
     addLog(
       category: LogCategory.ws,
       action: 'ws.hydrate',
@@ -456,7 +520,7 @@ class LocalClientController extends ChangeNotifier {
 
     for (var i = 0; i < _orders.length; i++) {
       final o = _orders[i];
-      if (o.status == OrderRecordStatus.pending && o.isExpired(now)) {
+      if (o.status == OrderRecordStatus.pending && _isDueExpired(o, now)) {
         final expired = o.copyWith(status: OrderRecordStatus.expired);
         _orders[i] = expired;
         dirtyOrders.add(expired);
@@ -533,7 +597,6 @@ class LocalClientController extends ChangeNotifier {
     _tickTimer?.cancel();
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final now = DateTime.now();
-      var changed = false;
       final dirtyAccounts = <LocalAccount>[];
       final dirtyOrders = <LocalOrderRecord>[];
       String? newStatsDate;
@@ -542,52 +605,40 @@ class LocalClientController extends ChangeNotifier {
       if (_lastStatsDate.isNotEmpty && _lastStatsDate != todayStr) {
         dirtyAccounts.addAll(_rolloverDailyStatsIfNeeded(now));
         newStatsDate = _lastStatsDate;
-        changed = true;
       }
 
       for (final acc in _accounts) {
         if (acc.accountStatus == AccountHealthStatus.abnormal &&
-            acc.abnormalType.autoRecoverable) {
-          if (acc.isDueForAutoRecover(now)) {
-            _triggerAutoRecoverIfNeeded(acc);
-          } else {
-            changed = true;
-          }
-        } else if (acc.acceptStatus == AcceptStatus.receiving &&
-            acc.intervalWaitSeconds(now, _config.minCooldownSeconds) > 0) {
-          changed = true;
+            acc.abnormalType.autoRecoverable &&
+            acc.isDueForAutoRecover(now)) {
+          _triggerAutoRecoverIfNeeded(acc);
         }
       }
 
       for (var i = 0; i < _orders.length; i++) {
         final o = _orders[i];
-        if (o.status == OrderRecordStatus.pending) {
-          if (o.isExpired(now)) {
-            final expired = o.copyWith(status: OrderRecordStatus.expired);
-            _orders[i] = expired;
-            dirtyOrders.add(expired);
+        if (o.status != OrderRecordStatus.pending || !_isDueExpired(o, now)) {
+          continue;
+        }
+        final expired = o.copyWith(status: OrderRecordStatus.expired);
+        _orders[i] = expired;
+        dirtyOrders.add(expired);
 
-            final aIdx = _accounts.indexWhere((a) => a.id == o.accountId);
-            if (aIdx >= 0) {
-              final acc = _accounts[aIdx];
-              final nextAcc = acc.copyWith(
-                activeUnpaidCount: (acc.activeUnpaidCount - 1).clamp(0, 999),
-              );
-              _accounts[aIdx] = nextAcc;
-              dirtyAccounts.add(nextAcc);
-            }
-            changed = true;
-          } else {
-            changed = true;
-          }
+        final aIdx = _accounts.indexWhere((a) => a.id == o.accountId);
+        if (aIdx >= 0) {
+          final nextAcc = _accounts[aIdx].copyWith(
+            activeUnpaidCount: _unpaidFor(o.accountId),
+          );
+          _accounts[aIdx] = nextAcc;
+          dirtyAccounts.add(nextAcc);
         }
       }
 
-      // 3. 本地建单成功每 20 秒自动查一次未过期 pending 订单直到支付或过期
+      // 3. 本地建单成功每 20 秒自动查一次待支付订单直到支付或过期
       _pollTickCounter++;
       if (_pollTickCounter >= 20) {
         _pollTickCounter = 0;
-        _pollPendingOrders(now);
+        _pollPendingOrders();
       }
 
       if (newStatsDate != null) {
@@ -599,15 +650,32 @@ class LocalClientController extends ChangeNotifier {
       for (final o in dirtyOrders) {
         onOrderUpsert?.call(o);
       }
-      if (changed) notifyListeners();
+      _clock.value = now;
+      if (dirtyAccounts.isNotEmpty ||
+          dirtyOrders.isNotEmpty ||
+          newStatsDate != null) {
+        notifyListeners();
+      }
     });
   }
 
-  void _pollPendingOrders(DateTime now) {
+  void _pollPendingOrders() {
+    _verifyPendingOrders(
+      _orders
+          .where(
+            (o) =>
+                o.status == OrderRecordStatus.pending &&
+                o.tradeNo.trim().isNotEmpty,
+          )
+          .toList(growable: false),
+    );
+  }
+
+  /// 对给定订单各补查一次；重启回填后据此找回离线期间已支付的订单。
+  void _verifyPendingOrders(List<LocalOrderRecord> targets) {
     final handler = onQueryOrder;
     if (handler == null) return;
-    for (final o in List<LocalOrderRecord>.from(_orders)) {
-      if (o.status != OrderRecordStatus.pending || o.isExpired(now)) continue;
+    for (final o in targets) {
       if (isBrowsing(o.accountId) || _pollingOrderIds.contains(o.id)) continue;
       _pollingOrderIds.add(o.id);
       unawaited(
@@ -696,6 +764,14 @@ class LocalClientController extends ChangeNotifier {
     if (_online == online && _pingMs == pingMs) return;
     _online = online;
     _pingMs = online ? pingMs : 0;
+    if (online) _reconnecting = false;
+    notifyListeners();
+  }
+
+  /// 断线后进入自动重连时置为 true，重连成功由 setConnectionState 复位。
+  void setReconnecting(bool value) {
+    if (_reconnecting == value) return;
+    _reconnecting = value;
     notifyListeners();
   }
 
@@ -706,7 +782,9 @@ class LocalClientController extends ChangeNotifier {
   }
 
   void setSessionInfo({required String username, required String productName}) {
-    _loginUsername = username.trim();
+    // 登录用户名参与会话标识派生，只以登录时输入为准，不随服务端回传变化。
+    final name = username.trim();
+    if (_loginUsername.isEmpty && name.isNotEmpty) _loginUsername = name;
     _productName = productName.trim();
     notifyListeners();
   }
@@ -828,8 +906,10 @@ class LocalClientController extends ChangeNotifier {
       notifyListeners();
     }
     if (ready != null && ready != _deviceReady) {
+      final before = _deviceReady;
       setDeviceReady(ready);
-      if (ready == _deviceReady) return;
+      // 真正切换成功时 setDeviceReady 已推送设备状态，否则补推一次让服务端纠正。
+      if (_deviceReady != before) return;
     }
     onDeviceStateChanged?.call();
   }
@@ -857,7 +937,9 @@ class LocalClientController extends ChangeNotifier {
   Future<void> logout() async {
     _loggedIn = false;
     _deviceReady = false;
+    _readyBlockedNotified = false;
     _online = false;
+    _reconnecting = false;
     _pingMs = 0;
     _availableBalance = 0;
     _loginUsername = '';
@@ -944,10 +1026,22 @@ class LocalClientController extends ChangeNotifier {
   // ---- 接单服务 & 账号管理 ----
 
   void setDeviceReady(bool ready) {
-    if (ready && capacity.readyAccountCount == 0) {
-      emitNotice('当前没有可接单账号，请先开启账号接单并确保状态正常', tone: BadgeTone.warn);
+    if (ready && versionBlocked) {
+      emitNotice(
+        '当前版本 v$appVersion 低于最低支持版本 v$_minVersion，请更新后再开启接单',
+        tone: BadgeTone.danger,
+      );
       return;
     }
+    if (ready && capacity.readyAccountCount == 0) {
+      // 服务端可能持续推送 ready=true，同一状态下只提示一次。
+      if (!_readyBlockedNotified) {
+        _readyBlockedNotified = true;
+        emitNotice('当前没有可接单账号，请先开启账号接单并确保状态正常', tone: BadgeTone.warn);
+      }
+      return;
+    }
+    _readyBlockedNotified = false;
     _deviceReady = ready;
     unawaited(KeepAliveService.instance.setForegroundService(ready));
     onDeviceStateChanged?.call();
@@ -964,17 +1058,20 @@ class LocalClientController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 会话标识只由稳定的本机身份派生；服务端地址按 host 归一化，
+  /// 避免尾斜杠、产品字段回写等变化导致历史会话被误判为孤儿清理。
   String _webKey(String kind, String key) => _uuid.v5(
     '71531067-6b29-4e46-9bf2-6e07ad38766c',
-    jsonEncode([
-      _serverEndpoint,
-      _loginUsername,
-      _activeProductKey,
-      _deviceId,
-      kind,
-      key,
-    ]),
+    jsonEncode([_identityEndpoint, _loginUsername, _deviceId, kind, key]),
   );
+
+  String get _identityEndpoint {
+    final raw = _serverEndpoint.trim();
+    final uri = Uri.tryParse(raw);
+    if (uri == null || uri.host.isEmpty) return raw;
+    final port = uri.hasPort ? ':${uri.port}' : '';
+    return '${uri.scheme.toLowerCase()}://${uri.host.toLowerCase()}$port';
+  }
 
   String webSessionId(String accountId) => _webKey('account', accountId);
 
@@ -1157,6 +1254,7 @@ class LocalClientController extends ChangeNotifier {
     }
 
     _testingAccountIds.add(accountId);
+    _dispatchingAccountIds.add(accountId);
     emitNotice('正在对 ${acc.nickname} 自动测试建单…', tone: BadgeTone.info);
     notifyListeners();
     try {
@@ -1171,18 +1269,14 @@ class LocalClientController extends ChangeNotifier {
         accountId: acc.id,
         amount: 100,
         channel: PayChannel.wechat,
+        result: res,
         isTest: true,
-        success: res.ok,
         enableAcceptOnSuccess: true,
-        tradeNo: res.tradeNo,
-        payUrl: res.payUrl,
-        schemaUrl: res.schemaUrl,
-        errorMessage: res.reason,
-        abnormalType: res.abnormalType,
       );
       return order != null;
     } finally {
       _testingAccountIds.remove(accountId);
+      _dispatchingAccountIds.remove(accountId);
       notifyListeners();
     }
   }
@@ -1206,28 +1300,23 @@ class LocalClientController extends ChangeNotifier {
 
   // ---- 本地码池 + 建单记录 ----
 
+  /// 建单结果回写：成功入码池；失败区分本机浏览器异常与账号异常。
   LocalOrderRecord? recordOrderAttempt({
     required String accountId,
     required int amount,
     required PayChannel channel,
-    required bool isTest,
-    required bool success,
+    required WebViewCreateResult result,
+    bool isTest = false,
     bool enableAcceptOnSuccess = false,
-    String tradeNo = '',
-    String payUrl = '',
-    String schemaUrl = '',
     String orderNo = '',
-    String errorMessage = '',
-    AccountAbnormalType? abnormalType,
     int? recoverDelaySeconds,
-    DateTime? expiresAt,
   }) {
     final idx = _accounts.indexWhere((a) => a.id == accountId);
     if (idx < 0) return null;
     final acc = _accounts[idx];
     final now = DateTime.now();
 
-    if (success) {
+    if (result.ok) {
       final order = LocalOrderRecord(
         id: _uuid.v4(),
         accountId: acc.id,
@@ -1238,13 +1327,13 @@ class LocalClientController extends ChangeNotifier {
         channel: channel,
         status: OrderRecordStatus.pending,
         isTest: isTest,
-        tradeNo: tradeNo,
-        payUrl: payUrl,
-        schemaUrl: schemaUrl,
+        tradeNo: result.tradeNo,
+        payUrl: result.payUrl,
+        schemaUrl: result.schemaUrl,
         orderNo: orderNo,
-        expiresAt:
-            expiresAt ??
-            now.add(Duration(minutes: _config.orderExpiryMinutes.clamp(1, 60))),
+        expiresAt: now.add(
+          Duration(minutes: _config.orderExpiryMinutes.clamp(1, 60)),
+        ),
         createdAt: now,
       );
       _orders.insert(0, order);
@@ -1261,7 +1350,7 @@ class LocalClientController extends ChangeNotifier {
         abnormalReason: '',
         clearRecoverAt: true,
         lastOrderAt: now,
-        activeUnpaidCount: acc.activeUnpaidCount + 1,
+        activeUnpaidCount: _unpaidFor(acc.id),
         todayOrderCount: acc.todayOrderCount + 1,
       );
       _accounts[idx] = updatedAcc;
@@ -1272,10 +1361,10 @@ class LocalClientController extends ChangeNotifier {
         category: LogCategory.order,
         action: isTest ? 'order.test_create' : 'order.create',
         message:
-            '${acc.nickname} 建单成功 ¥${formatAmount(amount)} [${channel.name}] 交易号:${tradeNo.isEmpty ? order.id : tradeNo}',
-        payload: schemaUrl.isNotEmpty
-            ? 'payUrl=$payUrl\nschemaUrl=$schemaUrl'
-            : payUrl,
+            '${acc.nickname} 建单成功 ¥${formatAmount(amount)} [${channel.name}] 交易号:${result.tradeNo.isEmpty ? order.id : result.tradeNo}',
+        payload: result.schemaUrl.isNotEmpty
+            ? 'payUrl=${result.payUrl}\nschemaUrl=${result.schemaUrl}'
+            : result.payUrl,
         notify: false,
       );
       emitNotice(
@@ -1288,14 +1377,31 @@ class LocalClientController extends ChangeNotifier {
       return order;
     }
 
-    final type = abnormalType ?? AccountAbnormalType.risk;
+    if (result.localError) {
+      addLog(
+        category: LogCategory.order,
+        level: LogLevel.warn,
+        action: 'order.create_local_error',
+        message: '${acc.nickname} 建单未完成（本机浏览器异常）：${result.reason}',
+        notify: false,
+      );
+      emitNotice(
+        '${acc.nickname} 建单未完成：${result.reason}',
+        tone: BadgeTone.warn,
+      );
+      notifyListeners();
+      return null;
+    }
+
+    final type = result.abnormalType ?? AccountAbnormalType.risk;
+    final reason = result.reason;
     final delaySec =
         recoverDelaySeconds ??
         (_config.accountRecoverHours.clamp(1, 168) * 3600);
     final updatedAcc = acc.copyWith(
       accountStatus: AccountHealthStatus.abnormal,
       abnormalType: type,
-      abnormalReason: errorMessage.isEmpty ? type.label : errorMessage,
+      abnormalReason: reason.isEmpty ? type.label : reason,
       recoverAt: type.autoRecoverable
           ? now.add(Duration(seconds: delaySec))
           : null,
@@ -1309,11 +1415,11 @@ class LocalClientController extends ChangeNotifier {
       level: LogLevel.error,
       action: 'account.abnormal.${type.name}',
       message:
-          '${acc.nickname} 建单失败(${type.label})：${errorMessage.isEmpty ? type.label : errorMessage}',
+          '${acc.nickname} 建单失败(${type.label})：${reason.isEmpty ? type.label : reason}',
       notify: false,
     );
     emitNotice(
-      '${acc.nickname} 建单失败：${errorMessage.isEmpty ? type.label : errorMessage}',
+      '${acc.nickname} 建单失败：${reason.isEmpty ? type.label : reason}',
       tone: BadgeTone.danger,
     );
     notifyListeners();
@@ -1328,10 +1434,13 @@ class LocalClientController extends ChangeNotifier {
     required String orderNo,
   }) {
     final now = DateTime.now();
+    final accountIds = _accounts.map((a) => a.id).toSet();
     int? bestIdx;
     DateTime? earliestExpiry;
     for (var i = 0; i < _orders.length; i++) {
       final o = _orders[i];
+      // 账号已被删除的残留订单不再对外使用。
+      if (!accountIds.contains(o.accountId)) continue;
       if (isBrowsing(o.accountId)) continue;
       if (accountKey != null && o.accountId != accountKey) continue;
       if (o.product != _activeProductKey) continue;
@@ -1367,6 +1476,18 @@ class LocalClientController extends ChangeNotifier {
         ? orderNo.trim()
         : 'REQ_${DateTime.now().millisecondsSinceEpoch}';
 
+    // 平台侧同一订单号的重试直接复用上次结果，避免应答丢失后重复建单。
+    for (final o in _orders) {
+      if (o.orderNo != reqNo ||
+          o.status != OrderRecordStatus.pending ||
+          o.product != _activeProductKey) {
+        continue;
+      }
+      if (accountKey != null && o.accountId != accountKey) continue;
+      if (!_accounts.any((a) => a.id == o.accountId)) continue;
+      return DispatchResult(order: o, fromPool: true);
+    }
+
     final matched = claimFromPool(
       accountKey: accountKey,
       amount: amount,
@@ -1377,44 +1498,38 @@ class LocalClientController extends ChangeNotifier {
       return DispatchResult(order: matched, fromPool: true);
     }
 
-    final picked = pickAccountForDispatch(
-      amount: amount,
-      accountKey: accountKey,
-    );
-    if (picked == null) {
-      emitNotice('码池无匹配订单，且当前无符合限额与条件的空闲账号', tone: BadgeTone.warn);
-      return null;
-    }
-
     final creator = onCreateOrderInWebView;
     if (creator == null) {
       emitNotice('未挂载 WebView 建单执行器', tone: BadgeTone.danger);
       return null;
     }
 
-    final res = await creator(
-      account: picked,
-      amount: amount,
-      ptcode: channel,
-      extractSchema: extractSchema,
-    );
+    final picked = _reserveAccount(amount: amount, accountKey: accountKey);
+    if (picked == null) {
+      emitNotice('码池无匹配订单，且当前无符合限额与条件的空闲账号', tone: BadgeTone.warn);
+      return null;
+    }
 
-    if (res.skipped) return null;
-    final created = recordOrderAttempt(
-      accountId: picked.id,
-      amount: amount,
-      channel: channel,
-      isTest: false,
-      success: res.ok,
-      tradeNo: res.tradeNo,
-      payUrl: res.payUrl,
-      schemaUrl: res.schemaUrl,
-      orderNo: reqNo,
-      errorMessage: res.reason,
-      abnormalType: res.abnormalType,
-    );
-    if (created == null) return null;
-    return DispatchResult(order: created, fromPool: false);
+    try {
+      final res = await creator(
+        account: picked,
+        amount: amount,
+        ptcode: channel,
+        extractSchema: extractSchema,
+      );
+      if (res.skipped) return null;
+      final created = recordOrderAttempt(
+        accountId: picked.id,
+        amount: amount,
+        channel: channel,
+        result: res,
+        orderNo: reqNo,
+      );
+      if (created == null) return null;
+      return DispatchResult(order: created, fromPool: false);
+    } finally {
+      _dispatchingAccountIds.remove(picked.id);
+    }
   }
 
   /// 批量通过真实无头 WebView 建单入本地码池
@@ -1434,39 +1549,47 @@ class LocalClientController extends ChangeNotifier {
     var created = 0;
 
     for (var i = 0; i < count; i++) {
-      final picked = pickAccountForDispatch(amount: amount);
+      final picked = _reserveAccount(amount: amount);
       if (picked == null) {
         if (created == 0) {
           emitNotice('当前没有空闲就绪账号可执行批量建单', tone: BadgeTone.warn);
         }
         break;
       }
-      final res = await creator(
-        account: picked,
-        amount: amount,
-        ptcode: channel,
-        extractSchema: extractSchema,
-      );
-      if (res.skipped) break;
-      final ord = recordOrderAttempt(
-        accountId: picked.id,
-        amount: amount,
-        channel: channel,
-        isTest: false,
-        success: res.ok,
-        tradeNo: res.tradeNo,
-        payUrl: res.payUrl,
-        schemaUrl: res.schemaUrl,
-        errorMessage: res.reason,
-        abnormalType: res.abnormalType,
-      );
-      if (ord != null) created++;
+      try {
+        final res = await creator(
+          account: picked,
+          amount: amount,
+          ptcode: channel,
+          extractSchema: extractSchema,
+        );
+        if (res.skipped) break;
+        final ord = recordOrderAttempt(
+          accountId: picked.id,
+          amount: amount,
+          channel: channel,
+          result: res,
+        );
+        if (ord != null) created++;
+      } finally {
+        _dispatchingAccountIds.remove(picked.id);
+      }
     }
 
     if (created > 0) {
       emitNotice('已批量创建 $created 笔真实订单放入码池', tone: BadgeTone.success);
     }
     return created;
+  }
+
+  /// 选中账号即预留，避免并发建单请求在等待期间重复命中同一账号。
+  LocalAccount? _reserveAccount({int? amount, String? accountKey}) {
+    final picked = pickAccountForDispatch(
+      amount: amount,
+      accountKey: accountKey,
+    );
+    if (picked != null) _dispatchingAccountIds.add(picked.id);
+    return picked;
   }
 
   /// 二级调度器核心：按产品隔离 → 权重降序优先 → 同权重 LRU（最久未下单优先）
@@ -1476,6 +1599,7 @@ class LocalClientController extends ChangeNotifier {
         .where(
           (a) =>
               !isBrowsing(a.id) &&
+              !_dispatchingAccountIds.contains(a.id) &&
               (accountKey == null || a.id == accountKey) &&
               a.product == _activeProductKey &&
               a.isSlotFree(
@@ -1504,11 +1628,14 @@ class LocalClientController extends ChangeNotifier {
     final oIdx = _orders.indexWhere((o) => o.id == orderId);
     if (oIdx < 0) return;
     final order = _orders[oIdx];
-    if (order.status != OrderRecordStatus.pending) return;
+    if (order.status == OrderRecordStatus.paid) return;
 
+    // 已过期的订单也可能在临界时间完成支付，允许其回写为已支付。
     final updatedOrder = order.copyWith(
       status: OrderRecordStatus.paid,
-      notifyStatus: NotifyServerStatus.pending,
+      notifyStatus: order.orderNo.isEmpty
+          ? NotifyServerStatus.none
+          : NotifyServerStatus.pending,
     );
     _orders[oIdx] = updatedOrder;
 
@@ -1517,7 +1644,7 @@ class LocalClientController extends ChangeNotifier {
     if (aIdx >= 0) {
       final acc = _accounts[aIdx];
       final updatedAcc = acc.copyWith(
-        activeUnpaidCount: (acc.activeUnpaidCount - 1).clamp(0, 999),
+        activeUnpaidCount: _unpaidFor(order.accountId),
         todayAmount: acc.todayAmount + order.amount,
         totalAmount: acc.totalAmount + order.amount,
         todayPaidCount: acc.todayPaidCount + 1,
@@ -1537,7 +1664,10 @@ class LocalClientController extends ChangeNotifier {
           '订单已支付 ¥${formatAmount(order.amount)} · 交易号:${order.tradeNo.isEmpty ? order.id : order.tradeNo}',
       notify: false,
     );
-    emitNotice('订单已支付，等待通知服务器', tone: BadgeTone.success);
+    emitNotice(
+      updatedOrder.orderNo.isEmpty ? '订单已支付' : '订单已支付，等待通知服务器',
+      tone: BadgeTone.success,
+    );
     notifyListeners();
     final notifyHandler = onNotifyOrder;
     if (notifyHandler != null && updatedOrder.orderNo.isNotEmpty) {
@@ -1578,7 +1708,7 @@ class LocalClientController extends ChangeNotifier {
     final oIdx = _orders.indexWhere((o) => o.id == orderId);
     if (oIdx < 0) return;
     final order = _orders[oIdx];
-    if (order.status != OrderRecordStatus.pending) return;
+    if (order.status == OrderRecordStatus.paid) return;
 
     final handler = onQueryOrder;
     if (handler == null) {
@@ -1645,6 +1775,61 @@ class LocalClientController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 语义化版本比较：a > b 返回 1，相等返回 0，a < b 返回 -1。
+  static int compareVersion(String a, String b) {
+    final va = _parseVersion(a);
+    final vb = _parseVersion(b);
+    for (var i = 0; i < va.length; i++) {
+      if (va[i] != vb[i]) return va[i] > vb[i] ? 1 : -1;
+    }
+    return 0;
+  }
+
+  static List<int> _parseVersion(String raw) {
+    final core = raw.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+    final parts = core.split('.');
+    return List<int>.generate(
+      3,
+      (i) => i < parts.length ? int.tryParse(parts[i].trim()) ?? 0 : 0,
+    );
+  }
+
+  /// 收到服务端 WS 下发的 app.update 后记录最新版本信息（仅推送，不主动拉取）
+  void applyAppUpdate(Map<String, dynamic> data) {
+    final version = (data['latest_version'] ?? '').toString().trim();
+    if (version.isEmpty) return;
+    final minVersion = (data['min_version'] ?? '').toString().trim();
+    final url = (data['update_url'] ?? '').toString().trim();
+    final notes = (data['notes'] ?? '').toString().trim();
+    if (version == _latestVersion &&
+        minVersion == _minVersion &&
+        url == _updateUrl &&
+        notes == _updateNotes) {
+      return;
+    }
+    _latestVersion = version;
+    _minVersion = minVersion;
+    _updateUrl = url;
+    _updateNotes = notes;
+    unawaited(
+      _prefs.saveAppUpdate({
+        'latest_version': version,
+        'min_version': minVersion,
+        'update_url': url,
+        'notes': notes,
+      }),
+    );
+    if (hasNewVersion) {
+      addLog(
+        category: LogCategory.system,
+        action: 'system.update_available',
+        message: '发现新版本 v$version（当前 v$appVersion）',
+        notify: false,
+      );
+    }
+    notifyListeners();
+  }
+
   void updateConfig(SchedulerConfig next) {
     _config = next;
     unawaited(_prefs.saveConfig(next));
@@ -1664,6 +1849,7 @@ class LocalClientController extends ChangeNotifier {
   @override
   void dispose() {
     _tickTimer?.cancel();
+    _clock.dispose();
     unawaited(_noticeController.close());
     super.dispose();
   }

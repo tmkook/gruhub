@@ -6,6 +6,30 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
 
+/// 模拟设备屏幕尺寸注入脚本；尺寸缺省时返回空串表示不做伪装。
+String screenSpoofScript(int width, int height, double dpr) {
+  if (width <= 0 || height <= 0) return '';
+  return '''
+      (() => {
+        const w = $width, h = $height, dpr = $dpr;
+        const define = (obj, prop, val) => {
+          try { Object.defineProperty(obj, prop, { get: () => val, configurable: true }); } catch {}
+        };
+        if (window.screen) {
+          define(window.screen, 'width', w);
+          define(window.screen, 'height', h);
+          define(window.screen, 'availWidth', w);
+          define(window.screen, 'availHeight', h);
+        }
+        define(window, 'outerWidth', w);
+        define(window, 'outerHeight', h);
+        define(window, 'innerWidth', w);
+        define(window, 'innerHeight', h);
+        define(window, 'devicePixelRatio', dpr);
+      })();
+    ''';
+}
+
 /// Foreground and headless views share one persistent account store.
 class WebSession {
   WebSession._(this.id, this.environment);
@@ -98,10 +122,22 @@ class WebSession {
         ),
       );
     }
-    if (await _channel.invokeMethod<bool>('prepare', {'id': id}) != true) {
-      throw UnsupportedError('当前 WebView 不支持独立会话');
-    }
+    await _prepare(id);
     return WebSession._(id, null);
+  }
+
+  /// 平台未实现会话通道时抛出 UnsupportedError，而不是 MissingPluginException。
+  static Future<void> _prepare(String id) async {
+    try {
+      if (await _channel.invokeMethod<bool>('prepare', {'id': id}) == true) {
+        return;
+      }
+    } on MissingPluginException {
+      // 当前平台没有实现独立会话桥接。
+    } on PlatformException catch (e) {
+      throw UnsupportedError(e.message ?? '当前 WebView 不支持独立会话');
+    }
+    throw UnsupportedError('当前 WebView 不支持独立会话');
   }
 
   static Future<void> delete(String id) async {

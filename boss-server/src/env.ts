@@ -25,20 +25,16 @@ export const env = {
   DATABASE_URL,
   DATABASE_POOL_MAX,
   CLIENT_SERVER_URL: process.env.CLIENT_SERVER_URL ?? "http://127.0.0.1:8787",
-  ADMIN_API_KEY: process.env.ADMIN_API_KEY,
-  GATEWAY_API_KEY: process.env.GATEWAY_API_KEY,
-  CALLBACK_SECRET: process.env.CALLBACK_SECRET,
+  CLIENT_SERVER_API_KEY: process.env.CLIENT_SERVER_API_KEY,
 } as const;
 
 if (NODE_ENV === "production") {
-  const secrets = [process.env.APP_KEY, env.ADMIN_API_KEY, env.GATEWAY_API_KEY, env.CALLBACK_SECRET];
   if (
     !process.env.APP_URL ||
     !process.env.DATABASE_URL ||
     !process.env.CLIENT_SERVER_URL ||
     APP_KEY.length < 32 ||
-    secrets.some((key) => !key?.trim()) ||
-    new Set(secrets).size !== 4
+    !env.CLIENT_SERVER_API_KEY?.trim()
   )
-    throw new Error("请配置生产地址、数据库和四个独立密钥，APP_KEY 至少 32 位");
+    throw new Error("请配置生产地址、数据库和 CLIENT_SERVER_API_KEY，APP_KEY 至少 32 位");
 }

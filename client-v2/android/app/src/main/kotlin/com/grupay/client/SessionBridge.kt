@@ -18,6 +18,8 @@ private const val READY = 1
 private const val DONE = 2
 private const val EVENT = 3
 private const val ABORT = 4
+private const val STARTUP_TIMEOUT_MS = 60_000L
+private const val JOB_TIMEOUT_MS = 240_000L
 private fun message(code: Int, json: String? = null) = Message.obtain().apply {
     what = code
     data = Bundle().apply { putString("json", json) }
@@ -75,9 +77,14 @@ class SessionBridge(private val activity: Activity, engine: FlutterEngine) {
             if (active[ui] !== this) return@Handler true
             val json = msg.data.getString("json")
             when (msg.what) {
-                READY -> if (ui) {
+                READY -> {
+                    // 进程已就绪：看门狗改为单任务硬上限，避免建单途中被杀导致丢单。
                     main.removeCallbacks(timeout)
-                    activity.startActivity(Intent(activity, WebActivity::class.java))
+                    if (ui) {
+                        activity.startActivity(Intent(activity, WebActivity::class.java))
+                    } else {
+                        main.postDelayed(timeout, JOB_TIMEOUT_MS)
+                    }
                 }
                 EVENT -> channel.invokeMethod("event", json, object : MethodChannel.Result {
                     override fun success(value: Any?) = send(message(EVENT, value as? String))
@@ -94,7 +101,7 @@ class SessionBridge(private val activity: Activity, engine: FlutterEngine) {
                 .putExtra("id", id).putExtra("job", job).putExtra("reply", receiver)
             active[ui] = this
             if (activity.bindService(intent, this, Context.BIND_AUTO_CREATE)) {
-                main.postDelayed(timeout, 60000)
+                main.postDelayed(timeout, STARTUP_TIMEOUT_MS)
             } else finish()
         }
 

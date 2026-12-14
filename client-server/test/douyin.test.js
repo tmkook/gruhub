@@ -104,17 +104,21 @@ test('支付宝 H5 直连，拒绝缺失交易号和错误渠道', async () => {
   }
 });
 
-test('查单需同时核对状态、金额和交易号，失败不认定为已付', async () => {
-  const good = { order_id: 'T', money: 100, status: 1 };
+test('查单按状态与金额认定已付，不依赖接口回显交易号', async () => {
+  // 真实接口只回状态、金额与创建时间，不回 order_id（order_id 是查询条件）。
+  const good = { money: 100, status: 1, create_time: 1797271097 };
   for (const data of [
     good,
+    { ...good, order_id: 'T' },
     { ...good, money: 99 },
-    { ...good, order_id: 'other' },
     { ...good, status: 0 },
     { status: 1 },
+    {},
   ]) {
     const { adapter } = fixture({}, [{ status_code: 0, data }]);
-    expect((await adapter.queryOrder({ tradeNo: 'T', amount: 100 })).paid).toBe(data === good);
+    expect((await adapter.queryOrder({ tradeNo: 'T', amount: 100 })).paid).toBe(
+      data.status === 1 && data.money === 100,
+    );
   }
 });
 

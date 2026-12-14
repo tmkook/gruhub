@@ -80,18 +80,12 @@ class _AppShellState extends State<AppShell> {
             );
           }
           if (account == null || data['action'] != 'record') return false;
-          final res = WebViewCreateResult.fromMap(data);
           ctrl.recordOrderAttempt(
             accountId: key,
             amount: data['amount'],
             channel: PayChannel.values.byName(data['channel']),
+            result: WebViewCreateResult.fromMap(data),
             isTest: true,
-            success: res.ok,
-            tradeNo: res.tradeNo,
-            payUrl: res.payUrl,
-            schemaUrl: res.schemaUrl,
-            errorMessage: res.reason,
-            abnormalType: res.abnormalType,
           );
           return true;
         }
@@ -146,8 +140,15 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final isMobile = width < 640;
-    final isOnline = widget.controller.online;
-    final statusText = isOnline ? '在线 · ${widget.controller.pingMs}ms' : '离线';
+    final ctrl = widget.controller;
+    final isOnline = ctrl.online;
+    // 在线只展示延迟，断开/重连才展示状态文案。
+    final linkText = isOnline
+        ? '${ctrl.pingMs}ms'
+        : (ctrl.reconnecting ? '重连中' : '离线');
+    final linkTone = isOnline
+        ? BadgeTone.success
+        : (ctrl.reconnecting ? BadgeTone.warn : BadgeTone.neutral);
 
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -160,7 +161,6 @@ class _AppShellState extends State<AppShell> {
             14,
           ),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
                 _titles[_tabIndex],
@@ -170,11 +170,15 @@ class _AppShellState extends State<AppShell> {
                   letterSpacing: -0.3,
                 ),
               ),
-              if (_tabIndex == 0)
+              const Spacer(),
+              if (_tabIndex == 0) ...[
                 PillBadge(
-                  text: statusText,
-                  tone: isOnline ? BadgeTone.success : BadgeTone.neutral,
+                  text: ctrl.deviceReady ? '接单中' : '未开启',
+                  tone: ctrl.deviceReady ? BadgeTone.success : BadgeTone.neutral,
                 ),
+                const SizedBox(width: 6),
+                PillBadge(text: linkText, tone: linkTone),
+              ],
             ],
           ),
         ),
@@ -184,12 +188,20 @@ class _AppShellState extends State<AppShell> {
             child: IndexedStack(
               index: _tabIndex,
               children: [
-                HomePage(
-                  controller: widget.controller,
-                  onAddAccount: (profile) => _openBrowser(profile: profile),
-                  onOpenBrowser: (id) => _openBrowser(accountId: id),
+                // 倒计时、冷却秒数只随本机时钟刷新，不牵动全局状态树。
+                ValueListenableBuilder<DateTime>(
+                  valueListenable: widget.controller.clock,
+                  builder: (_, _, _) => HomePage(
+                    controller: widget.controller,
+                    onAddAccount: (profile) => _openBrowser(profile: profile),
+                    onOpenBrowser: (id) => _openBrowser(accountId: id),
+                  ),
                 ),
-                OrdersPage(controller: widget.controller),
+                ValueListenableBuilder<DateTime>(
+                  valueListenable: widget.controller.clock,
+                  builder: (_, _, _) =>
+                      OrdersPage(controller: widget.controller),
+                ),
                 LogsPage(controller: widget.controller),
                 SettingsPage(controller: widget.controller),
               ],

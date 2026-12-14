@@ -175,9 +175,9 @@ enum AccountAbnormalType {
 }
 
 enum PayChannel {
+  cashier('收银台'),
   wechat('微信'),
-  alipay('支付宝'),
-  cashier('收银台');
+  alipay('支付宝');
 
   const PayChannel(this.label);
   final String label;
@@ -373,14 +373,15 @@ class LocalAccount {
     if (isDailyLimitReached) {
       return '已达日限额（¥${formatAmount(dailyLimit)}）';
     }
-    if (acceptStatus == AcceptStatus.paused) {
-      return '暂停接单';
+    // 暂停时不展示状态文案，避免与右侧「暂停」标签重复。
+    if (acceptStatus != AcceptStatus.receiving) {
+      return '';
     }
     final wait = intervalWaitSeconds(now, minCooldownSeconds);
     if (wait > 0) {
       return '冷却中 (${wait}s)';
     }
-    return '正在接单';
+    return '';
   }
 
   LocalAccount copyWith({
@@ -653,6 +654,15 @@ class LocalOrderRecord {
     'expires_at': expiresAt.millisecondsSinceEpoch,
     'created_at': createdAt.millisecondsSinceEpoch,
   };
+
+  /// 容错解析：服务端单条订单异常（如未知支付渠道）时跳过，不打断整批同步。
+  static LocalOrderRecord? tryFromSyncMap(Map<String, dynamic> map) {
+    try {
+      return LocalOrderRecord.fromSyncMap(map);
+    } catch (_) {
+      return null;
+    }
+  }
 
   factory LocalOrderRecord.fromSyncMap(Map<String, dynamic> map) {
     final key = (map['order_key'] ?? map['order_no'] ?? map['id'] ?? '')
