@@ -1,0 +1,50 @@
+{
+  "name": "boss-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#library/*": "./src/library/*",
+    "#database": "./src/database/index.ts",
+    "#database/*": "./src/database/*",
+    "#env": "./src/env.ts"
+  },
+  "scripts": {
+    "dev": "bun run css:build && bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "css:build": "for s in vega nova maia lyra mira luma sera rhea; do bunx @tailwindcss/cli -i ./src/styles/themes/$s.css -o ./public/static/themes/$s.css --minify || exit 1; done",
+    "css:watch": "bunx @tailwindcss/cli -i ./src/styles/themes/vega.css -o ./public/static/themes/vega.css --watch",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:studio": "drizzle-kit studio",
+    "seed:system": "bun src/database/seed.ts system",
+    "seed:demo": "bun src/database/seed.ts demo",
+    "test": "bun test",
+    "test:integration": "bun --no-env-file test/integration.ts",
+    "test:local": "env -i PATH=\"$PATH\" HOME=\"$HOME\" TMPDIR=\"${TMPDIR:-/tmp}\" CI=true NODE_ENV=test sh test/local.sh",
+    "typecheck": "tsc --noEmit",
+    "jobs": "bun src/commands/schedule.ts",
+    "job": "bun src/commands/execute.ts",
+    "build": "bun run typecheck && bun run css:build"
+  },
+  "dependencies": {
+    "@hono/standard-validator": "^0.4.1",
+    "basecoat-css": "^1.4.5",
+    "better-auth": "^1.7.30",
+    "drizzle-orm": "^0.45.4",
+    "flatpickr": "^4.6.13",
+    "hono": "^5.0.2",
+    "postgres": "^4.3.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7",
+    "pino": "^10.4.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "@types/bun": "^1.4.5",
+    "@types/qrcode": "^1.5.6",
+    "drizzle-kit": "^0.31.11",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2"
+  }
+}

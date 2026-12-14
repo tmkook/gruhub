@@ -355,6 +355,9 @@ export function UpstreamPage(props: {
               ) : (
                 props.items.map((row) => {
                   const actions: RowActionItem[] = [];
+                  if (props.write && kind === "accounts") {
+                    actions.push({ label: "测试", dialog: `test-${row.id}` });
+                  }
                   if (props.write && kind !== "pool") {
                     actions.push({ label: "编辑", dialog: `edit-${row.id}` });
                   }
@@ -501,6 +504,27 @@ export function UpstreamPage(props: {
 
       {props.items.map((row) => (
         <>
+          {props.write && kind === "accounts" ? (
+            <FormDialog
+              id={`test-${row.id}`}
+              label={`测试建单 · ${String(row.nickname || row.external_id || `#${row.id}`)}`}
+              action={`${path}/${row.id}/test`}
+              submitLabel="发起测试"
+            >
+              <p class="text-sm text-muted-foreground">
+                对当前核销账号发起一笔网关建单验证。建单成功后将订单放入核销码池并自动恢复账号就绪状态。
+              </p>
+              <TextField
+                id={`test-${row.id}-amount`}
+                name="amount"
+                label={`测试金额（${String(row.currency ?? "")} 最小单位）`}
+                type="number"
+                min={1}
+                value={String(Math.max(Number(row.client_min_amount ?? 0), 100))}
+                required
+              />
+            </FormDialog>
+          ) : null}
           {props.write && kind !== "pool" ? (
             <FormDialog
               id={`edit-${row.id}`}

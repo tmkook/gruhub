@@ -68,9 +68,9 @@ export async function authorize(
     where c.id=${owner.clientId} and d.id=${owner.deviceId} and g.id=${owner.gatewayId}
       and c.enabled and d.enabled and g.enabled and c.deleted_at is null and d.deleted_at is null and g.deleted_at is null
     for share of c,d,g
-    on conflict(gateway_id,external_id) do update set nickname=excluded.nickname,balance=excluded.balance,
+    on conflict(gateway_id,external_id) where deleted_at is null do update set nickname=excluded.nickname,balance=excluded.balance,
       cookie=excluded.cookie,user_agent=coalesce(excluded.user_agent,a.user_agent),login_status=true,last_check_at=now(),updated_at=now()
-    where a.device_id=excluded.device_id and a.client_id=excluded.client_id and a.deleted_at is null and a.enabled
+    where a.device_id=excluded.device_id and a.client_id=excluded.client_id and a.enabled
     returning id`;
   if (!rows.length) throw new ClientError("该账号无法在当前设备授权");
 }

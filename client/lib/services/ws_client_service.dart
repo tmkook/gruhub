@@ -521,10 +521,6 @@ class WsClientService extends ChangeNotifier {
     }
   }
 
-  Future<void> setAccountReady(int accountId, bool ready) async {
-    await perform('account.ready', {'id': accountId, 'ready': ready});
-  }
-
   Future<void> revokeAccount(int accountId) async {
     final ok = await perform('account.revoke', {'id': accountId});
     if (ok) {

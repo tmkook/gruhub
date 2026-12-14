@@ -93,10 +93,6 @@ class HomePage extends StatelessWidget {
             _AccountCard(
               account: account,
               disabled: disabled,
-              onToggleReady: () => client.setAccountReady(
-                account.id,
-                !account.readyStatus,
-              ),
               onReauthorize: () => onOpenBrowser(account.id),
               onRevoke: () async {
                 final confirmed = await showDialog<bool>(
@@ -234,14 +230,12 @@ class _AccountCard extends StatelessWidget {
   const _AccountCard({
     required this.account,
     required this.disabled,
-    required this.onToggleReady,
     required this.onReauthorize,
     required this.onRevoke,
   });
 
   final AccountInfo account;
   final bool disabled;
-  final VoidCallback onToggleReady;
   final VoidCallback onReauthorize;
   final VoidCallback onRevoke;
 
@@ -253,8 +247,6 @@ class _AccountCard extends StatelessWidget {
             ? ('已授权', ConnectionTone.on)
             : ('待授权', ConnectionTone.busy);
 
-    final toggleBlocked =
-        !account.readyStatus && (!account.enabled || !account.loginStatus);
     final reauthBlocked = !account.enabled;
     final revokeBlocked = !account.loginStatus;
 
@@ -334,11 +326,6 @@ class _AccountCard extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  OutlinedButton(
-                    onPressed: (disabled || toggleBlocked) ? null : onToggleReady,
-                    style: _smallBtnStyle,
-                    child: Text(account.readyStatus ? '暂停' : '恢复'),
-                  ),
                   OutlinedButton(
                     onPressed: (disabled || reauthBlocked) ? null : onReauthorize,
                     style: _smallBtnStyle,

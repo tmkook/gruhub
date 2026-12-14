@@ -1,0 +1,59 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../models/client_models.dart';
+import '../ui/isolated_webview_page.dart';
+import '../ui/theme.dart';
+import 'web_session.dart';
+import 'webview_order_executor.dart';
+
+/// Entry for a private Android process. No WS, preferences or timers are started.
+Future<void> runWebWorker({
+  Future<void> Function(Map<String, dynamic>)? check,
+}) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  const channel = WebSession.worker;
+  Future<void> done(Map<String, dynamic> result) =>
+      channel.invokeMethod<void>('done', jsonEncode(result));
+  try {
+    final job = jsonDecode(
+      (await channel.invokeMethod<String>('request'))!,
+    ) as Map<String, dynamic>;
+    if (check != null && job['action'] == 'check') {
+      await check(job);
+      await done({'ok': true});
+    } else if (job['action'] == 'browser') {
+      final navigator = GlobalKey<NavigatorState>();
+      runApp(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: buildGruPayTheme(),
+          home: const SizedBox.shrink(),
+        ),
+      );
+      await WidgetsBinding.instance.endOfFrame;
+      final route = MaterialPageRoute<bool>(
+        builder: (_) => IsolatedWebViewPage(
+          id: job['id'],
+          script: job['script'],
+          initialUrl: job['url'],
+          deviceProfile: DeviceProfile.fromJson(job['device']),
+          account: job['account'] == null
+              ? null
+              : LocalAccount.fromSyncMap(job['account']),
+          onEvent: (event) async =>
+              await channel.invokeMethod<String>('event', jsonEncode(event)) ==
+              'true',
+        ),
+      );
+      await navigator.currentState!.push(route);
+      await route.completed;
+      await done({'ok': true});
+    } else {
+      await done(await WebViewOrderExecutor.execute(job));
+    }
+  } catch (error) {
+    await done({'error': error.toString()});
+  }
+}

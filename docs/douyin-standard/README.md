@@ -32,12 +32,12 @@
 - `qrcode` / `qr` / `扫码` → `qrcode`
 - 留空或 `other` → 未指定渠道（仅匹配支持收银台的入口，当前为 `pc`）
 
-### 2.2 内部入口轮询与故障切换（代码内置）
+### 2.2 入口绑定与风控防护规则（代码内置）
 
-- 每次建单从 `DOUYIN_ENTRIES` 中自动筛选 `supports(channel) === true` 的入口列表。
-- 候选入口数 > 1 时，按网关维度的进程内游标做 Round-Robin 轮询。
-- 遇到非登录失效类错误（风控、上游异常、超时）且存在备用入口时，自动依次切换下一入口重试；遇到 `DouyinAuthExpiredError`（`20003` / `4005436`）立即终止并失效账号凭证，不做切换重试。
-- 若某个账号在所有可用入口轮询切换后仍建单失败（排除设备离线与登录失效），自动将该账号 `ready_status` 置为 `false` 暂停分配（保留登录态，核实后可手动恢复就绪）。
+- 每次建单根据账号登录时采集的 `user_agent` 固定绑定单一入口（移动端 UA 绑定 `h5`，桌面端 UA 绑定 `pc`；若目标渠道仅支持单一入口如 `qrcode` 仅支持 `pc`，则使用支持该渠道的首选入口），避免同一账号在 `h5` 与 `pc` 间来回切换导致设备指纹漂移。
+- 每次建单仅尝试单一匹配入口，遇上游风控（频繁、违规）、业务拒绝或登录失效时立即中止，不做同账号跨入口二次重试。
+- 遇到 `DouyinAuthExpiredError`（`20003` / `4005436`）立即失效账号凭证；遇到其他建单失败（排除设备离线与登录失效）自动将该账号 `ready_status` 置为 `false` 暂停分配（保留登录态，待后台「测试」建单通过后恢复就绪）。
+- 账号调度采用 **LRU（最久未下单优先）** 并限制单账号最小建单间隔（20 秒）与单账号未支付有效码池上限（3 笔）；批量预建单在连续建单间增加 3~6 秒随机抖动间隔。
 - 码池 `agent_pay_codes.pay_params` 记录 `mode` 与 `pay_channel`，预建单匹配按 `pay_channel` 匹配。
 
 ---
@@ -69,6 +69,7 @@ PC 与 H5 均通过 `HEAD /webcast/wallet_api/diamond_buy_external_safe` 获取 
 | `source` / `platform` | `8` / `unknown` | `5` / `iphone` |
 | `recharge_channel` | `{"l1":"web","l2":"pc","l3":"browser"}` | `{"l1":"web","l2":"h5","l3":"browser"}` |
 
+- 建单请求统一从 Cookie 提取 `s_v_web_id` 填入 `fp`（缺失时自动生成并同步写入 Cookie），透传 `short_id`、`msToken`，在 `extra` 中附带与当前 UA 平台匹配的 `sharkParams`（`screen_size`、`mouse_area`、`page_stay_time`），并补齐 `Sec-Fetch-*`、`Accept-Language` 等浏览器标准请求头。
 - `h5` 入口：建单携带 `caijing_pay_params`（微信 `wx / WX_H5`，支付宝 `alipay / ALI_H5`），从 `data.params` 严格提取 `https://` 协议的 `mweb_url` 或 `url` / `alipay_url`。
 - `pc` 入口：建单获得 `cashdesk_pc` 后，若指定渠道则依次通过设备 WSS 代理调用 `tp-pay.snssdk.com` 的 `trade_create` / `trade_confirm` 提取 `qrcode`、`wx` 或 `alipay` 链接。
 
@@ -81,3 +82,7 @@ PC 与 H5 均通过 `HEAD /webcast/wallet_api/diamond_buy_external_safe` 获取 
 - 状态映射：`status === 1` 且订单号/金额校验通过 → `paid`；`status === 0` → `pending`；`status === 2` → `failed`；其余或接口报错 → `unknown`。
 - 登录失效错误码：`20003`、`4005436`，触发 `DouyinAuthExpiredError` 并失效对应核销账号凭证。
 - 关单清理码池：`orders.service.ts` 在关单事务内按 `order_id` 直接将关联的未终态 `agent_pay_codes` 标记为失效（`pay_status = 2, enabled = false`），无需耦合具体 `adapter_uri`。
+
+## client-server 与 client-v2 的脚本契约
+
+三端业务参数 ptcode 固定为 cashier、wechat、alipay。上述旧版 payment 的渠道别名不适用于新建单接口。仅在抖音收银台协议内部使用 wx、qrcode。脚本 createOrder 接收 price（正整数分）、ptcode，并据此决定是否确认。cashier 不确认，微信与支付宝按渠道提取链接。queryOrder 对照订单号、金额及支付状态，异常不确认支付。客户端按登录接口提供的 SHA-256 校验脚本，不使用校验失败或已过期的缓存。

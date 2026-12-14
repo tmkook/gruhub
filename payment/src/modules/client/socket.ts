@@ -382,14 +382,13 @@ export const websocket: Bun.WebSocketHandler<SocketData> = {
             await authorize(s, channel, m.grant, m.id, m.user_agent);
             break;
           case "account.ready":
+            throw new ClientError("不允许在客户端切换账号就绪状态");
           case "account.revoke": {
             const rows =
-              m.type === "account.ready"
-                ? await client`update client_device_accounts set ready_status=${m.ready},updated_at=now() where id=${m.id} and device_id=${s.deviceId}
-                and deleted_at is null and (not ${m.ready} or (enabled and login_status)) returning id`
-                : await client`update client_device_accounts set cookie=null,extra=null,ready_status=false,login_status=false,updated_at=now()
-                where id=${m.id} and device_id=${s.deviceId} and deleted_at is null returning id`;
+              await client`update client_device_accounts set cookie=null,extra=null,ready_status=false,login_status=false,updated_at=now()
+              where id=${m.id} and device_id=${s.deviceId} and deleted_at is null returning id`;
             if (!rows.length) throw new ClientError("账号状态不允许此操作");
+            break;
           }
         }
         reply(ws, id, await snapshot(s));

@@ -83,8 +83,18 @@ describe("douyin gateway client", () => {
       expect(url.searchParams.get("customized_price")).toBe("1000");
       expect(url.searchParams.get("customized_diamond_count_x_10")).toBe("1000");
       expect(url.searchParams.get("diamond_id")).toBe("888888");
+      expect(url.searchParams.get("short_id")).toBe("889900");
+      expect(url.searchParams.get("msToken")).toBe("ms_tok_1");
+      const fp = url.searchParams.get("fp") ?? "";
+      expect(fp).toStartWith("verify_");
+      const extra = JSON.parse(url.searchParams.get("extra") ?? "{}");
+      const shark = JSON.parse(extra.sharkParams ?? "{}");
+      expect(shark.screen_size.x).toBeGreaterThan(1000);
+      expect(shark.page_stay_time).toBeGreaterThanOrEqual(5);
       const headers = init?.headers as Record<string, string>;
       expect(headers["x-secsdk-csrf-token"]).toBe("tok_abc123");
+      expect(headers["Sec-Fetch-Site"]).toBe("same-origin");
+      expect(headers["Cookie"]).toContain(`s_v_web_id=${fp}`);
       return jsonResponse({
         status_code: 0,
         data: {
@@ -96,7 +106,7 @@ describe("douyin gateway client", () => {
     };
 
     const res = await createDouyinOrder(
-      { amount: 1000, cookie: "sessionid=ok" },
+      { amount: 1000, cookie: "sessionid=ok; msToken=ms_tok_1", shortId: "889900" },
       {},
       mockFetch,
     );
@@ -496,7 +506,7 @@ describe("douyin gateway client", () => {
     expect(() => loadAdapter("douyin_h5")).toThrow(UnsupportedAdapterError);
   });
 
-  test("DouyinAdapter dispatches channel from gatewayPayType and round-robins h5/pc", async () => {
+  test("DouyinAdapter binds entry mode strictly to account userAgent platform", async () => {
     resetDouyinModeCursors();
     const seenModes: string[] = [];
 
@@ -510,12 +520,12 @@ describe("douyin gateway client", () => {
           return jsonResponse({
             status_code: 0,
             data: {
-              order_id: "dy_h5_rr",
+              order_id: "dy_h5_ua",
               pay_type: "2",
               params: JSON.stringify({
                 ptcode: "wx",
                 data: JSON.stringify({
-                  mweb_url: "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=rr_h5",
+                  mweb_url: "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=ua_h5",
                 }),
               }),
             },
@@ -524,9 +534,9 @@ describe("douyin gateway client", () => {
         return jsonResponse({
           status_code: 0,
           data: {
-            order_id: "dy_pc_rr",
+            order_id: "dy_pc_ua",
             pay_type: "1",
-            params: "https://tp-pay.snssdk.com/cashdesk_pc?papi_id=pc_papi_rr",
+            params: "https://tp-pay.snssdk.com/cashdesk_pc?papi_id=pc_papi_ua",
           },
         });
       }
@@ -537,7 +547,7 @@ describe("douyin gateway client", () => {
           code: "CA0000",
           error: null,
           process: scene === "pc" ? "proc_pc" : "proc_h5",
-          data: { trade_info: { trade_no: "trade_rr" } },
+          data: { trade_info: { trade_no: "trade_ua" } },
         });
       }
       if (url.includes("/tp.cashier.trade_confirm")) {
@@ -550,7 +560,7 @@ describe("douyin gateway client", () => {
               pay_params: {
                 ptcode: "qrcode",
                 data: JSON.stringify({
-                  data: "https://tp-pay.snssdk.com/caijing/qrcode/redirect?papi_id=qr_rr&use_native=1",
+                  data: "https://tp-pay.snssdk.com/caijing/qrcode/redirect?papi_id=qr_ua&use_native=1",
                 }),
               },
             },
@@ -564,7 +574,7 @@ describe("douyin gateway client", () => {
               ptcode: "wx",
               trade_type: "MWEB",
               data: JSON.stringify({
-                mweb_url: "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=rr_pc",
+                mweb_url: "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=ua_pc",
               }),
             },
           },
@@ -580,13 +590,15 @@ describe("douyin gateway client", () => {
 
     const r1 = await adapter.createOrder({
       amount: 100,
-      cookie: "sessionid=ok",
+      cookie: "sessionid=ok; s_v_web_id=verify_fixed_fp",
+      userAgent: DEFAULT_DOUYIN_H5_UA,
       orderExpirySeconds: 300,
       fetchImpl: mockFetch,
     });
     const r2 = await adapter.createOrder({
       amount: 100,
       cookie: "sessionid=ok",
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36",
       orderExpirySeconds: 300,
       fetchImpl: mockFetch,
     });
@@ -594,91 +606,37 @@ describe("douyin gateway client", () => {
     expect(seenModes).toEqual(["h5", "pc"]);
     expect(r1.mode).toBe("h5");
     expect(r1.payChannel).toBe("wx");
-    expect(r1.payUrl).toContain("prepay_id=rr_h5");
+    expect(r1.payUrl).toContain("prepay_id=ua_h5");
     expect(r2.mode).toBe("pc");
     expect(r2.payChannel).toBe("wx");
-    expect(r2.payUrl).toContain("prepay_id=rr_pc");
+    expect(r2.payUrl).toContain("prepay_id=ua_pc");
   });
 
-  test("DouyinAdapter fails over to alternate mode on api error, but stops on auth expired", async () => {
+  test("DouyinAdapter does not retry across modes on risk error or auth expired", async () => {
     resetDouyinModeCursors();
-    const attempts: string[] = [];
+    const riskAttempts: string[] = [];
 
-    const failoverFetch = async (input: string | URL, init?: RequestInit) => {
-      const url = String(input);
+    const riskFetch = async (input: string | URL, init?: RequestInit) => {
       if (init?.method === "HEAD") return headCsrfResponse();
-      if (url.includes("/diamond_buy_external_safe/")) {
-        const isH5 = new URL(url).searchParams.get("platform") === "iphone";
-        attempts.push(isH5 ? "h5" : "pc");
-        if (isH5) {
-          return jsonResponse({ status_code: 99999, data: { prompts: "h5 risk blocked" } });
-        }
-        return jsonResponse({
-          status_code: 0,
-          data: {
-            order_id: "dy_pc_fo",
-            pay_type: "1",
-            params: "https://tp-pay.snssdk.com/cashdesk_pc?papi_id=pc_papi_fo",
-          },
-        });
-      }
-      if (url.includes("/tp.cashier.trade_create")) {
-        return jsonResponse({
-          code: "CA0000",
-          error: null,
-          process: "proc_fo",
-          data: { trade_info: { trade_no: "trade_fo" } },
-        });
-      }
-      if (url.includes("/tp.cashier.trade_confirm")) {
-        const body = new URLSearchParams(String(init?.body ?? ""));
-        if (body.get("scene") === "pc") {
-          return jsonResponse({
-            code: "CA0000",
-            error: null,
-            data: {
-              pay_params: {
-                ptcode: "qrcode",
-                data: JSON.stringify({
-                  data: "https://tp-pay.snssdk.com/caijing/qrcode/redirect?papi_id=qr_fo&use_native=1",
-                }),
-              },
-            },
-          });
-        }
-        return jsonResponse({
-          code: "CA0000",
-          error: null,
-          data: {
-            pay_params: {
-              ptcode: "alipay",
-              trade_type: "ALI_WAP",
-              data: JSON.stringify({
-                url: "https://mclient.alipay.com/cashier/mobilepay.htm?invoke=fo_ali",
-              }),
-            },
-          },
-        });
-      }
-      throw new Error(`unexpected url: ${url}`);
+      riskAttempts.push(new URL(String(input)).searchParams.get("platform") === "iphone" ? "h5" : "pc");
+      return jsonResponse({ status_code: 4005136, data: { prompts: "操作过于频繁，请稍后再试" } });
     };
 
     const adapter = new DouyinAdapter({
       gatewayId: 102,
       gatewayPayType: "alipay",
     });
-    const res = await adapter.createOrder({
-      amount: 100,
-      cookie: "sessionid=ok",
-      orderExpirySeconds: 300,
-      fetchImpl: failoverFetch,
-    });
-    expect(attempts).toEqual(["h5", "pc"]);
-    expect(res.mode).toBe("pc");
-    expect(res.payChannel).toBe("alipay");
-    expect(res.payUrl).toBe("https://mclient.alipay.com/cashier/mobilepay.htm?invoke=fo_ali");
+    await expect(
+      adapter.createOrder({
+        amount: 100,
+        cookie: "sessionid=ok",
+        userAgent: DEFAULT_DOUYIN_H5_UA,
+        orderExpirySeconds: 300,
+        fetchImpl: riskFetch,
+      }),
+    ).rejects.toBeInstanceOf(DouyinApiError);
+    expect(riskAttempts).toEqual(["h5"]);
 
-    // Auth expired should NOT fail over to the other mode
     const authAttempts: string[] = [];
     const authExpiredFetch = async (input: string | URL, init?: RequestInit) => {
       if (init?.method === "HEAD") return headCsrfResponse();
@@ -693,6 +651,6 @@ describe("douyin gateway client", () => {
         fetchImpl: authExpiredFetch,
       }),
     ).rejects.toBeInstanceOf(DouyinAuthExpiredError);
-    expect(authAttempts.length).toBe(1);
+    expect(authAttempts).toEqual(["pc"]);
   });
 });

@@ -57,6 +57,7 @@ export interface DouyinQueryOrderResult {
 export interface DouyinEntryContext {
   amount: number;
   cookie: string;
+  shortId?: string;
   channel?: DouyinChannel;
   userAgent?: string | null;
   orderExpirySeconds: number;
@@ -166,10 +167,80 @@ function apiMessage(json: JsonObj | null, fallback: string): string {
   return fallback;
 }
 
+export function isMobileUserAgent(ua?: string | null): boolean {
+  return typeof ua === "string" && /Mobile|iPhone|iPad|Android/i.test(ua);
+}
+
+function parseCookieValue(cookie: string, name: string): string {
+  const target = name.toLowerCase();
+  for (const part of cookie.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim().toLowerCase();
+    if (key === target) {
+      return part.slice(idx + 1).trim();
+    }
+  }
+  return "";
+}
+
+function generateVerifyFp(): string {
+  const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+  const ts = Date.now().toString(36);
+  const arr = new Array<string>(36).fill("");
+  arr[8] = arr[13] = arr[18] = arr[23] = "_";
+  arr[14] = "4";
+  for (let i = 0; i < 36; i++) {
+    if (!arr[i]) {
+      const r = Math.floor(Math.random() * chars.length);
+      arr[i] = i === 19 ? chars[(r & 3) | 8]! : chars[r]!;
+    }
+  }
+  return `verify_${ts}_${arr.join("")}`;
+}
+
+function ensureVerifyFp(cookie: string): { cookie: string; fp: string } {
+  const existing = parseCookieValue(cookie, "s_v_web_id");
+  if (existing) return { cookie, fp: existing };
+  const fp = generateVerifyFp();
+  const trimmed = cookie.trim();
+  const merged = trimmed
+    ? `${trimmed.replace(/;\s*$/, "")}; s_v_web_id=${fp}`
+    : `s_v_web_id=${fp}`;
+  return { cookie: merged, fp };
+}
+
+function randomInt(min: number, max: number): number {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+function buildSharkParams(isMobile: boolean): string {
+  const screens = isMobile
+    ? [
+        { x: 390, y: 844 },
+        { x: 414, y: 896 },
+        { x: 430, y: 932 },
+      ]
+    : [
+        { x: 1440, y: 900 },
+        { x: 1920, y: 1080 },
+        { x: 2560, y: 1440 },
+      ];
+  const screen = screens[randomInt(0, screens.length - 1)]!;
+  return JSON.stringify({
+    screen_size: screen,
+    mouse_area: {
+      x: randomInt(Math.floor(screen.x * 0.2), Math.floor(screen.x * 0.85)),
+      y: randomInt(Math.floor(screen.y * 0.25), Math.floor(screen.y * 0.85)),
+    },
+    page_stay_time: isMobile ? randomInt(4, 18) : randomInt(5, 25),
+  });
+}
+
 function resolveUa(isMobile: boolean, accountUserAgent?: string | null): string {
   if (typeof accountUserAgent === "string" && accountUserAgent.trim()) {
     const trimmed = accountUserAgent.trim();
-    if (!isMobile || /Mobile|iPhone|iPad|Android/i.test(trimmed)) {
+    if (!isMobile || isMobileUserAgent(trimmed)) {
       return trimmed;
     }
   }
@@ -185,6 +256,12 @@ function douyinHeaders(
   return {
     "User-Agent": ua,
     Accept: "application/json, text/plain, */*",
+    "Accept-Language": "zh-CN,zh;q=0.9",
+    "Cache-Control": "no-cache",
+    Pragma: "no-cache",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Dest": "empty",
     Cookie: cookie,
     Referer: referer,
     Origin: `https://${DEFAULT_DOUYIN_HOST}`,
@@ -258,9 +335,13 @@ async function tpPost(
     headers: {
       "User-Agent": ua,
       Accept: "application/json, text/plain, */*",
+      "Accept-Language": "zh-CN,zh;q=0.9",
       "Content-Type": "application/x-www-form-urlencoded",
       Referer: referer,
       Origin: TP_PAY_ORIGIN,
+      "Sec-Fetch-Site": "same-origin",
+      "Sec-Fetch-Mode": "cors",
+      "Sec-Fetch-Dest": "empty",
       "x-tt-env": "prod",
       devinfo: JSON.stringify({ req_ip: "", ua, version: "3.1.1" }),
     },
@@ -305,16 +386,16 @@ async function confirmPcCashdesk(
   })();
   if (!pcPapiId) throw new DouyinApiError("抖音 PC 收银台链接缺少 papi_id");
 
-  const riskOf = (ua: string) =>
+  const riskOf = (ua: string, scene: "pc" | "h5") =>
     JSON.stringify({
-      os_version: "",
+      os_version: scene === "h5" ? "18.5" : "10_15_7",
       version_code: "",
       did: "",
       iid: "",
-      aid: "",
-      app_name: "",
-      device_platform: "",
-      device_type: "",
+      aid: "1128",
+      app_name: "aweme",
+      device_platform: scene === "h5" ? "iphone" : "pc",
+      device_type: scene === "h5" ? "iPhone" : "Macintosh",
       user_agent: ua,
     });
 
@@ -323,7 +404,7 @@ async function confirmPcCashdesk(
     "/gateway-cashier/tp.cashier.trade_create",
     {
       scene: "pc",
-      risk_info: riskOf(pcUa),
+      risk_info: riskOf(pcUa, "pc"),
       biz_content: JSON.stringify({ params: { papi_id: pcPapiId } }),
     },
     cashdeskUrl,
@@ -342,7 +423,7 @@ async function confirmPcCashdesk(
     "/gateway-cashier/tp.cashier.trade_confirm",
     {
       scene: "pc",
-      risk_info: riskOf(pcUa),
+      risk_info: riskOf(pcUa, "pc"),
       process: pcProcess,
       channel_support_scene: CHANNEL_SCENE.qrcode,
       biz_content: JSON.stringify({
@@ -374,7 +455,7 @@ async function confirmPcCashdesk(
     "/gateway-cashier/tp.cashier.trade_create",
     {
       scene: "h5",
-      risk_info: riskOf(DEFAULT_DOUYIN_H5_UA),
+      risk_info: riskOf(DEFAULT_DOUYIN_H5_UA, "h5"),
       biz_content: JSON.stringify({ params: { papi_id: qrPapiId } }),
     },
     h5Referer,
@@ -393,7 +474,7 @@ async function confirmPcCashdesk(
     "/gateway-cashier/tp.cashier.trade_confirm",
     {
       scene: "h5",
-      risk_info: riskOf(DEFAULT_DOUYIN_H5_UA),
+      risk_info: riskOf(DEFAULT_DOUYIN_H5_UA, "h5"),
       process: h5Process,
       channel_support_scene: CHANNEL_SCENE[channel],
       biz_content: JSON.stringify({
@@ -479,17 +560,22 @@ const h5Entry: DouyinEntryStrategy = {
     }
     const ua = resolveUa(true, ctx.userAgent);
     const referer = `https://${DEFAULT_DOUYIN_HOST}/pay`;
+    const { cookie: effectiveCookie, fp } = ensureVerifyFp(ctx.cookie);
+    const msToken = parseCookieValue(effectiveCookie, "msToken");
     const query: Record<string, string> = {
       diamond_id: "666666",
       source: "5",
       way: "0",
       aid: "1128",
       platform: "iphone",
+      fp,
+      ...(ctx.shortId ? { short_id: ctx.shortId } : {}),
       customized_price: String(ctx.amount),
       customized_diamond_count_x_10: String(ctx.amount),
       biz_extra: JSON.stringify({ is_default_package: "0" }),
       extra: JSON.stringify({
         domin_type: 1,
+        sharkParams: buildSharkParams(true),
         create_pay_type: "1",
         caijing_pay_params: JSON.stringify({
           ptcode: channel,
@@ -508,11 +594,12 @@ const h5Entry: DouyinEntryStrategy = {
       two_factory_auth_verify_info: "",
       recharge_channel: JSON.stringify({ l1: "web", l2: "h5", l3: "browser" }),
       redirect_url: DEFAULT_REDIRECT_URL,
+      ...(msToken ? { msToken } : {}),
     };
 
     const { orderId, payType, data } = await postDiamondBuy(
       query,
-      ctx.cookie,
+      effectiveCookie,
       ua,
       referer,
       ctx.timeoutMs,
@@ -576,27 +663,36 @@ const pcEntry: DouyinEntryStrategy = {
   async createOrder(ctx) {
     const ua = resolveUa(false, ctx.userAgent);
     const referer = DEFAULT_REDIRECT_URL;
+    const { cookie: effectiveCookie, fp } = ensureVerifyFp(ctx.cookie);
+    const msToken = parseCookieValue(effectiveCookie, "msToken");
     const query: Record<string, string> = {
       diamond_id: "888888",
       source: "8",
       way: "0",
       aid: "1128",
       platform: "unknown",
+      fp,
+      ...(ctx.shortId ? { short_id: ctx.shortId } : {}),
       customized_price: String(ctx.amount),
       customized_diamond_count_x_10: String(ctx.amount),
       biz_extra: JSON.stringify({}),
-      extra: JSON.stringify({ is_net_bank_pay: 1, ab_test_type: "1" }),
+      extra: JSON.stringify({
+        is_net_bank_pay: 1,
+        ab_test_type: "1",
+        sharkParams: buildSharkParams(false),
+      }),
       guide_source: "pc_official_website",
       two_factory_auth_verify_info: "",
       recharge_channel: JSON.stringify({ l1: "web", l2: "pc", l3: "browser" }),
       redirect_url: DEFAULT_REDIRECT_URL,
       webcast_language: "zh",
       webcast_lang_locale: "zh-CN",
+      ...(msToken ? { msToken } : {}),
     };
 
     const { orderId, payType, data } = await postDiamondBuy(
       query,
-      ctx.cookie,
+      effectiveCookie,
       ua,
       referer,
       ctx.timeoutMs,
@@ -742,6 +838,7 @@ export async function createDouyinOrder(
   input: {
     amount: number;
     cookie: string;
+    shortId?: string;
     mode?: DouyinMode;
     payChannel?: string;
     userAgent?: string | null;
@@ -771,6 +868,7 @@ export async function createDouyinOrder(
   return entry.createOrder({
     amount: input.amount,
     cookie: input.cookie,
+    ...(input.shortId ? { shortId: input.shortId } : {}),
     channel,
     userAgent: input.userAgent,
     orderExpirySeconds: Number(input.orderExpirySeconds ?? 300),

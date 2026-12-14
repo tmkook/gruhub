@@ -51,6 +51,15 @@ export async function startBatch(
 
 class BatchError extends Error {}
 
+const BATCH_ACCOUNT_MIN_INTERVAL_SECONDS = 20;
+const BATCH_ACCOUNT_MAX_UNPAID_CODES = 3;
+const BATCH_MIN_JITTER_MS = 3_000;
+const BATCH_MAX_JITTER_MS = 6_000;
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
 async function run(task: BatchProgress) {
   while (task.completed < task.quantity) {
     const rows = await db.execute<{
@@ -62,17 +71,26 @@ async function run(task: BatchProgress) {
       select g.id gateway_id,c.id client_id,a.id account_id,g.currency from client_devices d
       join clients c on c.id=d.client_id join gateways g on g.id=c.gateway_id
       join client_device_accounts a on a.device_id=d.id
+      left join lateral (
+        select
+          max(p.created_at) as last_order_at,
+          count(*) filter (where p.pay_status = 0 and p.pay_expires > now() and p.deleted_at is null) as active_unpaid
+        from agent_pay_codes p
+        where p.account_id = a.id
+      ) stats on true
       where d.id=${task.device} and d.enabled and d.online_status and d.ready_status and d.deleted_at is null
         and c.enabled and c.deleted_at is null and g.enabled and g.direction='payin' and g.deleted_at is null
         and a.enabled and a.ready_status and a.login_status and a.deleted_at is null
+        and coalesce(stats.active_unpaid, 0) < ${BATCH_ACCOUNT_MAX_UNPAID_CODES}
+        and (stats.last_order_at is null or stats.last_order_at <= now() - (${BATCH_ACCOUNT_MIN_INTERVAL_SECONDS} * interval '1 second'))
         and c.balance >= ${task.amount} and c.min_amount <= ${task.amount}
         and (c.max_amount=0 or c.max_amount >= ${task.amount})
         and (c.daily_limit=0 or c.daily_limit >= ${task.amount} + (select coalesce(sum(pay_amount),0)
           from agent_pay_codes where client_id=c.id and pay_status=1 and paid_at >=
           (date_trunc('day',now() at time zone ${APP_TIMEZONE}) at time zone ${APP_TIMEZONE})))
-      order by a.priority desc, random() limit 1`);
+      order by a.priority desc, stats.last_order_at asc nulls first, random() limit 1`);
     const target = rows[0];
-    if (!target) throw new BatchError("设备、授权账号或客户额度不满足建单条件");
+    if (!target) throw new BatchError("设备、授权账号（或冷却/未支付上限）及客户额度不满足建单条件");
     const [gateway] = await db
       .select()
       .from(gateways)
@@ -134,5 +152,11 @@ async function run(task: BatchProgress) {
       })
       .where(eq(agent_pay_codes.id, record.id));
     task.completed++;
+    if (task.completed < task.quantity) {
+      const jitter =
+        BATCH_MIN_JITTER_MS +
+        Math.floor(Math.random() * (BATCH_MAX_JITTER_MS - BATCH_MIN_JITTER_MS + 1));
+      await sleep(jitter);
+    }
   }
 }

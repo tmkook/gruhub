@@ -8,6 +8,7 @@ import {
   agent_pay_codes,
   gateways,
 } from "#database/schema";
+import { loadAdapter } from "../gateways/factory";
 
 export const upstreamPages = {
   clients: { title: "核销客户", permission: "upstream.client", table: clients },
@@ -46,6 +47,7 @@ const fields = {
     r.device_name, r.device_model, r.device_uid, r.priority, r.region, r.city,
     r.online_status, r.ready_status, (select count(*) from client_device_accounts where device_id=r.id and deleted_at is null) accounts`,
   accounts: sql`r.client_id, coalesce(nullif(c.nickname, ''), c.username) client_name,
+    c.min_amount client_min_amount,
     r.device_id, coalesce(nullif(d.device_name, ''), d.device_model, d.device_uid) device_name,
     r.external_id, r.nickname, r.balance, r.priority, r.ready_status, r.login_status, r.last_check_at`,
   pool: sql`r.client_id, coalesce(nullif(c.nickname, ''), c.username) client_name,
@@ -165,6 +167,129 @@ export async function removeUpstream(
         updated_at: now,
       })
       .where(eq(parent, id));
+  });
+}
+
+export async function testUpstreamAccount(accountId: number, amount: number) {
+  const [target] = await db
+    .select({
+      accountId: client_device_accounts.id,
+      accountEnabled: client_device_accounts.enabled,
+      loginStatus: client_device_accounts.login_status,
+      cookie: client_device_accounts.cookie,
+      deviceId: client_devices.id,
+      deviceEnabled: client_devices.enabled,
+      deviceOnline: client_devices.online_status,
+      deviceDeletedAt: client_devices.deleted_at,
+      clientId: clients.id,
+      clientEnabled: clients.enabled,
+      clientDeletedAt: clients.deleted_at,
+      gatewayId: gateways.id,
+      gatewayEnabled: gateways.enabled,
+      gatewayDirection: gateways.direction,
+      gatewayDeletedAt: gateways.deleted_at,
+      currency: gateways.currency,
+      payType: gateways.pay_type,
+      adapterUri: gateways.adapter_uri,
+      adapterConfig: gateways.adapter_config,
+    })
+    .from(client_device_accounts)
+    .innerJoin(
+      client_devices,
+      eq(client_devices.id, client_device_accounts.device_id),
+    )
+    .innerJoin(clients, eq(clients.id, client_device_accounts.client_id))
+    .innerJoin(gateways, eq(gateways.id, client_device_accounts.gateway_id))
+    .where(
+      and(
+        eq(client_device_accounts.id, accountId),
+        isNull(client_device_accounts.deleted_at),
+      ),
+    )
+    .limit(1);
+
+  if (!target) throw new Error("核销账号不存在");
+  if (!target.accountEnabled) throw new Error("核销账号已停用");
+  if (!target.loginStatus || !target.cookie) {
+    throw new Error("核销账号未授权或登录已失效");
+  }
+  if (target.deviceDeletedAt || !target.deviceEnabled) {
+    throw new Error("所属设备不可用");
+  }
+  if (!target.deviceOnline) throw new Error("所属设备当前不在线");
+  if (target.clientDeletedAt || !target.clientEnabled) {
+    throw new Error("所属客户不可用");
+  }
+  if (
+    target.gatewayDeletedAt ||
+    !target.gatewayEnabled ||
+    target.gatewayDirection !== "payin"
+  ) {
+    throw new Error("所属代收网关不可用");
+  }
+
+  const adapter = loadAdapter(target.adapterUri, {
+    ...target.adapterConfig,
+    gatewayId: target.gatewayId,
+    gatewayPayType: target.payType,
+  });
+  if (!adapter.createPreorder) {
+    throw new Error("该网关未接入建单测试能力");
+  }
+
+  const signal = AbortSignal.timeout(30_000);
+  const deadline = new Promise<never>((_, reject) => {
+    signal.addEventListener(
+      "abort",
+      () => reject(new Error("网关建单超时，未恢复就绪状态")),
+      { once: true },
+    );
+  });
+
+  const result = await Promise.race([
+    deadline,
+    adapter.createPreorder({
+      signal,
+      requestId: `test-${target.accountId}-${crypto.randomUUID()}`,
+      deviceId: target.deviceId,
+      accountId: target.accountId,
+      amount,
+      currency: target.currency,
+    }),
+  ]);
+
+  if (!result.payUrl || !(result.expiresAt > new Date())) {
+    throw new Error("未取得有效支付链接，未恢复就绪状态");
+  }
+
+  const now = new Date();
+  await db.transaction(async (tx) => {
+    await tx.insert(agent_pay_codes).values({
+      gateway_id: target.gatewayId,
+      client_id: target.clientId,
+      device_id: target.deviceId,
+      account_id: target.accountId,
+      pay_url: result.payUrl,
+      ...(result.payParams ? { pay_params: result.payParams } : {}),
+      pay_amount: amount,
+      pay_expires: result.expiresAt,
+      pay_status: 0,
+      enabled: true,
+      created_at: now,
+      updated_at: now,
+    });
+    await tx
+      .update(client_device_accounts)
+      .set({ ready_status: true, updated_at: now })
+      .where(
+        and(
+          eq(client_device_accounts.id, target.accountId),
+          eq(client_device_accounts.cookie, target.cookie!),
+          eq(client_device_accounts.enabled, true),
+          eq(client_device_accounts.login_status, true),
+          isNull(client_device_accounts.deleted_at),
+        ),
+      );
   });
 }
 

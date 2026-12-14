@@ -1,0 +1,133 @@
+import { expect, test } from 'bun:test';
+import { runInNewContext } from 'node:vm';
+
+const source = await Bun.file(new URL('../scripts/douyin.js', import.meta.url)).text();
+const origin = 'https://tp-pay.snssdk.com';
+
+function fixture(result = {}, responses = []) {
+  const calls = [];
+  const store = {
+    rechargeExternalData: { DiamondInfo: { custom_diamond_x10_rate: 100 } },
+    async createOrder(input) {
+      calls.push(input);
+      return result;
+    },
+  };
+  const window = { location: { origin }, __RECHARGE_PC_GLOBAL_STORE__: store };
+  runInNewContext(source, {
+    window,
+    navigator: { userAgent: 'test' },
+    URL,
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+    AbortController,
+    async fetch(path, options) {
+      calls.push({ path, body: new URLSearchParams(options.body) });
+      const response = responses.shift();
+      if (response === undefined) throw new Error('未配置测试响应');
+      return Response.json(response);
+    },
+  });
+  return { adapter: window.__GRUPAY_ADAPTER__, store, calls };
+}
+
+test('收银台不确认，嵌套参数按指定渠道取链接', async () => {
+  const links = {
+    mweb_url: 'https://example.test/wechat',
+    alipay_url: 'https://example.test/alipay',
+    cashdesk_url: origin + '/cashdesk_pc?papi_id=a',
+  };
+  const { adapter, calls, store } = fixture({
+    data: { order_id: 'T', params: JSON.stringify({ data: JSON.stringify(links) }) },
+  });
+  expect(adapter.isReady()).toBeTrue();
+  for (const [ptcode, payUrl] of [
+    ['cashier', links.cashdesk_url],
+    ['wechat', links.mweb_url],
+    ['alipay', links.alipay_url],
+  ]) {
+    const order = await adapter.createOrder({ price: 100, ptcode });
+    expect(order).toMatchObject({ ok: true, orderId: 'T', payUrl, needsConfirm: false });
+    expect(calls.at(-1).skipConfirm).toBe(ptcode === 'cashier');
+  }
+  expect(store.selectedCombo.price).toBe(100);
+  for (const ptcode of ['wx', 'qrcode', 'unknown', 'constructor']) {
+    expect((await adapter.createOrder({ price: 100, ptcode })).ok).toBeFalse();
+  }
+  expect((await adapter.createOrder({ price: 1.5, ptcode: 'wechat' })).ok).toBeFalse();
+  expect(calls).toHaveLength(3);
+});
+
+test('微信 PC 收银台转换仅在上游边界使用 qrcode 和 wx', async () => {
+  const cashdeskUrl = origin + '/cashdesk_pc?papi_id=first';
+  const create = { code: 'CA0000', process: 'P', data: { trade_info: { trade_no: 'TRADE' } } };
+  const confirm = (params) => ({
+    code: 'CA0000',
+    data: { pay_params: { data: JSON.stringify(params) } },
+  });
+  const { adapter, calls } = fixture({ order_id: 'T', params: cashdeskUrl }, [
+    create,
+    confirm({ data: origin + '/cashdesk?papi_id=next' }),
+    create,
+    confirm({ mweb_url: 'weixin://pay/test' }),
+  ]);
+  expect((await adapter.createOrder({ price: 100, ptcode: 'wechat' })).needsConfirm).toBeTrue();
+  const result = await adapter.confirmOrder({ cashdeskUrl, ptcode: 'wechat' });
+  expect(result).toMatchObject({ ok: true, schemaUrl: 'weixin://pay/test' });
+  const biz = (i) => JSON.parse(calls[i].body.get('biz_content'));
+  expect(biz(2).ptcode).toBe('qrcode');
+  expect(biz(3).params.papi_id).toBe('next');
+  expect(biz(4).ptcode).toBe('wx');
+  expect(calls[4].body.get('channel_support_scene')).toBe('WX_H5');
+});
+
+test('支付宝 H5 直连，拒绝缺失交易号和错误渠道', async () => {
+  const { adapter, calls } = fixture({ params: 'https://example.test/pay' }, [
+    { code: 'CA0000', process: 'P', data: { trade_info: { trade_no: 'TRADE' } } },
+    { code: 'CA0000', data: { pay_params: { data: { alipay_url: 'alipays://pay/test' } } } },
+  ]);
+  expect((await adapter.createOrder({ price: 100, ptcode: 'alipay' })).ok).toBeFalse();
+  const cashdeskUrl = origin + '/cashdesk?papi_id=a';
+  expect((await adapter.confirmOrder({ cashdeskUrl, ptcode: 'cashier' })).ok).toBeFalse();
+  expect((await adapter.confirmOrder({ cashdeskUrl, ptcode: 'alipay' })).schemaUrl).toBe(
+    'alipays://pay/test',
+  );
+  expect(calls[2].body.get('channel_support_scene')).toBe('ALI_H5');
+  for (const params of [
+    'javascript:alert(1)',
+    'weixin://pay/test',
+    { data: { mweb_url: 'https://example.test/w' } },
+  ]) {
+    const invalid = fixture({ order_id: 'T', params });
+    expect((await invalid.adapter.createOrder({ price: 100, ptcode: 'alipay' })).ok).toBeFalse();
+  }
+});
+
+test('查单需同时核对状态、金额和交易号，失败不认定为已付', async () => {
+  const good = { order_id: 'T', money: 100, status: 1 };
+  for (const data of [
+    good,
+    { ...good, money: 99 },
+    { ...good, order_id: 'other' },
+    { ...good, status: 0 },
+    { status: 1 },
+  ]) {
+    const { adapter } = fixture({}, [{ status_code: 0, data }]);
+    expect((await adapter.queryOrder({ tradeNo: 'T', amount: 100 })).paid).toBe(data === good);
+  }
+});
+
+test('用户资料接口无当前用户时回退，保留钱包余额', async () => {
+  const { adapter } = fixture({}, [
+    { status_code: 0, data: { user_info: [] } },
+    { status_code: 0, data: { diamond: 25 } },
+    { status_code: 0, user: { uid: '7', nickname: 'local' } },
+  ]);
+  expect(await adapter.getUserInfo()).toMatchObject({
+    ok: true,
+    externalId: '7',
+    nickname: 'local',
+    balance: 25,
+  });
+});

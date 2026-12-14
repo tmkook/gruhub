@@ -18,6 +18,7 @@ import {
   gatewayOptions,
   listUpstream,
   removeUpstream,
+  testUpstreamAccount,
   upstreamPages,
   type Resource,
 } from "../../services/upstream-admin.service";
@@ -277,6 +278,30 @@ upstreamRouter.post(
       }),
     );
     return c.redirect(noticeRedirect(path, "余额已调整"), 303);
+  },
+);
+
+upstreamRouter.post(
+  "/upstream/accounts/:id/test",
+  requirePermission("upstream.account.write"),
+  async (c) => {
+    const path = pathFor("accounts");
+    const id = positive.safeParse(c.req.param("id")).data;
+    const amount = positive.safeParse((await c.req.parseBody()).amount).data;
+    if (!id || !amount) {
+      return c.redirect(errorRedirect(path, "请输入有效的测试建单金额"), 303);
+    }
+    try {
+      await testUpstreamAccount(id, amount);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message ? err.message : "测试建单失败";
+      return c.redirect(errorRedirect(path, msg), 303);
+    }
+    return c.redirect(
+      noticeRedirect(path, "测试建单成功，订单已放入码池并恢复账号就绪状态"),
+      303,
+    );
   },
 );
 

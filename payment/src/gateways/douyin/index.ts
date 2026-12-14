@@ -33,6 +33,7 @@ import {
   DouyinAuthExpiredError,
   fetchDouyinUserInfo,
   getDouyinEntry,
+  isMobileUserAgent,
   parseDouyinChannel,
   queryDouyinOrder,
   type DouyinChannel,
@@ -41,17 +42,33 @@ import {
   type FetchLike,
 } from "./client";
 
-/** 进程内按网关维度维护入口轮询游标 */
-const modeCursors = new Map<number, number>();
+/** 单账号防频繁调度参数：最小建单间隔（秒）与同时有效未支付码池上限 */
+const ACCOUNT_MIN_INTERVAL_SECONDS = 20;
+const ACCOUNT_MAX_UNPAID_CODES = 3;
+/** 进程内账号冷却截止时间（ms），防止并发请求在入库前瞬间命中同一账号 */
+const accountCooldowns = new Map<number, number>();
 
 export function resetDouyinModeCursors(): void {
-  modeCursors.clear();
+  accountCooldowns.clear();
+}
+
+function activeCooldownAccountIds(now = Date.now()): number[] {
+  const ids: number[] = [];
+  for (const [id, until] of accountCooldowns) {
+    if (until <= now) {
+      accountCooldowns.delete(id);
+    } else {
+      ids.push(id);
+    }
+  }
+  return ids;
 }
 
 type MatchedAccount = {
   client_id: number;
   device_id: number;
   account_id: number;
+  external_id: string;
   cookie: string;
   user_agent: string | null;
 };
@@ -88,11 +105,11 @@ export class DouyinAdapter implements GatewayAdapter {
     return parsed;
   }
 
-  private selectAttemptModes(
+  private selectEntryMode(
     payChannel: DouyinChannel | undefined,
-    gatewayId?: number,
+    userAgent?: string | null,
     explicitMode?: DouyinMode,
-  ): DouyinMode[] {
+  ): DouyinMode {
     if (explicitMode) {
       const entry = getDouyinEntry(explicitMode);
       if (!entry) {
@@ -101,24 +118,20 @@ export class DouyinAdapter implements GatewayAdapter {
       if (!entry.supports(payChannel)) {
         throw new GatewayRejectedError(`入口 ${explicitMode} 不支持当前支付渠道`);
       }
-      return [entry.mode];
+      return entry.mode;
     }
 
     const eligible = DOUYIN_ENTRIES.filter((entry) => entry.supports(payChannel));
     if (eligible.length === 0) {
       throw new GatewayRejectedError("当前支付渠道没有可用的抖音建单入口");
     }
-
-    let ordered = eligible;
-    if (eligible.length > 1) {
-      const key = gatewayId ?? this.config.gatewayId ?? 0;
-      const cursor = modeCursors.get(key) ?? 0;
-      modeCursors.set(key, cursor + 1);
-      const start = cursor % eligible.length;
-      ordered = [...eligible.slice(start), ...eligible.slice(0, start)];
+    if (eligible.length === 1) {
+      return eligible[0]!.mode;
     }
 
-    return ordered.map((entry) => entry.mode);
+    // 按账号登录 UA 固定绑定单一入口，避免同账号在 H5 与 PC 之间漂移触发风控
+    const preferred: DouyinMode = isMobileUserAgent(userAgent) ? "h5" : "pc";
+    return (eligible.find((entry) => entry.mode === preferred) ?? eligible[0]!).mode;
   }
 
   private requireDeviceFetch(deviceId?: number) {
@@ -143,10 +156,11 @@ export class DouyinAdapter implements GatewayAdapter {
     };
   }
 
-  /** 直接向抖音发起建单请求（按已注册入口轮询，失败自动切换备用入口） */
+  /** 直接向抖音发起建单请求（按 UA 固定绑定单一入口，失败不做同账号跨入口二次重打） */
   async createOrder(input: {
     amount: number;
     cookie: string;
+    shortId?: string;
     deviceId?: number;
     userAgent?: string | null;
     payChannel?: string;
@@ -157,37 +171,27 @@ export class DouyinAdapter implements GatewayAdapter {
     fetchImpl?: FetchLike;
   }) {
     const payChannel = this.resolvePayChannel(input.payChannel);
-    const attemptModes = this.selectAttemptModes(payChannel, input.gatewayId, input.mode);
+    const mode = this.selectEntryMode(payChannel, input.userAgent, input.mode);
     const orderExpirySeconds =
       input.orderExpirySeconds ??
       Math.max(1, await settingsService.getNumber("pool_code_expiry_minutes", 5)) *
         60;
     const deviceFetch = input.fetchImpl ?? this.requireDeviceFetch(input.deviceId);
 
-    let lastError: unknown;
-    for (const mode of attemptModes) {
-      try {
-        return await createDouyinOrder(
-          {
-            amount: input.amount,
-            cookie: input.cookie,
-            mode,
-            userAgent: input.userAgent,
-            orderExpirySeconds,
-            ...(payChannel ? { payChannel } : {}),
-            signal: input.signal,
-          },
-          this.config,
-          deviceFetch,
-        );
-      } catch (err) {
-        if (err instanceof DouyinAuthExpiredError) {
-          throw err;
-        }
-        lastError = err;
-      }
-    }
-    throw lastError;
+    return createDouyinOrder(
+      {
+        amount: input.amount,
+        cookie: input.cookie,
+        ...(input.shortId ? { shortId: input.shortId } : {}),
+        mode,
+        userAgent: input.userAgent,
+        orderExpirySeconds,
+        ...(payChannel ? { payChannel } : {}),
+        signal: input.signal,
+      },
+      this.config,
+      deviceFetch,
+    );
   }
 
   /** 直接向抖音发起查单请求（必须通过在线设备 WSS 代理发出） */
@@ -218,6 +222,7 @@ export class DouyinAdapter implements GatewayAdapter {
     const [account] = await db
       .select({
         id: client_device_accounts.id,
+        externalId: client_device_accounts.external_id,
         cookie: client_device_accounts.cookie,
         userAgent: client_device_accounts.user_agent,
       })
@@ -242,6 +247,7 @@ export class DouyinAdapter implements GatewayAdapter {
       const created = await this.createOrder({
         amount: input.amount,
         cookie,
+        shortId: account.externalId,
         deviceId: input.deviceId,
         userAgent: account.userAgent,
         signal: input.signal,
@@ -311,11 +317,16 @@ export class DouyinAdapter implements GatewayAdapter {
     }
 
     const cookie = openCredential(candidate.cookie);
+    accountCooldowns.set(
+      candidate.account_id,
+      Date.now() + ACCOUNT_MIN_INTERVAL_SECONDS * 1000,
+    );
     let created;
     try {
       created = await this.createOrder({
         amount: params.amount,
         cookie,
+        shortId: candidate.external_id,
         deviceId: candidate.device_id,
         userAgent: candidate.user_agent,
         gatewayId,
@@ -577,15 +588,33 @@ async function pickCandidateAccount(
   gatewayId: number,
   amount: number,
 ): Promise<MatchedAccount | null> {
+  const cooledIds = activeCooldownAccountIds();
+  const cooldownFilter =
+    cooledIds.length > 0
+      ? sql`and a.id not in (${sql.join(
+          cooledIds.map((id) => sql`${id}`),
+          sql`, `,
+        )})`
+      : sql``;
   const rows = await db.execute<MatchedAccount>(sql`
-    select c.id as client_id, d.id as device_id, a.id as account_id, a.cookie, a.user_agent
+    select c.id as client_id, d.id as device_id, a.id as account_id, a.external_id, a.cookie, a.user_agent
     from clients c
     join client_devices d on d.client_id = c.id
     join client_device_accounts a on a.device_id = d.id
+    left join lateral (
+      select
+        max(p.created_at) as last_order_at,
+        count(*) filter (where p.pay_status = 0 and p.pay_expires > now() and p.deleted_at is null) as active_unpaid
+      from agent_pay_codes p
+      where p.account_id = a.id
+    ) stats on true
     where d.gateway_id = ${gatewayId}
       and c.enabled and c.deleted_at is null
       and d.enabled and d.online_status and d.ready_status and d.deleted_at is null
       and a.enabled and a.ready_status and a.login_status and a.cookie is not null and a.deleted_at is null
+      ${cooldownFilter}
+      and coalesce(stats.active_unpaid, 0) < ${ACCOUNT_MAX_UNPAID_CODES}
+      and (stats.last_order_at is null or stats.last_order_at <= now() - (${ACCOUNT_MIN_INTERVAL_SECONDS} * interval '1 second'))
       and c.balance >= ${amount}
       and c.min_amount <= ${amount}
       and (c.max_amount = 0 or c.max_amount >= ${amount})
@@ -596,7 +625,7 @@ async function pickCandidateAccount(
           and p.pay_status = 1
           and p.paid_at >= (date_trunc('day', now() at time zone ${APP_TIMEZONE}) at time zone ${APP_TIMEZONE})
       ))
-    order by d.priority desc, a.priority desc, random()
+    order by d.priority desc, a.priority desc, stats.last_order_at asc nulls first, random()
     limit 1
   `);
   return rows[0] ?? null;

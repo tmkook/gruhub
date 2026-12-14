@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   foreignKey,
@@ -9,6 +10,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   varchar,
 } from "drizzle-orm/pg-core";
 import { gateways } from "./routing-schema";
@@ -90,7 +92,9 @@ export const client_device_accounts = pgTable(
     last_check_at: time("last_check_at"),
   },
   (t) => [
-    unique().on(t.gateway_id, t.external_id),
+    uniqueIndex("client_device_accounts_gateway_external_active_uq")
+      .on(t.gateway_id, t.external_id)
+      .where(sql`${t.deleted_at} is null`),
     unique().on(t.gateway_id, t.client_id, t.device_id, t.id),
     foreignKey({
       columns: [t.gateway_id, t.client_id, t.device_id],

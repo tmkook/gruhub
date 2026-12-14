@@ -1,0 +1,2 @@
+ALTER TABLE "client_device_accounts" DROP CONSTRAINT "client_device_accounts_gateway_id_external_id_unique";--> statement-breakpoint
+CREATE UNIQUE INDEX "client_device_accounts_gateway_external_active_uq" ON "client_device_accounts" USING btree ("gateway_id","external_id") WHERE "client_device_accounts"."deleted_at" is null;
