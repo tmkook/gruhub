@@ -352,7 +352,8 @@ class WebViewOrderExecutor {
             AccountAbnormalType.risk,
       );
     }
-    if (ptcode.usesConfirm && v['needsConfirm'] == true) {
+    // 是否需要在收银台确认由脚本按渠道判断；收银台在 PC 上确认后返回二维码编码内容。
+    if (v['needsConfirm'] == true) {
       final result = await _confirmOnCashdeskOrigin(
         cashdeskUrl: payUrl,
         ptcode: ptcode,

@@ -88,7 +88,7 @@
         ok: true,
         payUrl,
         schemaUrl: schema ? payUrl : '',
-        needsConfirm: channel !== channels.cashier && isCashdesk(url),
+        needsConfirm: isCashdesk(url) && (channel !== channels.cashier || url.pathname.includes('cashdesk_pc')),
       };
     }
     return fail('未返回对应渠道的有效支付链接');
@@ -272,7 +272,10 @@
     },
 
     async confirmOrder({ cashdeskUrl, ptcode }) {
-      if (!supportsPtcode(ptcode) || !channels[ptcode].code) return fail('此渠道不能确认支付');
+      const channel = channels[ptcode];
+      if (!supportsPtcode(ptcode) || (!channel.code && ptcode !== 'cashier')) {
+        return fail('此渠道不能确认支付');
+      }
       try {
         const url = new URL(cashdeskUrl);
         if (!isCashdesk(url) || !isCashdesk(new URL(window.location.href))) return fail('收银台地址无效');
@@ -284,11 +287,13 @@
           const pc = await checkout('pc', papiId, { code: 'qrcode', scene: 'WX_NATIVE,PC' });
           const qr = payment(pc.params, channels.cashier);
           if (!qr.ok) return fail('未返回有效聚合码链接');
+          // 收银台在 PC 上返回二维码编码内容，付款人扫码后自行选择渠道。
+          if (!channel.code) return qr;
           papiId = text(new URL(qr.payUrl).searchParams.get('papi_id'));
           if (!papiId) return fail('聚合码缺少 papi_id');
           previousTrade = pc.tradeNo;
         }
-        const channel = channels[ptcode];
+        if (!channel.code) return fail('收银台链接不是 PC 聚合码，无法返回二维码内容');
         const result = await checkout('h5', papiId, channel, previousTrade);
         const link = payment(result.params, channel);
         return link.needsConfirm ? fail('确认后仍为收银台地址') : link;

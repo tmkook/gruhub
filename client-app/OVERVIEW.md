@@ -41,7 +41,7 @@ flowchart TD
     C --> H["WS 回复 order.create.ack (from_pool=true)"]
     B -- 未命中 --> D["二级调度器筛选空闲账号<br/>接单中 + 状态正常 + 冷却到期 + 未付未满 + 未超日/总限额<br/>按 weight DESC -> LRU 排序"]
     D -- 无可用账号 --> E["WS 回复 order.create.ack (ok=false)"]
-    D -- 选中最优账号 --> F["无头 WebView 充值页执行 createOrder<br/>必要时在收银台同源执行 confirmOrder (wechat/alipay)"]
+    D -- 选中最优账号 --> F["无头 WebView 充值页执行 createOrder<br/>脚本要求确认时在收银台同源执行 confirmOrder<br/>(wechat/alipay，收银台 PC 仅取聚合码二维码内容)"]
     F -- 成功 --> G{"是否勾选 extract_schema?"}
     G -- 是且 wechat/alipay --> G1["无头 WebView 拦截提取 weixin:// / alipays://"]
     G -- 否 --> G2["生成订单并同步 order.upsert"]

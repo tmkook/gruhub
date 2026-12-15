@@ -146,7 +146,7 @@ test('站点抛异常且无错误码时先确认登录态，登录失效记未�
   expect((await loginMessage.adapter.createOrder(input)).abnormalType).toBe('authExpired');
 });
 
-test('收银台不确认，嵌套参数按指定渠道取链接', async () => {
+test('收银台按渠道取链接，PC 收银台要求确认以返回二维码内容', async () => {
   const links = {
     mweb_url: 'https://example.test/wechat',
     alipay_url: 'https://example.test/alipay',
@@ -156,13 +156,13 @@ test('收银台不确认，嵌套参数按指定渠道取链接', async () => {
     data: { order_id: 'T', params: JSON.stringify({ data: JSON.stringify(links) }) },
   });
   expect(adapter.isReady()).toBeTrue();
-  for (const [ptcode, payUrl] of [
-    ['cashier', links.cashdesk_url],
-    ['wechat', links.mweb_url],
-    ['alipay', links.alipay_url],
+  for (const [ptcode, payUrl, needsConfirm] of [
+    ['cashier', links.cashdesk_url, true],
+    ['wechat', links.mweb_url, false],
+    ['alipay', links.alipay_url, false],
   ]) {
     const order = await adapter.createOrder({ price: 100, ptcode });
-    expect(order).toMatchObject({ ok: true, orderId: 'T', payUrl, needsConfirm: false });
+    expect(order).toMatchObject({ ok: true, orderId: 'T', payUrl, needsConfirm });
     expect(calls.at(-1).skipConfirm).toBe(ptcode === 'cashier');
   }
   expect(store.selectedCombo.price).toBe(100);
@@ -195,6 +195,30 @@ test('微信 PC 收银台转换仅在上游边界使用 qrcode 和 wx', async ()
   expect(biz(3).params.papi_id).toBe('next');
   expect(biz(4).ptcode).toBe('wx');
   expect(calls[4].body.get('channel_support_scene')).toBe('WX_H5');
+});
+
+test('收银台 PC 确认只转聚合码，返回二维码编码内容', async () => {
+  const cashdeskUrl = origin + '/cashdesk_pc?papi_id=first';
+  const qrContent = origin + '/caijing/qrcode/redirect?amount=&papi_id=next&use_native=1';
+  const { adapter, calls, window } = fixture({ order_id: 'T', params: cashdeskUrl }, [
+    { code: 'CA0000', process: 'P', data: { trade_info: { trade_no: 'TRADE' } } },
+    {
+      code: 'CA0000',
+      data: {
+        pay_params: {
+          data: JSON.stringify({ image_url: origin + '/lego/qrcode?sign=x', data: qrContent }),
+        },
+      },
+    },
+  ]);
+  expect((await adapter.createOrder({ price: 100, ptcode: 'cashier' })).needsConfirm).toBeTrue();
+  window.location = new URL(cashdeskUrl);
+  const result = await adapter.confirmOrder({ cashdeskUrl, ptcode: 'cashier' });
+  expect(result).toMatchObject({ ok: true, payUrl: qrContent, schemaUrl: '', needsConfirm: false });
+  expect(calls).toHaveLength(3);
+  const biz = (i) => JSON.parse(calls[i].body.get('biz_content'));
+  expect(biz(2).ptcode).toBe('qrcode');
+  expect(calls[2].body.get('channel_support_scene')).toBe('WX_NATIVE,PC');
 });
 
 test('支付宝 H5 直连，拒绝缺失交易号和错误渠道', async () => {
