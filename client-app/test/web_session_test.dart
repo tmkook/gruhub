@@ -147,6 +147,26 @@ void main() {
     }
   });
 
+  test('站内路由改写路径时仍判定为同源，跨站与伪协议不算', () {
+    final target = Uri.parse('https://www.douyin.com/home');
+    for (final url in [
+      'https://www.douyin.com/',
+      'https://www.douyin.com/discover?x=1',
+      'https://www.douyin.com/home',
+    ]) {
+      expect(AdapterNavigation.sameOrigin(target, Uri.parse(url)), isTrue);
+    }
+    for (final url in [
+      'https://creator.douyin.com/',
+      'https://douyin.com.evil.test/home',
+      'http://www.douyin.com/home',
+      'https://user@www.douyin.com/home',
+    ]) {
+      expect(AdapterNavigation.sameOrigin(target, Uri.parse(url)), isFalse);
+    }
+    expect(AdapterNavigation.sameOrigin(target, null), isFalse);
+  });
+
   testWidgets('Windows 并发创建 WebView2，逆序重复释放时每个环境只销毁一次', (tester) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     const prefix = 'com.pichillilorenzo/flutter_webview_environment';

@@ -40,10 +40,10 @@ test('页面入口由脚本 config 提供，按同源同路径强匹配，query 
   expect(adapter.config).toMatchObject({
     product: 'douyin', scheme: false, timeout: 25000,
     login: 'https://creator.douyin.com/',
-    home: 'https://www.douyin.com/',
+    home: 'https://www.douyin.com/home',
     pay: 'https://www.douyin.com/pay',
   });
-  window.location = new URL('https://www.douyin.com/?from=mobile#top');
+  window.location = new URL('https://www.douyin.com/home?from=mobile#top');
   expect((await adapter.getUserInfo()).ok).toBeTrue();
   expect((await adapter.queryOrder({ tradeNo: 'T', amount: 100 })).paid).toBeTrue();
   window.location = new URL('https://www.douyin.com/pay?x=1');
@@ -51,11 +51,27 @@ test('页面入口由脚本 config 提供，按同源同路径强匹配，query 
   expect((await adapter.createOrder({ price: 100, ptcode: 'alipay' })).needsConfirm).toBeTrue();
   for (const href of [
     'https://creator.douyin.com/', 'https://m.douyin.com/home',
-    'https://douyin.com/', 'https://www.douyin.com/home',
+    'https://douyin.com/', 'https://www.douyin.com/discover',
   ]) {
     window.location = new URL(href);
-    expect((await adapter.getUserInfo()).ok).toBeFalse();
-    expect((await adapter.createOrder({ price: 100, ptcode: 'alipay' })).ok).toBeFalse();
+    expect(await adapter.getUserInfo()).toMatchObject({
+      ok: false, code: 'WRONG_PAGE', url: 'https://www.douyin.com/home',
+    });
+    expect(await adapter.createOrder({ price: 100, ptcode: 'alipay' })).toMatchObject({
+      ok: false, code: 'WRONG_PAGE', url: 'https://www.douyin.com/pay', local: true,
+    });
+  }
+});
+
+test('登录后的抖音首页停在 / 或 /home 都算账号识别首页', async () => {
+  for (const href of ['https://www.douyin.com/', 'https://www.douyin.com/home?from=mobile#top']) {
+    const { adapter, window } = fixture({}, [
+      { status_code: 0, data: { user_info: [] } },
+      { status_code: 0, data: { diamond: 25 } },
+      { status_code: 0, user: { uid: '7', nickname: 'local' } },
+    ]);
+    window.location = new URL(href);
+    expect((await adapter.getUserInfo()).ok).toBeTrue();
   }
 });
 

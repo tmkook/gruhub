@@ -54,6 +54,14 @@ class AdapterNavigation {
 
   static String _path(Uri uri) => uri.path.isEmpty ? '/' : uri.path;
 
+  /// 同源且无凭证；站内路由可能改写路径，用于判断已离开上一页。
+  static bool sameOrigin(Uri target, Uri? current) =>
+      current != null &&
+      current.scheme == 'https' &&
+      current.host.isNotEmpty &&
+      current.userInfo.isEmpty &&
+      current.origin == target.origin;
+
   Future<bool> open(InAppWebViewController web, Uri target) async {
     final pending = _pending = Completer<bool>();
     _target = target;

@@ -8,7 +8,7 @@
     scheme: false,
     timeout: 25000,
     login: 'https://creator.douyin.com/',
-    home: 'https://www.douyin.com/',
+    home: 'https://www.douyin.com/home',
     pay: 'https://www.douyin.com/pay',
   };
 
@@ -51,6 +51,9 @@
       return false;
     }
   };
+  // 抖音登录后的首页可能停在 / 或 /home，都视为账号识别首页。
+  const homePages = [config.home, new URL('/', config.home).toString()];
+  const wrongPage = (reason, url) => ({ ok: false, code: 'WRONG_PAGE', url, reason });
   function decode(value) {
     if (typeof value !== 'string') return value;
     try {
@@ -196,7 +199,7 @@
     },
 
     async getUserInfo() {
-      if (!isPage(config.home)) return fail('请先打开账号识别首页');
+      if (!homePages.some(isPage)) return wrongPage('请先打开账号识别首页', config.home);
       const [user, wallet] = await Promise.all([currentUser(), read('/webcast/wallet/info/?aid=1128')]);
       if (!user || user.is_current_user === false) return fail('未检测到抖音登录态，请先在页面完成登录');
       const externalId = [user.short_id, user.sec_user_id, user.id]
@@ -216,7 +219,7 @@
     },
 
     async createOrder({ price, ptcode }) {
-      if (!isPage(config.pay)) return { ...fail('请先打开充值页面'), local: true };
+      if (!isPage(config.pay)) return { ...wrongPage('请先打开充值页面', config.pay), local: true };
       if (!Number.isSafeInteger(price) || price <= 0) return fail('金额必须是正整数分');
       if (!supportsPtcode(ptcode)) {
         return { ...fail('抖音暂不支持该支付方式'), code: 'UNSUPPORTED_PTCODE' };

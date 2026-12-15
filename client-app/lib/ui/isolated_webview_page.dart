@@ -43,7 +43,6 @@ class IsolatedWebViewPage extends StatefulWidget {
 }
 
 class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
-  final _navigation = AdapterNavigation();
   final _urlController = TextEditingController();
   final _urlFocusNode = FocusNode();
 
@@ -130,7 +129,6 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
 
   @override
   void dispose() {
-    _navigation.finish(loaded: false);
     _webController = null;
     _urlController.dispose();
     _urlFocusNode.dispose();
@@ -216,42 +214,53 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
     return true;
   }
 
+  /// 调用脚本识别账号；页面不符合要求时脚本返回 WRONG_PAGE 与需要进入的入口。
+  Future<Map<String, dynamic>?> _callGetUserInfo(
+    InAppWebViewController web,
+  ) async {
+    final result = await web
+        .callAsyncJavaScript(
+          functionBody: r'''
+        const adapter = window.__GRUPAY_ADAPTER__;
+        if (!adapter || typeof adapter.getUserInfo !== 'function') {
+          return { ok: false, reason: '未找到当前站点适配脚本' };
+        }
+        return await adapter.getUserInfo();
+      ''',
+        )
+        .timeout(const Duration(seconds: 20));
+    final value = result?.value;
+    return value is Map
+        ? value.map((key, item) => MapEntry(key.toString(), item))
+        : null;
+  }
+
+  /// SPA 常常不触发加载结束事件，跳转后直接轮询脚本，直到进入可识别的页面。
+  Future<Map<String, dynamic>?> _waitAccount(
+    InAppWebViewController web,
+    Uri entry,
+  ) async {
+    for (var attempt = 0; attempt < 30; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (!mounted) return null;
+      final current = await web
+          .getUrl()
+          .timeout(const Duration(seconds: 5), onTimeout: () => null);
+      if (!AdapterNavigation.sameOrigin(entry, current)) continue;
+      await _ensureAdapterInjected(web).timeout(const Duration(seconds: 5));
+      if (!mounted) return null;
+      final value = await _callGetUserInfo(web);
+      if (value == null || value['code'] == 'WRONG_PAGE') continue;
+      return value;
+    }
+    return null;
+  }
+
   Future<void> _addCurrentAccount() async {
     final web = _webController;
     if (web == null || _busyAction) return;
     setState(() => _busyAction = true);
     try {
-      final home = AdapterNavigation.pageUrl(
-        await AdapterNavigation.config(web, widget.script),
-        'home',
-      );
-      if (!mounted) return;
-      if (home == null) {
-        _notice('产品脚本未提供账号识别首页，请重新登录客户端', tone: BadgeTone.warn);
-        return;
-      }
-      var loaded = false;
-      try {
-        loaded = await _navigation
-            .open(web, home)
-            .timeout(const Duration(seconds: 20), onTimeout: () {
-              _navigation.finish(loaded: false);
-              return false;
-            });
-      } catch (_) {
-        loaded = false;
-      }
-      if (!mounted) return;
-      final current = await web.getUrl().timeout(const Duration(seconds: 5));
-      // 同源同路径才算进入识别首页，query 与 fragment 不参与。
-      if (!AdapterNavigation.matches(home, current)) {
-        _notice(
-          loaded ? '未进入账号识别首页，请完成登录或验证后重试' : '账号识别首页加载失败，请重试',
-          tone: BadgeTone.warn,
-        );
-        return;
-      }
-      if (!mounted) return;
       final injected = await _ensureAdapterInjected(web)
           .timeout(const Duration(seconds: 5));
       if (!mounted) return;
@@ -259,25 +268,27 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         _notice('当前站点尚未下发适配脚本，请先在服务端配置脚本', tone: BadgeTone.warn);
         return;
       }
-      final result = await web
-          .callAsyncJavaScript(
-            arguments: {'homeOrigin': home.origin, 'homePath': home.path.isEmpty ? '/' : home.path},
-            functionBody: r'''
-          const page = new URL(location.href);
-          if (page.origin !== homeOrigin || page.pathname !== homePath) {
-            return { ok: false, reason: '页面已跳转，请重新添加账号' };
+      var value = await _callGetUserInfo(web);
+      // 页面准入由脚本判定：返回 WRONG_PAGE 时按脚本给出的入口跳转，再轮询识别。
+      for (var attempt = 0; attempt < 2 && value?['code'] == 'WRONG_PAGE'; attempt++) {
+        if (!mounted) return;
+        final entry = AdapterNavigation.pageUrl(
+          {'home': value?['url']?.toString() ?? ''},
+          'home',
+        );
+        if (entry == null) break;
+        await web.loadUrl(urlRequest: URLRequest(url: WebUri(entry.toString())));
+        value = await _waitAccount(web, entry);
+        if (value == null) {
+          if (mounted) {
+            _notice('账号识别首页加载失败，请重试', tone: BadgeTone.warn);
           }
-          if (!window.__GRUPAY_ADAPTER__ || typeof window.__GRUPAY_ADAPTER__.getUserInfo !== 'function') {
-            return { ok: false, reason: '未找到当前站点适配脚本' };
-          }
-          return await window.__GRUPAY_ADAPTER__.getUserInfo();
-        ''',
-          )
-          .timeout(const Duration(seconds: 20));
-
-      final value = result?.value;
-      if (value is Map && value['ok'] == true) {
-        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+          return;
+        }
+      }
+      if (!mounted) return;
+      if (value != null && value['ok'] == true) {
+        if (ModalRoute.of(context)?.isCurrent != true) return;
         final saved = await widget.onEvent({
           'action': 'save',
           'externalId': value['externalId'],
@@ -291,8 +302,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
           Navigator.of(context).pop(true);
         }
       } else {
-        final reason =
-            (value is Map ? value['reason']?.toString() : null) ?? '检测登录态失败';
+        final reason = value?['reason']?.toString() ?? '检测登录态失败';
         _notice(reason, tone: BadgeTone.warn);
       }
     } on TimeoutException {
@@ -882,22 +892,6 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                         }
                         return false;
                       },
-                      onReceivedError: (controller, request, error) {
-                        if (request.isForMainFrame == true) {
-                          _navigation.finish(
-                            loaded: false,
-                            url: request.url,
-                          );
-                        }
-                      },
-                      onReceivedHttpError: (controller, request, response) {
-                        if (request.isForMainFrame == true) {
-                          _navigation.finish(
-                            loaded: false,
-                            url: request.url,
-                          );
-                        }
-                      },
                       onLoadStart: (controller, url) {
                         if (!mounted) return;
                         final u = url?.toString() ?? '';
@@ -914,7 +908,6 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                       },
                       onLoadStop: (controller, url) {
                         if (!mounted) return;
-                        _navigation.finish(loaded: true, url: url);
                         // 空白页加载完成后才能注入脚本并读取页面入口。
                         if (_entryPending) {
                           _entryPending = false;
