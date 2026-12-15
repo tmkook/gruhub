@@ -63,7 +63,7 @@
 
 ## 二、产品脚本目录与认证签名
 
-1. **产品配置**在 `src/config.ts`，只登记注入脚本。启动时读取脚本并计算 SHA-256。修改后重启服务，客户端重新登录。仅在认证成功后下发绑定产品的 `scripts`（源码字符串）和 `script_sha256`，不提供公开下载。登录页、账号识别首页、充值页等页面入口与 `product`/`scheme`/`timeout` 默认参数由脚本内的 `config` 提供给客户端。
+1. **产品配置**在 `src/config.ts`，只登记注入脚本。启动时读取脚本并计算 SHA-256。修改后重启服务即可：客户端在 `client.hello` 上报当前脚本摘要，服务端发现不一致时随 `server.welcome` 下发 `scripts` 与 `script_sha256`，客户端校验后热更新并持久化，重连即生效、无需重新登录。仅在认证成功后下发绑定产品的脚本，不提供公开下载。登录页、账号识别首页、充值页等页面入口与 `product`/`scheme`/`timeout` 默认参数由脚本内的 `config` 提供给客户端。
 2. **客户端可逆加密 Token**：使用 `password_hash` 作为密钥（AES-256-GCM，Key = `SHA256(password_hash)`）加密 `{ id, username }`；客户端修改密码或服务端重置密码后旧 Token 自动失效。
 3. **支付成功通知签名**：`HMAC-SHA256("${order_no}:${trade_no}", secret)`。
 
@@ -140,7 +140,7 @@
 
 - 客户端发起 `account.delete` 后，服务端校验账号归属并完成级联删除，通过 `account.remove` 确认移除。
 - 设备 ID 绑定所属用户，其他用户不能复用。重连时以 `server.welcome` 的 `name`、`ready` 为准，客户端回报实际容量。暂停设备不参与自动或指定设备建单。
-- 客户端在 `client.hello` 上报 `app_platform` 和 `app_version`，服务端在握手和发布成功时按平台推送 `app.update`，包含 latest_version、min_version、update_url、notes、sha256。客户端比较版本与构建号后提示更新，低于 min_version 时禁止开启全局接单。未上报平台的旧版需手动升级一次。
+- 客户端在 `client.hello` 上报 `app_platform`、`app_version` 和 `script_sha256`，服务端在握手和发布成功时按平台推送 `app.update`，包含 latest_version、min_version、update_url、notes、sha256。客户端比较版本与构建号后提示更新，低于 min_version 时禁止开启全局接单。未上报平台的旧版需手动升级一次。
 - `account.test.req` 携带 `account_key`，`order.query.req` 携带 `order_key` 和订单快照 `order`。回执原样返回 `req_id`、`ok`，查单另返回 `paid`，失败可附 `message`。
 - 上游订单以签名通知、远程查单或补单首次确认支付。重复确认不重复回调，重推使用 `/notify`。订单表的 `notify_status`、`notify_count` 仅记录上游回调，客户端到服务端的通知状态仅在本机维护。
 
@@ -168,7 +168,7 @@ HTTP 建单、WS 及支付通知的 ptcode 使用网关代码 bank、wechat、al
 
 ## 派单拒绝及恢复
 
-- 只有客户端在绑定码池、调用建单执行器之前确认无法接单时，才可回复 order.create.ack 的 ok=false、error_code=NOT_STARTED。服务端检查占用仍未绑定，释放本次占用，在原超时预算内排除已拒绝账号重选。换账号时原占用保留释放记录并解除订单号关联。没有可选账号时返回 accepted=false。普通失败、超时、断线、已绑定订单一律不换号重派。
+- 只有客户端在站点侧尚未发起建单时，才可回复 order.create.ack 的 ok=false、error_code=NOT_STARTED：包括未挂载建单执行器、无空闲账号、脚本入口缺失或充值页未就绪等本机失败，以及任务排队超时被跳过。服务端检查占用仍未绑定，释放本次占用，在原超时预算内排除已拒绝账号重选。换账号时原占用保留释放记录并解除订单号关联。没有可选账号时返回 accepted=false。已发起建单的普通失败、超时、断线、已绑定订单一律不换号重派。
 - server.welcome.orders 返回最近 200 笔以及未支付、迟付窗口内订单。client.hello 可携带 cached_order_keys，服务端返回该设备仍存在的缓存记录和已移除的 removed_order_keys。订单号以已绑定的记录为准。查单回执只有 ok=true 且 paid 为布尔值才是确定结果。
 
 - 服务端接受 order.upsert 后发送 order.saved（order_key）。客户端只补发未确认的本地记录，已确认且明确删除的订单不再上传。

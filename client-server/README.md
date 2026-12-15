@@ -26,7 +26,7 @@ cp -n .env.example .env
 - SQLite 在启动时自动迁移。升级前做一致性备份，避免运行中仅复制 WAL 模式的主库文件。涉及资金功能时先升级客户端，再升级本服务，最后启用平台网关。删除用户、设备或账号可能级联删除订单和流水，先导出需保留的记录。
 - 生产在本目录设置 PORT 和 API_KEY 后执行 `bun run retry:install` 注册每分钟的系统任务。单次重试用 `bun run retry`，会实际发送回调。服务启动不自动安装。检查输出 sent、failed，以及平台 APP_URL 是否可达。
 - 无可用设备时检查健康接口、设备开关、产品、账号限额、可用余额与占用。结果未知时保留原订单号，避免重复派单。
-- 更新 scripts/douyin.js 或 [产品配置](src/config.ts) 中的登录页、账号识别首页、充值页后重启服务，让设备重新登录刷新配置和脚本。修改协议后运行 `bun run typecheck && bun test`，联测见 [支付平台](../boss-server/README.md#验证)。
+- 更新 scripts/douyin.js 后重启服务即可：客户端重连时在 `client.hello` 上报脚本摘要，服务端随 `server.welcome` 下发新脚本并热更新。修改协议后运行 `bun run typecheck && bun test`，联测见 [支付平台](../boss-server/README.md#验证)。
 
 ## 客户端版本托管
 

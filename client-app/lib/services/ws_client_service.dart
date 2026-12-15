@@ -245,6 +245,7 @@ class WsClientService {
         'cached_order_keys': controller.orders.map((o) => o.id).toList(),
         'device_model': controller.deviceModel,
         'app_version': LocalClientController.appVersion,
+        'script_sha256': controller.scriptManager.activeDigest,
         'app_platform': switch (Platform.operatingSystem) {
           'android' => 'android-arm64',
           'macos' => 'macos-arm64',
@@ -375,7 +376,7 @@ class WsClientService {
     }
   }
 
-  void _handleRawMessage(dynamic raw) {
+  Future<void> _handleRawMessage(dynamic raw) async {
     final text = raw is String ? raw : utf8.decode(raw as List<int>);
     Map<String, dynamic> msg;
     try {
@@ -407,6 +408,32 @@ class WsClientService {
         );
         if (prodName.isNotEmpty) {
           controller.scriptManager.activeProduct = prodName;
+        }
+        // 服务端在脚本摘要不一致时随欢迎消息下发最新脚本，设备无需重新登录。
+        final refreshed = data['scripts'];
+        if (prodName.isNotEmpty && refreshed is String && refreshed.isNotEmpty) {
+          try {
+            controller.scriptManager.load(
+              prodName,
+              refreshed,
+              data['script_sha256']?.toString() ?? '',
+            );
+            controller.scriptManager.activeProduct = prodName;
+            await controller.cacheActiveScript();
+            controller.logWsMessage(
+              direction: 'IN',
+              type: 'script.refresh',
+              message: '产品脚本已更新到最新版本',
+              level: LogLevel.info,
+            );
+          } on FormatException catch (e) {
+            controller.logWsMessage(
+              direction: 'IN',
+              type: 'script.refresh',
+              message: '产品脚本校验失败：${e.message}',
+              level: LogLevel.warn,
+            );
+          }
         }
         if (data['available_balance'] is num) {
           controller.setAvailableBalance(

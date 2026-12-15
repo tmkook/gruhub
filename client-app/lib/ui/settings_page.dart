@@ -54,7 +54,7 @@ class SettingsPage extends StatelessWidget {
   Future<void> _showUpdateDialog(BuildContext context) async {
     final url = controller.updateUrl;
     final notes = controller.updateNotes;
-    final copy = await showDialog<bool>(
+    final open = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(
@@ -105,14 +105,17 @@ class SettingsPage extends StatelessWidget {
           if (url.isNotEmpty)
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('复制下载链接'),
+              child: const Text('打开下载页'),
             ),
         ],
       ),
     );
-    if (copy == true) {
-      await Clipboard.setData(ClipboardData(text: url));
-      controller.emitNotice('下载链接已复制', tone: BadgeTone.info);
+    if (open == true) {
+      final opened = await openExternalUrl(url);
+      if (!opened) {
+        await Clipboard.setData(ClipboardData(text: url));
+        controller.emitNotice('无法打开浏览器，下载链接已复制', tone: BadgeTone.info);
+      }
     }
   }
 
@@ -255,13 +258,15 @@ class SettingsPage extends StatelessWidget {
             _InfoTile(
               icon: Icons.timer_outlined,
               label: '单号接单冷却',
-              value: '${cfg.minCooldownSeconds} 秒',
+              value: cfg.minCooldownSeconds == 0
+                  ? '不限'
+                  : '${cfg.minCooldownSeconds} 秒',
               onTap: () => _editNumber(
                 context: context,
-                title: '单号接单冷却（秒）',
+                title: '单号接单冷却（秒，0 不限）',
                 suffix: '秒',
                 current: cfg.minCooldownSeconds,
-                min: 5,
+                min: 0,
                 max: 600,
                 onSaved: (v) => controller.updateConfig(
                   cfg.copyWith(minCooldownSeconds: v),
@@ -271,13 +276,15 @@ class SettingsPage extends StatelessWidget {
             _InfoTile(
               icon: Icons.receipt_long_outlined,
               label: '单号未付上限',
-              value: '${cfg.maxUnpaidPerAccount} 笔',
+              value: cfg.maxUnpaidPerAccount == 0
+                  ? '不限'
+                  : '${cfg.maxUnpaidPerAccount} 笔',
               onTap: () => _editNumber(
                 context: context,
-                title: '单号未付上限（笔）',
+                title: '单号未付上限（笔，0 不限）',
                 suffix: '笔',
                 current: cfg.maxUnpaidPerAccount,
-                min: 1,
+                min: 0,
                 max: 20,
                 onSaved: (v) => controller.updateConfig(
                   cfg.copyWith(maxUnpaidPerAccount: v),

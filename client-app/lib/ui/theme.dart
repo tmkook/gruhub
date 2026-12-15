@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/client_models.dart';
 
@@ -214,4 +215,15 @@ void showAppToast(
       _activeToast = null;
     }
   });
+}
+
+/// 用系统浏览器打开外链，只接受 HTTP(S)；打不开时返回 false。
+Future<bool> openExternalUrl(String raw) async {
+  final uri = Uri.tryParse(raw.trim());
+  if (uri == null ||
+      (uri.scheme != 'https' && uri.scheme != 'http') ||
+      uri.host.isEmpty) {
+    return false;
+  }
+  return launchUrl(uri, mode: LaunchMode.externalApplication);
 }

@@ -436,7 +436,7 @@ export function OrdersView(props: {
                     <small>{fmtAmount(order.settlement_amount)} {order.currency}</small>
                   </td>
                   {props.showMerchant && <td data-column="margin" class="tabular-nums">
-                    <div>{fmtAmount(order.cost_amount)}</div><small>{order.pay_status === "paid" ? fmtAmount(order.profit_amount) : "—"}</small>
+                    <div>{fmtAmount(order.cost_amount)}</div><small>{fmtAmount(order.profit_amount)}</small>
                   </td>}
                   <td data-column="status">
                     <StatusBadge status={order.pay_status} />

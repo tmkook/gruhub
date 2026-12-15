@@ -137,7 +137,7 @@ class HomePage extends StatelessWidget {
   Future<void> _showUpdateDialog(BuildContext context) async {
     final url = controller.updateUrl;
     final notes = controller.updateNotes;
-    final copy = await showDialog<bool>(
+    final open = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('发现新版本 v${controller.latestVersion}'),
@@ -200,14 +200,17 @@ class HomePage extends StatelessWidget {
           if (url.isNotEmpty)
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('复制下载链接'),
+              child: const Text('打开下载页'),
             ),
         ],
       ),
     );
-    if (copy == true) {
-      await Clipboard.setData(ClipboardData(text: url));
-      controller.emitNotice('下载链接已复制', tone: BadgeTone.info);
+    if (open == true) {
+      final opened = await openExternalUrl(url);
+      if (!opened) {
+        await Clipboard.setData(ClipboardData(text: url));
+        controller.emitNotice('无法打开浏览器，下载链接已复制', tone: BadgeTone.info);
+      }
     }
   }
 

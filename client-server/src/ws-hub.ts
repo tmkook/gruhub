@@ -1,5 +1,6 @@
 import type { ServerWebSocket } from 'bun';
 import { randomUUID } from 'node:crypto';
+import { resolveProduct } from './config';
 import { signOrder, verifyOrderSign } from './crypto';
 import { isPtCode, type ClientServerDb, type OrderRow, type PtCode } from './db';
 import type { ReleaseStore } from './releases';
@@ -173,6 +174,9 @@ export class WsHub {
           ? data.cached_order_keys.filter((key): key is string => typeof key === 'string')
           : [];
         const { orders, removed } = this.db.welcomeOrders(deviceId, productName, cached);
+        // 脚本摘要不一致时随欢迎消息下发最新脚本，设备无需重新登录即可生效。
+        const product = resolveProduct(productName);
+        const stale = !!product && String(data.script_sha256 ?? '') !== product.script_sha256;
         this.sendRaw(ws, 'server.welcome', {
           username: user?.username ?? ws.data.username,
           product_name: productName,
@@ -183,6 +187,9 @@ export class WsHub {
           accounts_total: total,
           orders: orders.map(clientOrder),
           removed_order_keys: removed,
+          ...(stale && product
+            ? { scripts: product.scripts, script_sha256: product.script_sha256 }
+            : {}),
         });
         // 连接建立后主动下发最新版本，客户端自行比较版本号决定是否提示更新。
         ws.data.appPlatform = String(data.app_platform ?? '');

@@ -11,6 +11,9 @@ class SiteScriptManager {
 
   String get activeSource => activeProduct == _product ? _source : '';
 
+  /// 当前生效脚本的摘要，用于与服务端比对是否需要刷新。
+  String get activeDigest => activeProduct == _product ? _digest : '';
+
   void load(String product, String source, String digest) {
     if (product.isEmpty ||
         source.trim().isEmpty ||

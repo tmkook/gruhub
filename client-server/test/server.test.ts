@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { decryptUserToken, encryptUserToken, hashPassword, sha256Hex, signOrder } from '../src/crypto';
+import { resolveProduct } from '../src/config';
 import type { ClientServerDb } from '../src/db';
 import { startServer } from '../src/index';
 
@@ -172,6 +173,10 @@ describe('client-server end-to-end', () => {
     expect(welcome.product_name).toBe('douyin');
     expect(Array.isArray(welcome.accounts)).toBe(true);
     expect(Array.isArray(welcome.orders)).toBe(true);
+    // 未上报脚本摘要视为过期，随欢迎消息下发最新脚本
+    const product = resolveProduct('douyin')!;
+    expect(welcome.scripts).toBe(product.scripts);
+    expect(welcome.script_sha256).toBe(product.script_sha256);
 
     // 4. Heartbeat updates in-memory ping_ms (not stored in SQLite)
     const pongPromise = waitMsg('server.pong');
@@ -422,12 +427,18 @@ describe('client-server end-to-end', () => {
         id: 'hello_2',
         type: 'client.hello',
         ts: Date.now(),
-        data: { device_name: 'Test Mac', device_ready: true },
+        data: {
+          device_name: 'Test Mac',
+          device_ready: true,
+          script_sha256: resolveProduct('douyin')!.script_sha256,
+        },
       }),
     );
     const welcome2 = await welcome2Promise;
     expect((welcome2.accounts as unknown[]).length).toBe(1);
     expect((welcome2.orders as unknown[]).length).toBe(1);
+    // 脚本摘要一致时不重复下发源码
+    expect(welcome2.scripts).toBeUndefined();
     ws2.close();
   });
 

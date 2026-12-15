@@ -346,7 +346,9 @@ class LocalAccount {
   }) {
     if (!isReadyForService) return false;
     if (amount != null && !canAcceptAmount(amount)) return false;
-    if (activeUnpaidCount >= maxUnpaidPerAccount) return false;
+    if (maxUnpaidPerAccount > 0 && activeUnpaidCount >= maxUnpaidPerAccount) {
+      return false;
+    }
     if (lastOrderAt != null &&
         now.difference(lastOrderAt!).inSeconds < minCooldownSeconds) {
       return false;
@@ -716,8 +718,8 @@ class LocalOrderRecord {
 
 class SchedulerConfig {
   const SchedulerConfig({
-    this.minCooldownSeconds = 20,
-    this.maxUnpaidPerAccount = 3,
+    this.minCooldownSeconds = 0,
+    this.maxUnpaidPerAccount = 0,
     this.accountRecoverHours = 12,
     this.defaultDailyLimit = 0,
     this.defaultTotalLimit = 0,
@@ -760,8 +762,8 @@ class SchedulerConfig {
 
   factory SchedulerConfig.fromJson(Map<String, dynamic> json) {
     return SchedulerConfig(
-      minCooldownSeconds: (json['minCooldownSeconds'] as num?)?.toInt() ?? 20,
-      maxUnpaidPerAccount: (json['maxUnpaidPerAccount'] as num?)?.toInt() ?? 3,
+      minCooldownSeconds: (json['minCooldownSeconds'] as num?)?.toInt() ?? 0,
+      maxUnpaidPerAccount: (json['maxUnpaidPerAccount'] as num?)?.toInt() ?? 0,
       accountRecoverHours: (json['accountRecoverHours'] as num?)?.toInt() ?? 12,
       defaultDailyLimit:
           ((json['defaultDailyLimit'] ?? json['defaultDailyLimitFen']) as num?)

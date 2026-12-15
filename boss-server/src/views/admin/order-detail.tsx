@@ -104,7 +104,7 @@ export function OrderDetailPage(props: {
             <Field label="商户费率">{`${fmtPercentBp(order.fee_rate)} + ${fmtAmount(order.fee_fixed)} ${order.currency}`}</Field>
             <Field label="手续费">{fmtAmount(order.fee_amount)}</Field>
             <Field label="上游成本">{fmtAmount(order.cost_amount)}</Field>
-            <Field label="平台利润">{order.pay_status === "paid" ? fmtAmount(order.profit_amount) : "—"}</Field>
+            <Field label="平台利润">{fmtAmount(order.profit_amount)}</Field>
             <Field label="结算金额">{fmtAmount(order.settlement_amount)}</Field>
             <Field label="通知状态">
               {`${notificationLabel(order)}（${order.notify_count} 次）`}

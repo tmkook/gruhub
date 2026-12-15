@@ -48,6 +48,7 @@ class WebViewCreateResult {
     this.reason = '',
     this.abnormalType,
     this.localError = false,
+    this.notStarted = false,
   });
 
   Map<String, dynamic> toMap() => {
@@ -58,6 +59,7 @@ class WebViewCreateResult {
     'reason': reason,
     'abnormal': abnormalType?.name,
     'local': localError,
+    'notStarted': notStarted,
     'unsupportedPtcode': unsupportedPtcode,
   };
 
@@ -72,6 +74,7 @@ class WebViewCreateResult {
         reason: v['reason'] ?? '',
         abnormalType: AccountAbnormalType.values.asNameMap()[v['abnormal']],
         localError: v['local'] == true,
+        notStarted: v['notStarted'] == true,
       );
 
   final bool ok;
@@ -85,6 +88,9 @@ class WebViewCreateResult {
 
   /// 本机浏览器故障（进程异常、页面加载失败等），与账号健康无关。
   final bool localError;
+
+  /// 站点侧尚未发起建单（入口缺失、页面未就绪、任务未执行），可安全改派其它账号/设备。
+  final bool notStarted;
 }
 
 /// 客户端本地状态控制器（轻量 JSON 本机配置 + 账号/订单 WS 双向同步 + 双状态账号模型 + 日/总限额 + 本地码池 + 自动恢复调度 + 审计日志）
@@ -1704,6 +1710,7 @@ class LocalClientController extends ChangeNotifier {
 
     try {
       final res = await _runCreate(picked, amount, channel, extractSchema);
+      if (res.skipped || res.notStarted) onNotStarted?.call();
       if (res.skipped) return null;
       if (res.unsupportedPtcode) onUnsupportedPtcode?.call();
       final created = recordOrderAttempt(

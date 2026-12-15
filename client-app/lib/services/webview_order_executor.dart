@@ -197,6 +197,7 @@ class WebViewOrderExecutor {
           ok: false,
           reason: '无头浏览器初始化失败',
           localError: true,
+          notStarted: true,
         );
       }
 
@@ -205,6 +206,7 @@ class WebViewOrderExecutor {
         return const WebViewCreateResult(
           ok: false,
           localError: true,
+          notStarted: true,
           reason: '产品脚本未提供充值页地址，请重新登录客户端',
         );
       }
@@ -219,6 +221,7 @@ class WebViewOrderExecutor {
         return WebViewCreateResult(
           ok: false,
           localError: true,
+          notStarted: true,
           reason: '充值页加载失败：${loadError ?? '超时'}，请检查站点登录状态',
         );
       }
@@ -272,6 +275,7 @@ class WebViewOrderExecutor {
     return const WebViewCreateResult(
       ok: false,
       localError: true,
+      notStarted: true,
       reason: '充值页建单接口未就绪，请检查充值页是否加载完整',
     );
   }
@@ -311,7 +315,13 @@ class WebViewOrderExecutor {
     if (v['ok'] != true || tradeNo.isEmpty || payUrl.isEmpty) {
       final reason = v['reason']?.toString() ?? '建单结果缺少订单号或支付链接';
       if (v['local'] == true) {
-        return WebViewCreateResult(ok: false, localError: true, reason: reason);
+        // 脚本页面守卫：站点侧未发起建单，可安全改派。
+        return WebViewCreateResult(
+          ok: false,
+          localError: true,
+          notStarted: true,
+          reason: reason,
+        );
       }
       if (v['code'] == 'UNSUPPORTED_PTCODE' && tradeNo.isEmpty) {
         return WebViewCreateResult(ok: false, reason: reason, unsupportedPtcode: true);

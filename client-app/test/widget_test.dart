@@ -125,7 +125,7 @@ void main() {
       expect(ctrl.accounts.first.acceptStatus, AcceptStatus.receiving);
       expect(ctrl.accounts.first.accountStatus, AccountHealthStatus.normal);
       expect(ctrl.capacity.readyAccountCount, 1);
-      expect(ctrl.capacity.freeSlots, 0); // minCooldownSeconds = 20s
+      expect(ctrl.capacity.freeSlots, 1); // 默认冷却 0（不限）
 
       final failed = ctrl.recordOrderAttempt(
         accountId: acc.id,
