@@ -51,42 +51,6 @@ class SettingsPage extends StatelessWidget {
     }
   }
 
-  Future<void> _editText({
-    required BuildContext context,
-    required String title,
-    required String current,
-    required String hint,
-    required void Function(String value) onSaved,
-  }) async {
-    var draft = current;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextFormField(
-          initialValue: draft,
-          autofocus: true,
-          onChanged: (v) => draft = v,
-          decoration: InputDecoration(hintText: hint),
-        ),
-        actions: [
-          OutlinedButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-    final text = draft.trim();
-    if (ok == true && text.isNotEmpty) {
-      onSaved(text);
-    }
-  }
-
   Future<void> _showUpdateDialog(BuildContext context) async {
     final url = controller.updateUrl;
     final notes = controller.updateNotes;
@@ -370,50 +334,6 @@ class SettingsPage extends StatelessWidget {
                 onSaved: (v) => controller.updateConfig(
                   cfg.copyWith(defaultTotalLimit: v * 100),
                 ),
-              ),
-            ),
-          ],
-        ),
-        _SettingsGroup(
-          title: '浏览器',
-          children: [
-            _InfoTile(
-              icon: Icons.home_outlined,
-              label: '账号识别首页',
-              value: cfg.defaultHomeUrl,
-              onTap: () => _editText(
-                context: context,
-                title: '账号识别首页',
-                current: cfg.defaultHomeUrl,
-                hint: 'https://example.com/',
-                onSaved: (v) =>
-                    controller.updateConfig(cfg.copyWith(defaultHomeUrl: v)),
-              ),
-            ),
-            _InfoTile(
-              icon: Icons.public,
-              label: '充值页面地址',
-              value: cfg.defaultPayUrl,
-              onTap: () => _editText(
-                context: context,
-                title: '充值页面地址',
-                current: cfg.defaultPayUrl,
-                hint: 'https://example.com/pay',
-                onSaved: (v) =>
-                    controller.updateConfig(cfg.copyWith(defaultPayUrl: v)),
-              ),
-            ),
-            _InfoTile(
-              icon: Icons.login_outlined,
-              label: '登录页面地址',
-              value: cfg.defaultLoginUrl,
-              onTap: () => _editText(
-                context: context,
-                title: '登录页面地址',
-                current: cfg.defaultLoginUrl,
-                hint: 'https://example.com/login',
-                onSaved: (v) =>
-                    controller.updateConfig(cfg.copyWith(defaultLoginUrl: v)),
               ),
             ),
           ],

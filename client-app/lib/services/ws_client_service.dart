@@ -117,20 +117,18 @@ class WsClientService {
       final wsUrl = data['ws_url']?.toString() ?? '';
       final user = (data['user'] as Map<String, dynamic>?) ?? {};
       final activeProduct =
-          (data['product_name'] ?? user['product_name'] ?? 'douyin')
+          (data['product_name'] ?? user['product_name'] ?? controller.productName)
               .toString()
               .trim();
       final scripts = data['scripts'];
       final scriptSha = data['script_sha256']?.toString() ?? '';
-      final productLoginUrl = data['login_url']?.toString() ?? '';
-      final productHomeUrl = data['home_url']?.toString().trim() ?? '';
-      final productPayUrl = data['pay_url']?.toString() ?? '';
       final balance = (user['available_balance'] as num?)?.toInt() ?? 0;
 
       if (token.isEmpty || wsUrl.isEmpty) {
         throw StateError('服务端未返回有效登录凭证');
       }
 
+      if (activeProduct.isEmpty) throw StateError('服务端未返回产品标识');
       if (scripts is! String) throw StateError('服务端未返回产品脚本');
       controller.scriptManager.load(activeProduct, scripts, scriptSha);
       controller.scriptManager.activeProduct = activeProduct;
@@ -143,9 +141,6 @@ class WsClientService {
         productName: activeProduct,
         token: token,
         wsUrl: wsUrl,
-        loginUrl: productLoginUrl,
-        homeUrl: productHomeUrl,
-        payUrl: productPayUrl,
       );
     } finally {
       client.close(force: true);

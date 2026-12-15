@@ -58,7 +58,7 @@ class HomePage extends StatelessWidget {
                   initialValue: targetDraft,
                   onChanged: (v) => targetDraft = v,
                   decoration: const InputDecoration(
-                    labelText: '帮充目标（抖音号 / 手机号 / sec_user_id）',
+                    labelText: '帮充目标账号',
                     hintText: '留空表示为本账号自充',
                   ),
                 ),
@@ -608,7 +608,7 @@ class _AccountCard extends StatelessWidget {
       config.minCooldownSeconds,
     );
 
-    final uidText = account.externalId.isEmpty ? '未识别 UID' : account.externalId;
+    final uidText = account.externalId.isEmpty ? '未识别账号' : account.externalId;
     final avatarChar = account.nickname.trim().isNotEmpty
         ? account.nickname.trim().substring(0, 1).toUpperCase()
         : '账';

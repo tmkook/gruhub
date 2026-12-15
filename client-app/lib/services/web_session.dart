@@ -34,57 +34,87 @@ String screenSpoofScript(int width, int height, double dpr) {
     ''';
 }
 
-/// 在当前浏览器等待账号识别首页，忽略上一页迟到的加载结束事件。
-class AccountHomeNavigation {
+/// 按脚本提供的页面入口导航，忽略上一页迟到的加载结束事件。
+class AdapterNavigation {
   Completer<bool>? _pending;
-  bool _started = false;
+  Uri? _target;
   bool _failed = false;
 
-  static String homeDomain(Uri home) {
-    final host = home.host.toLowerCase();
-    if (host.endsWith('.douyin.com')) return 'douyin.com';
-    return host;
-  }
-
-  static bool matches(Uri home, Uri? current) {
+  /// 强匹配：同源且路径一致，忽略 query 与 fragment。
+  /// 登录页常在其他子域或路径，不匹配时仍需导航到目标页。
+  static bool matches(Uri target, Uri? current) {
     if (current == null ||
         current.scheme != 'https' ||
         current.host.isEmpty ||
         current.userInfo.isNotEmpty) {
       return false;
     }
-    final domain = homeDomain(home);
-    final host = current.host.toLowerCase();
-    return host == domain || host.endsWith('.$domain');
+    return current.origin == target.origin && _path(current) == _path(target);
   }
 
-  Future<bool> open(InAppWebViewController web, Uri home) async {
+  static String _path(Uri uri) => uri.path.isEmpty ? '/' : uri.path;
+
+  Future<bool> open(InAppWebViewController web, Uri target) async {
     final pending = _pending = Completer<bool>();
-    _started = false;
+    _target = target;
     try {
       final current = await web.getUrl();
       if (pending.isCompleted) return false;
-      if (!_failed && matches(home, current) && !await web.isLoading()) {
+      if (!_failed && matches(target, current) && !await web.isLoading()) {
         return !pending.isCompleted;
       }
       if (pending.isCompleted) return false;
-      await web.loadUrl(urlRequest: URLRequest(url: WebUri(home.toString())));
+      await web.loadUrl(urlRequest: URLRequest(url: WebUri(target.toString())));
       return await pending.future;
     } finally {
       if (_pending == pending) _pending = null;
     }
   }
 
-  void started() {
-    _started = true;
-    _failed = false;
+  /// 只认落到目标页的加载结束事件，上一页迟到的回调不能提前结束等待。
+  void finish({required bool loaded, Uri? url}) {
+    final pending = _pending;
+    if (pending == null || pending.isCompleted) return;
+    final target = _target;
+    final stale = url != null && target != null && !matches(target, url);
+    if (loaded) {
+      if (stale || url == null) return;
+      pending.complete(true);
+      return;
+    }
+    _failed = true;
+    if (stale) return;
+    pending.complete(false);
   }
 
-  void finish({required bool loaded}) {
-    if (!loaded) _failed = true;
-    final pending = _pending;
-    if (pending == null || pending.isCompleted || (loaded && !_started)) return;
-    pending.complete(loaded);
+  /// 读取脚本暴露的页面入口与默认参数，未注入时先注入。
+  static Future<Map<String, dynamic>?> config(
+    InAppWebViewController web,
+    String scriptSource,
+  ) async {
+    Future<Object?> read() => web.evaluateJavascript(
+      source: 'window.__GRUPAY_ADAPTER__?.config ?? null',
+    );
+    var raw = await read();
+    if (raw == null && scriptSource.trim().isNotEmpty) {
+      await web.evaluateJavascript(source: scriptSource);
+      raw = await read();
+    }
+    if (raw is! Map) return null;
+    return raw.map((key, value) => MapEntry(key.toString(), value));
+  }
+
+  /// 解析脚本配置中的页面地址，只接受无凭证的 HTTPS 地址。
+  static Uri? pageUrl(Map<String, dynamic>? config, String key) {
+    final raw = config?[key]?.toString().trim() ?? '';
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    return uri;
   }
 }
 

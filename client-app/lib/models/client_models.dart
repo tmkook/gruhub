@@ -231,7 +231,7 @@ class LocalAccount {
     required this.id,
     required this.externalId,
     required this.nickname,
-    this.product = 'douyin',
+    this.product = '',
     this.weight = 100,
     this.deviceId = 'builtin_system',
     this.deviceName = '当前系统',
@@ -506,7 +506,7 @@ class LocalAccount {
       id: key,
       externalId: (map['external_id'] ?? '').toString(),
       nickname: (map['nickname'] ?? '未命名账号').toString(),
-      product: (map['product_name'] ?? map['product'] ?? 'douyin').toString(),
+      product: (map['product_name'] ?? map['product'] ?? '').toString(),
       weight: (map['weight'] as num?)?.toInt() ?? 100,
       deviceId: (map['device_profile_id'] ?? 'builtin_system').toString(),
       deviceName: (map['device_profile_name'] ?? '当前系统').toString(),
@@ -568,7 +568,7 @@ class LocalOrderRecord {
     required this.accountId,
     required this.accountNickname,
     this.accountUid = '',
-    this.product = 'douyin',
+    this.product = '',
     required this.amount,
     required this.channel,
     required this.status,
@@ -689,7 +689,7 @@ class LocalOrderRecord {
       accountId: (map['account_key'] ?? '').toString(),
       accountNickname: (map['account_nickname'] ?? '').toString(),
       accountUid: (map['account_uid'] ?? '').toString(),
-      product: (map['product_name'] ?? map['product'] ?? 'douyin').toString(),
+      product: (map['product_name'] ?? map['product'] ?? '').toString(),
       amount: (map['amount'] as num?)?.toInt() ?? 0,
       channel:
           PayChannel.parse((map['ptcode'] ?? map['channel'])?.toString()) ??
@@ -722,9 +722,6 @@ class SchedulerConfig {
     this.defaultDailyLimit = 0,
     this.defaultTotalLimit = 0,
     this.orderExpiryMinutes = 5,
-    this.defaultPayUrl = '',
-    this.defaultLoginUrl = '',
-    this.defaultHomeUrl = '',
   });
 
   final int minCooldownSeconds;
@@ -733,9 +730,6 @@ class SchedulerConfig {
   final int defaultDailyLimit; // 分，0 表示不限
   final int defaultTotalLimit; // 分，0 表示不限
   final int orderExpiryMinutes;
-  final String defaultPayUrl;
-  final String defaultLoginUrl;
-  final String defaultHomeUrl;
 
   SchedulerConfig copyWith({
     int? minCooldownSeconds,
@@ -744,9 +738,6 @@ class SchedulerConfig {
     int? defaultDailyLimit,
     int? defaultTotalLimit,
     int? orderExpiryMinutes,
-    String? defaultPayUrl,
-    String? defaultLoginUrl,
-    String? defaultHomeUrl,
   }) {
     return SchedulerConfig(
       minCooldownSeconds: minCooldownSeconds ?? this.minCooldownSeconds,
@@ -755,9 +746,6 @@ class SchedulerConfig {
       defaultDailyLimit: defaultDailyLimit ?? this.defaultDailyLimit,
       defaultTotalLimit: defaultTotalLimit ?? this.defaultTotalLimit,
       orderExpiryMinutes: orderExpiryMinutes ?? this.orderExpiryMinutes,
-      defaultPayUrl: defaultPayUrl ?? this.defaultPayUrl,
-      defaultLoginUrl: defaultLoginUrl ?? this.defaultLoginUrl,
-      defaultHomeUrl: defaultHomeUrl ?? this.defaultHomeUrl,
     );
   }
 
@@ -768,9 +756,6 @@ class SchedulerConfig {
     'defaultDailyLimit': defaultDailyLimit,
     'defaultTotalLimit': defaultTotalLimit,
     'orderExpiryMinutes': orderExpiryMinutes,
-    'defaultPayUrl': defaultPayUrl,
-    'defaultLoginUrl': defaultLoginUrl,
-    'defaultHomeUrl': defaultHomeUrl,
   };
 
   factory SchedulerConfig.fromJson(Map<String, dynamic> json) {
@@ -787,9 +772,6 @@ class SchedulerConfig {
               ?.toInt() ??
           0,
       orderExpiryMinutes: (json['orderExpiryMinutes'] as num?)?.toInt() ?? 5,
-      defaultPayUrl: (json['defaultPayUrl'] as String?)?.trim() ?? '',
-      defaultLoginUrl: (json['defaultLoginUrl'] as String?)?.trim() ?? '',
-      defaultHomeUrl: (json['defaultHomeUrl'] as String?)?.trim() ?? '',
     );
   }
 }

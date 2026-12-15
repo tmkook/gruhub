@@ -91,7 +91,6 @@ class WebViewOrderExecutor {
         ...request,
         'id': id,
         'account': account.toSyncMap(),
-        'url': controller.config.defaultPayUrl,
         'script': controller.scriptManager.activeSource,
       };
       if (legacy) return WebSession.isolated(job);
@@ -120,7 +119,6 @@ class WebViewOrderExecutor {
           'paid': await _query(
             session,
             account,
-            job['url'],
             script,
             job['tradeNo'],
             job['amount'],
@@ -130,7 +128,6 @@ class WebViewOrderExecutor {
       final result = await _create(
         session,
         account,
-        job['url'],
         script,
         job['amount'],
         PayChannel.values.byName(job['ptcode']),
@@ -142,10 +139,18 @@ class WebViewOrderExecutor {
     }
   }
 
+  /// 充值页入口由脚本 config 提供，客户端不内置产品页面知识。
+  static Future<Uri?> _payUrl(
+    InAppWebViewController web,
+    String scriptSource,
+  ) async => AdapterNavigation.pageUrl(
+    await AdapterNavigation.config(web, scriptSource),
+    'pay',
+  );
+
   static Future<WebViewCreateResult> _create(
     WebSession session,
     LocalAccount account,
-    String targetUrl,
     String scriptSource,
     int amount,
     PayChannel ptcode,
@@ -153,7 +158,8 @@ class WebViewOrderExecutor {
   ) async {
     HeadlessInAppWebView? headless;
     InAppWebViewController? web;
-    final loaded = Completer<void>();
+    final opened = Completer<void>();
+    final navigation = AdapterNavigation();
     var suppressNav = false;
     String? loadError;
 
@@ -161,7 +167,7 @@ class WebViewOrderExecutor {
       headless = HeadlessInAppWebView(
         webViewEnvironment: session.environment,
         onPermissionRequest: WebSession.onPermissionRequest,
-        initialUrlRequest: URLRequest(url: WebUri(targetUrl)),
+        initialUrlRequest: URLRequest(url: WebUri('about:blank')),
         initialUserScripts: _createScripts(account, scriptSource),
         initialSettings: session.settings(account.userAgent, intercept: true),
         onWebViewCreated: (c) => web = c,
@@ -174,15 +180,18 @@ class WebViewOrderExecutor {
         onReceivedError: (c, request, error) {
           if (request.isForMainFrame != true) return;
           loadError ??= error.description;
-          if (!loaded.isCompleted) loaded.complete();
+          navigation.finish(loaded: false, url: request.url);
+          if (!opened.isCompleted) opened.complete();
         },
         onLoadStop: (c, url) {
-          if (!loaded.isCompleted) loaded.complete();
+          navigation.finish(loaded: true, url: url);
+          if (!opened.isCompleted) opened.complete();
         },
       );
 
       await headless.run();
-      await loaded.future.timeout(const Duration(seconds: 15));
+      // 空白页只用于注入脚本并读取产品页面入口。
+      await opened.future.timeout(const Duration(seconds: 15), onTimeout: () {});
       if (web == null) {
         return const WebViewCreateResult(
           ok: false,
@@ -190,11 +199,27 @@ class WebViewOrderExecutor {
           localError: true,
         );
       }
-      if (loadError != null) {
+
+      final payPage = await _payUrl(web!, scriptSource);
+      if (payPage == null) {
+        return const WebViewCreateResult(
+          ok: false,
+          localError: true,
+          reason: '产品脚本未提供充值页地址，请重新登录客户端',
+        );
+      }
+      loadError = null;
+      final loaded = await navigation
+          .open(web!, payPage)
+          .timeout(const Duration(seconds: 20), onTimeout: () {
+            navigation.finish(loaded: false);
+            return false;
+          });
+      if (!loaded) {
         return WebViewCreateResult(
           ok: false,
-          reason: '充值页加载失败：$loadError',
           localError: true,
+          reason: '充值页加载失败：${loadError ?? '超时'}，请检查站点登录状态',
         );
       }
 
@@ -208,7 +233,7 @@ class WebViewOrderExecutor {
         ptcode: ptcode,
         extractSchema: extractSchema,
         userAgent: account.userAgent,
-        referer: targetUrl,
+        referer: payPage.toString(),
         scriptSource: scriptSource,
         session: session,
       );
@@ -470,29 +495,40 @@ class WebViewOrderExecutor {
   static Future<bool> _query(
     WebSession session,
     LocalAccount acc,
-    String targetUrl,
     String scriptSource,
     String tradeNo,
     int amount,
   ) async {
     HeadlessInAppWebView? headless;
     InAppWebViewController? web;
-    final loaded = Completer<void>();
+    final opened = Completer<void>();
+    final navigation = AdapterNavigation();
 
     try {
       headless = HeadlessInAppWebView(
         webViewEnvironment: session.environment,
         onPermissionRequest: WebSession.onPermissionRequest,
-        initialUrlRequest: URLRequest(url: WebUri(targetUrl)),
+        initialUrlRequest: URLRequest(url: WebUri('about:blank')),
         initialSettings: session.settings(acc.userAgent),
         onWebViewCreated: (c) => web = c,
         onLoadStop: (c, url) {
-          if (!loaded.isCompleted) loaded.complete();
+          navigation.finish(loaded: true, url: url);
+          if (!opened.isCompleted) opened.complete();
         },
       );
       await headless.run();
-      await loaded.future.timeout(const Duration(seconds: 12));
+      await opened.future.timeout(const Duration(seconds: 12), onTimeout: () {});
       if (web == null) throw StateError('查单页面不可用');
+
+      final payPage = await _payUrl(web!, scriptSource);
+      if (payPage == null) throw StateError('产品脚本未提供充值页地址');
+      final loaded = await navigation
+          .open(web!, payPage)
+          .timeout(const Duration(seconds: 15), onTimeout: () {
+            navigation.finish(loaded: false);
+            return false;
+          });
+      if (!loaded) throw StateError('查单页面加载失败');
 
       await web!.evaluateJavascript(source: scriptSource);
       final res = await web!

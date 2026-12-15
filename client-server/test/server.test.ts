@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { decryptUserToken, encryptUserToken, hashPassword, sha256Hex, signOrder } from '../src/crypto';
-import { resolveProduct } from '../src/config';
 import type { ClientServerDb } from '../src/db';
 import { startServer } from '../src/index';
 
@@ -109,9 +108,6 @@ describe('client-server end-to-end', () => {
         product_name: string;
         scripts: string;
         script_sha256: string;
-        login_url: string;
-        home_url: string;
-        pay_url: string;
       };
     };
     expect(loginData.code).toBe(0);
@@ -121,9 +117,9 @@ describe('client-server end-to-end', () => {
     const source = await Bun.file(new URL('../scripts/douyin.js', import.meta.url)).text();
     expect(loginData.data.scripts).toBe(source);
     expect(loginData.data.script_sha256).toBe(sha256Hex(source));
-    expect(loginData.data.login_url).toBe(resolveProduct('douyin')!.login_url);
-    expect(loginData.data.home_url).toBe('https://www.douyin.com/');
-    expect(loginData.data.pay_url).toBe('https://www.douyin.com/pay');
+    for (const key of ['login_url', 'home_url', 'pay_url']) {
+      expect(loginData.data).not.toHaveProperty(key);
+    }
     const token = loginData.data.token;
 
     // 3. Connect WebSocket

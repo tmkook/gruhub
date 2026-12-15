@@ -7,14 +7,9 @@ function script(file: string) {
   return { scripts, script_sha256: sha256Hex(scripts) };
 }
 
-/** 产品配置：登录页、账号识别首页、充值页与注入脚本 */
+/** 产品配置：仅注入脚本，页面入口与默认参数由脚本自身的 config 提供 */
 const products = {
-  douyin: {
-    login_url: 'https://creator.douyin.com',
-    home_url: 'https://www.douyin.com/',
-    pay_url: 'https://www.douyin.com/pay',
-    ...script('douyin.js'),
-  },
+  douyin: script('douyin.js'),
 };
 
 export function resolveProduct(name: string) {

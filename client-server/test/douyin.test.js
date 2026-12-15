@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 const source = await Bun.file(new URL('../scripts/douyin.js', import.meta.url)).text();
 const origin = 'https://tp-pay.snssdk.com';
 
-function fixture(result = {}, responses = []) {
+function fixture(result = {}, responses = [], href = 'https://www.douyin.com/pay') {
   const calls = [];
   const store = {
     rechargeExternalData: { DiamondInfo: { custom_diamond_x10_rate: 100 } },
@@ -13,7 +13,7 @@ function fixture(result = {}, responses = []) {
       return result;
     },
   };
-  const window = { location: new URL('https://www.douyin.com/'), __RECHARGE_PC_GLOBAL_STORE__: store };
+  const window = { location: new URL(href), __RECHARGE_PC_GLOBAL_STORE__: store };
   runInNewContext(source, {
     window,
     navigator: { userAgent: 'test' },
@@ -32,17 +32,30 @@ function fixture(result = {}, responses = []) {
   return { adapter: window.__GRUPAY_ADAPTER__, store, calls, window };
 }
 
-test('登录识别、建单、查单只按抖音主域名判断，页面路径和参数可变', async () => {
-  for (const href of ['https://douyin.com', 'https://creator.douyin.com/foo', 'https://m.douyin.com/home?x=1#y']) {
-    const { adapter, window } = fixture({ order_id: 'T', params: 'https://pay.snssdk.com/any?x=1' }, [
-      { data: { user_info: [] } }, { data: { diamond: 25 } },
-      { user: { uid: '7', nickname: 'local' } }, { data: { money: 100, status: 1 } },
-    ]);
+test('页面入口由脚本 config 提供，按同源同路径强匹配，query 与 fragment 不参与', async () => {
+  const { adapter, window } = fixture({ order_id: 'T', params: 'https://pay.snssdk.com/any?x=1' }, [
+    { status_code: 0, data: { user_info: [] } }, { status_code: 0, data: { diamond: 25 } },
+    { status_code: 0, user: { uid: '7', nickname: 'local' } }, { status_code: 0, data: { money: 100, status: 1 } },
+  ]);
+  expect(adapter.config).toMatchObject({
+    product: 'douyin', scheme: false, timeout: 25000,
+    login: 'https://creator.douyin.com/',
+    home: 'https://www.douyin.com/',
+    pay: 'https://www.douyin.com/pay',
+  });
+  window.location = new URL('https://www.douyin.com/?from=mobile#top');
+  expect((await adapter.getUserInfo()).ok).toBeTrue();
+  expect((await adapter.queryOrder({ tradeNo: 'T', amount: 100 })).paid).toBeTrue();
+  window.location = new URL('https://www.douyin.com/pay?x=1');
+  expect(adapter.isReady()).toBeTrue();
+  expect((await adapter.createOrder({ price: 100, ptcode: 'alipay' })).needsConfirm).toBeTrue();
+  for (const href of [
+    'https://creator.douyin.com/', 'https://m.douyin.com/home',
+    'https://douyin.com/', 'https://www.douyin.com/home',
+  ]) {
     window.location = new URL(href);
-    expect((await adapter.getUserInfo()).ok).toBeTrue();
-    expect(adapter.isReady()).toBeTrue();
-    expect((await adapter.createOrder({ price: 100, ptcode: 'alipay' })).needsConfirm).toBeTrue();
-    expect((await adapter.queryOrder({ tradeNo: 'T', amount: 100 })).paid).toBeTrue();
+    expect((await adapter.getUserInfo()).ok).toBeFalse();
+    expect((await adapter.createOrder({ price: 100, ptcode: 'alipay' })).ok).toBeFalse();
   }
 });
 
@@ -186,7 +199,7 @@ test('用户资料接口无当前用户时回退，保留钱包余额', async ()
     { status_code: 0, data: { user_info: [] } },
     { status_code: 0, data: { diamond: 25 } },
     { status_code: 0, user: { uid: '7', nickname: 'local' } },
-  ]);
+  ], 'https://www.douyin.com/');
   expect(await adapter.getUserInfo()).toMatchObject({
     ok: true,
     externalId: '7',

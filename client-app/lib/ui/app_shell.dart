@@ -57,9 +57,6 @@ class _AppShellState extends State<AppShell> {
             .where((a) => a.id == accountId)
             .firstOrNull;
         if (accountId != null && account == null) return;
-        final url = account == null
-            ? ctrl.config.defaultLoginUrl
-            : ctrl.config.defaultPayUrl;
         final script = ctrl.scriptManager.activeSource;
         Future<bool> event(Map<String, dynamic> data) async {
           if (!mounted ||
@@ -101,8 +98,6 @@ class _AppShellState extends State<AppShell> {
             () => WebSession.isolated({
               'action': 'browser',
               'id': id,
-              'url': url,
-              'homeUrl': ctrl.config.defaultHomeUrl,
               'script': script,
               'account': account?.toSyncMap(),
               'device': device.toJson(),
@@ -118,8 +113,6 @@ class _AppShellState extends State<AppShell> {
             onEvent: event,
             account: account,
             deviceProfile: device,
-            initialUrl: url,
-            homeUrl: ctrl.config.defaultHomeUrl,
           ),
         );
         await WebSession.withBrowser(

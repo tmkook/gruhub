@@ -30,17 +30,11 @@ class SignInResult {
     required this.productName,
     this.token = '',
     this.wsUrl = '',
-    this.loginUrl = '',
-    this.homeUrl = '',
-    this.payUrl = '',
   });
 
   final String productName;
   final String token;
   final String wsUrl;
-  final String loginUrl;
-  final String homeUrl;
-  final String payUrl;
 }
 
 class WebViewCreateResult {
@@ -253,8 +247,11 @@ class LocalClientController extends ChangeNotifier {
       '${dt.month.toString().padLeft(2, '0')}-'
       '${dt.day.toString().padLeft(2, '0')}';
 
-  String get _activeProductKey =>
-      _productName.trim().isNotEmpty ? _productName.trim() : 'douyin';
+  /// 当前产品以登录会话为准，未登录时回落到已缓存脚本的产品标识。
+  String get _activeProductKey {
+    final name = _productName.trim();
+    return name.isNotEmpty ? name : scriptManager.activeProduct.trim();
+  }
 
   Stream<UiNotice> get notices => _noticeController.stream;
   List<LocalAccount> get accounts =>
@@ -945,12 +942,9 @@ class LocalClientController extends ChangeNotifier {
     _signingIn = true;
     notifyListeners();
     try {
-      var activeProduct = 'douyin';
+      var activeProduct = _activeProductKey;
       var token = '';
       var wsUrl = '';
-      var loginUrl = '';
-      var homeUrl = '';
-      var payUrl = '';
 
       final handler = onSignIn;
       if (handler != null) {
@@ -963,9 +957,6 @@ class LocalClientController extends ChangeNotifier {
         if (res.productName.isNotEmpty) activeProduct = res.productName;
         token = res.token;
         wsUrl = res.wsUrl;
-        loginUrl = res.loginUrl;
-        homeUrl = res.homeUrl;
-        payUrl = res.payUrl;
       }
 
       _loggedIn = true;
@@ -977,15 +968,6 @@ class LocalClientController extends ChangeNotifier {
       _restoreCache();
       if (token.isNotEmpty && wsUrl.isNotEmpty) {
         onSessionRestored?.call(wsUrl: wsUrl, token: token);
-      }
-
-      if (handler != null) {
-        _config = _config.copyWith(
-          defaultLoginUrl: loginUrl,
-          defaultHomeUrl: homeUrl,
-          defaultPayUrl: payUrl,
-        );
-        unawaited(_prefs.saveConfig(_config));
       }
 
       unawaited(

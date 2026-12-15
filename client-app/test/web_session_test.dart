@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -31,78 +33,91 @@ class _Browser extends _Controller {
 
 void main() {
   test('添加账号复用当前浏览器，等待首页加载完成，重试不刷新首页', () async {
-    final nav = AccountHomeNavigation();
+    final nav = AdapterNavigation();
     final web = _Browser(WebUri('https://creator.example.com/'));
     final home = Uri.parse('https://www.example.com/');
     final pending = nav.open(web, home);
     await Future<void>.delayed(Duration.zero);
     expect(web.url.toString(), home.toString());
-    nav.finish(loaded: true);
-    nav.started();
-    nav.finish(loaded: true);
+    // 上一页迟到的加载结束事件不能提前结束等待。
+    var settled = false;
+    unawaited(pending.whenComplete(() => settled = true));
+    nav.finish(loaded: true, url: Uri.parse('https://creator.example.com/'));
+    await Future<void>.delayed(Duration.zero);
+    expect(settled, isFalse);
+    nav.finish(loaded: true, url: home);
     expect(await pending, isTrue);
     expect(await nav.open(web, home), isTrue);
     expect(web.loads, 1);
   });
 
-  test('抖音手机首页跳转后可识别，已在 /home 时不再加载根路径', () async {
-    final nav = AccountHomeNavigation();
+  test('识别首页强匹配路径，query 与 fragment 不参与', () async {
+    final nav = AdapterNavigation();
     final home = Uri.parse('https://www.douyin.com/');
     final web = _Browser(WebUri('https://other.example.com/'));
     final pending = nav.open(web, home);
     await Future<void>.delayed(Duration.zero);
-    nav.started();
-    web.url = WebUri('https://www.douyin.com/home?from=mobile#top');
-    nav.finish(loaded: true);
+    web.url = WebUri('https://www.douyin.com/?from=mobile#top');
+    nav.finish(loaded: true, url: web.url);
     expect(await pending, isTrue);
-    expect(AccountHomeNavigation.matches(home, web.url), isTrue);
+    expect(AdapterNavigation.matches(home, web.url), isTrue);
     expect(await nav.open(web, home), isTrue);
-    web.url = WebUri('https://www.douyin.com/home/');
+    web.url = WebUri('https://www.douyin.com/?recommend=1');
     expect(await nav.open(web, home), isTrue);
     expect(web.loads, 1);
     for (final url in [
-      'https://douyin.com/',
-      'https://m.douyin.com/home',
+      'https://notdouyin.com/',
+      'https://user@www.douyin.com/',
+      'https://www.douyin.com.evil.test/',
+      'http://www.douyin.com/',
+      'https://www.douyin.com/home',
       'https://www.douyin.com/other/path?from=app#top',
       'https://creator.douyin.com/',
+      'https://m.douyin.com/',
+      'https://douyin.com/',
     ]) {
-      web.url = WebUri(url);
-      expect(AccountHomeNavigation.matches(home, web.url), isTrue);
-      expect(await nav.open(web, home), isTrue);
-      expect(web.loads, 1);
-    }
-    for (final url in [
-      'https://notdouyin.com/home',
-      'https://user@www.douyin.com/home',
-      'https://www.douyin.com.evil.test/home',
-      'http://www.douyin.com/home',
-    ]) {
-      expect(AccountHomeNavigation.matches(home, Uri.parse(url)), isFalse);
+      expect(AdapterNavigation.matches(home, Uri.parse(url)), isFalse);
     }
     expect(
-      AccountHomeNavigation.matches(home.resolve('/custom?x=1#id'), web.url),
+      AdapterNavigation.matches(home.resolve('/?x=1#id'), web.url),
       isTrue,
     );
   });
 
+  test('登录子域不算识别首页，必须导航到配置的首页后再识别', () async {
+    final home = Uri.parse('https://www.douyin.com/');
+    for (final url in [
+      'https://creator.douyin.com/',
+      'https://douyin.com/',
+      'https://m.douyin.com/home',
+    ]) {
+      final nav = AdapterNavigation();
+      final web = _Browser(WebUri(url));
+      expect(AdapterNavigation.matches(home, web.url), isFalse);
+      final pending = nav.open(web, home);
+      await Future<void>.delayed(Duration.zero);
+      expect(web.url.toString(), home.toString());
+      expect(web.loads, 1);
+      nav.finish(loaded: true, url: home);
+      expect(await pending, isTrue);
+    }
+  });
+
   test('首页主文档失败终止添加，拒绝其他站点', () async {
-    final nav = AccountHomeNavigation();
+    final nav = AdapterNavigation();
     final web = _Browser(WebUri('https://creator.example.com/'));
     final home = Uri.parse('https://www.example.com/');
     final pending = nav.open(web, home);
     await Future<void>.delayed(Duration.zero);
-    nav.started();
     nav.finish(loaded: false);
-    nav.finish(loaded: true);
     expect(await pending, isFalse);
     final retry = nav.open(web, home);
     await Future<void>.delayed(Duration.zero);
     expect(web.loads, 2);
-    nav.started();
-    nav.finish(loaded: true);
+    nav.finish(loaded: true, url: home);
     expect(await retry, isTrue);
     expect(
-      AccountHomeNavigation.matches(home, Uri.parse('https://www.example.com')),
+      AdapterNavigation.matches(home, Uri.parse('https://www.example.com')),
       isTrue,
     );
     for (final url in [
@@ -110,7 +125,25 @@ void main() {
       'https://www.example.com.evil.test/',
       'http://www.example.com/',
     ]) {
-      expect(AccountHomeNavigation.matches(home, Uri.parse(url)), isFalse);
+      expect(AdapterNavigation.matches(home, Uri.parse(url)), isFalse);
+    }
+  });
+
+  test('脚本页面入口只接受无凭证的 HTTPS 地址', () {
+    expect(
+      AdapterNavigation.pageUrl({
+        'pay': 'https://www.douyin.com/pay',
+      }, 'pay'),
+      Uri.parse('https://www.douyin.com/pay'),
+    );
+    expect(AdapterNavigation.pageUrl({'pay': 'https://x.test/pay'}, 'home'), isNull);
+    for (final raw in [
+      'http://www.douyin.com/pay',
+      'https://user@www.douyin.com/pay',
+      'javascript:alert(1)',
+      '',
+    ]) {
+      expect(AdapterNavigation.pageUrl({'pay': raw}, 'pay'), isNull);
     }
   });
 

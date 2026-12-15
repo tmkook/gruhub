@@ -30,8 +30,6 @@ class IsolatedWebViewPage extends StatefulWidget {
     required this.onEvent,
     this.account,
     this.deviceProfile,
-    required this.initialUrl,
-    required this.homeUrl,
   });
 
   final String id;
@@ -39,15 +37,13 @@ class IsolatedWebViewPage extends StatefulWidget {
   final Future<bool> Function(Map<String, dynamic>) onEvent;
   final LocalAccount? account;
   final DeviceProfile? deviceProfile;
-  final String initialUrl;
-  final String homeUrl;
 
   @override
   State<IsolatedWebViewPage> createState() => _IsolatedWebViewPageState();
 }
 
 class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
-  final _homeNavigation = AccountHomeNavigation();
+  final _navigation = AdapterNavigation();
   final _urlController = TextEditingController();
   final _urlFocusNode = FocusNode();
 
@@ -62,6 +58,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
   bool _suppressNavigation = false;
   bool _canGoBack = false;
   bool _canGoForward = false;
+  bool _entryPending = true;
   double _progress = 0;
 
   String _initialUrl = '';
@@ -98,15 +95,42 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         return;
       }
       _session = session;
-      await _openUrl(widget.initialUrl);
+      setState(() {
+        _sessionId++;
+        _open = true;
+        _loading = true;
+        _progress = 0.1;
+        _initialUrl = 'about:blank';
+      });
     } catch (error) {
       if (mounted) setState(() => _sessionError = '独立会话初始化失败：$error');
     }
   }
 
+  /// 空白页只用于注入脚本，页面入口全部由脚本 config 提供。
+  Future<void> _openEntryPage() async {
+    final web = _webController;
+    if (web == null) return;
+    try {
+      final config = await AdapterNavigation.config(web, widget.script);
+      if (!mounted) return;
+      final entry = AdapterNavigation.pageUrl(
+        config,
+        widget.account == null ? 'login' : 'pay',
+      );
+      if (entry == null) {
+        _notice('产品脚本未提供页面入口，请重新登录客户端', tone: BadgeTone.warn);
+        return;
+      }
+      await _openUrl(entry.toString());
+    } catch (e) {
+      if (mounted) _notice('读取页面入口失败：$e', tone: BadgeTone.danger);
+    }
+  }
+
   @override
   void dispose() {
-    _homeNavigation.finish(loaded: false);
+    _navigation.finish(loaded: false);
     _webController = null;
     _urlController.dispose();
     _urlFocusNode.dispose();
@@ -197,17 +221,21 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
     if (web == null || _busyAction) return;
     setState(() => _busyAction = true);
     try {
-      if (widget.homeUrl.trim().isEmpty) {
-        _notice('未配置账号识别首页，请重新登录客户端或在浏览器设置中填写', tone: BadgeTone.warn);
+      final home = AdapterNavigation.pageUrl(
+        await AdapterNavigation.config(web, widget.script),
+        'home',
+      );
+      if (!mounted) return;
+      if (home == null) {
+        _notice('产品脚本未提供账号识别首页，请重新登录客户端', tone: BadgeTone.warn);
         return;
       }
-      final home = _validateHttpsUrl(widget.homeUrl);
       var loaded = false;
       try {
-        loaded = await _homeNavigation
+        loaded = await _navigation
             .open(web, home)
             .timeout(const Duration(seconds: 20), onTimeout: () {
-              _homeNavigation.finish(loaded: false);
+              _navigation.finish(loaded: false);
               return false;
             });
       } catch (_) {
@@ -215,8 +243,8 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
       }
       if (!mounted) return;
       final current = await web.getUrl().timeout(const Duration(seconds: 5));
-      // 只按主域名识别账号首页：不限制路径与参数，跳转 /home 等任意页面都视为有效。
-      if (!AccountHomeNavigation.matches(home, current)) {
+      // 同源同路径才算进入识别首页，query 与 fragment 不参与。
+      if (!AdapterNavigation.matches(home, current)) {
         _notice(
           loaded ? '未进入账号识别首页，请完成登录或验证后重试' : '账号识别首页加载失败，请重试',
           tone: BadgeTone.warn,
@@ -233,11 +261,10 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
       }
       final result = await web
           .callAsyncJavaScript(
-            arguments: {'homeDomain': AccountHomeNavigation.homeDomain(home)},
+            arguments: {'homeOrigin': home.origin, 'homePath': home.path.isEmpty ? '/' : home.path},
             functionBody: r'''
           const page = new URL(location.href);
-          if (page.protocol !== 'https:' || page.username || page.password ||
-              (page.hostname !== homeDomain && !page.hostname.endsWith('.' + homeDomain))) {
+          if (page.origin !== homeOrigin || page.pathname !== homePath) {
             return { ok: false, reason: '页面已跳转，请重新添加账号' };
           }
           if (!window.__GRUPAY_ADAPTER__ || typeof window.__GRUPAY_ADAPTER__.getUserInfo !== 'function') {
@@ -270,8 +297,6 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
       }
     } on TimeoutException {
       _notice('添加账号超时，请重试', tone: BadgeTone.warn);
-    } on FormatException {
-      _notice('账号识别首页地址无效，请检查浏览器设置', tone: BadgeTone.warn);
     } catch (e) {
       _notice('读取页面登录态失败：$e', tone: BadgeTone.danger);
     } finally {
@@ -368,7 +393,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         userAgent: _effectiveUserAgent,
         session: _session!,
         scriptSource: widget.script,
-        referer: _currentUrl.isNotEmpty ? _currentUrl : widget.initialUrl,
+        referer: _currentUrl.isNotEmpty ? _currentUrl : _initialUrl,
       );
       if (!mounted) return;
       if (acc != null) {
@@ -411,7 +436,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
   }
 
   Future<void> _showCookiesDialog() async {
-    final targetUrl = _currentUrl.isNotEmpty ? _currentUrl : widget.initialUrl;
+    final targetUrl = _currentUrl.isNotEmpty ? _currentUrl : _initialUrl;
     try {
       final cookies = await _session!.cookies(targetUrl);
       final cookieStr = cookies.join('; ');
@@ -482,7 +507,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
   }
 
   Future<void> _showSetCookiesDialog() async {
-    final targetUrl = _currentUrl.isNotEmpty ? _currentUrl : widget.initialUrl;
+    final targetUrl = _currentUrl.isNotEmpty ? _currentUrl : _initialUrl;
     var draft = '';
     final ok = await showDialog<bool>(
       context: context,
@@ -604,7 +629,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
       );
     }
 
-    // 全局加载当前关联产品脚本（如 douyin.js）
+    // 全局加载当前关联产品脚本
     final activeScript = widget.script;
     if (activeScript.isNotEmpty) {
       scripts.add(
@@ -859,17 +884,22 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                       },
                       onReceivedError: (controller, request, error) {
                         if (request.isForMainFrame == true) {
-                          _homeNavigation.finish(loaded: false);
+                          _navigation.finish(
+                            loaded: false,
+                            url: request.url,
+                          );
                         }
                       },
                       onReceivedHttpError: (controller, request, response) {
                         if (request.isForMainFrame == true) {
-                          _homeNavigation.finish(loaded: false);
+                          _navigation.finish(
+                            loaded: false,
+                            url: request.url,
+                          );
                         }
                       },
                       onLoadStart: (controller, url) {
                         if (!mounted) return;
-                        _homeNavigation.started();
                         final u = url?.toString() ?? '';
                         setState(() {
                           _loading = true;
@@ -884,7 +914,12 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                       },
                       onLoadStop: (controller, url) {
                         if (!mounted) return;
-                        _homeNavigation.finish(loaded: true);
+                        _navigation.finish(loaded: true, url: url);
+                        // 空白页加载完成后才能注入脚本并读取页面入口。
+                        if (_entryPending) {
+                          _entryPending = false;
+                          unawaited(_openEntryPage());
+                        }
                         final u = url?.toString() ?? '';
                         setState(() {
                           _loading = false;
