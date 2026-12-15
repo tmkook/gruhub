@@ -416,7 +416,7 @@ class LocalClientController extends ChangeNotifier {
       if (loadedDevices.isNotEmpty) {
         _devices
           ..clear()
-          ..addAll(loadedDevices);
+          ..addAll(loadedDevices.map(_withDefaultSpoof));
       }
 
       _lastStatsDate = _prefs.loadLastStatsDate() ?? '';
@@ -1111,12 +1111,27 @@ class LocalClientController extends ChangeNotifier {
 
   // ---- 模拟设备管理 ----
 
+  /// 旧版本保存的内置设备缺少平台与触点伪装参数，按默认值补齐。
+  static DeviceProfile _withDefaultSpoof(DeviceProfile saved) {
+    if (!saved.builtin || saved.platform.isNotEmpty) return saved;
+    for (final p in DeviceProfile.defaults) {
+      if (p.id != saved.id) continue;
+      return saved.copyWith(
+        platform: p.platform,
+        maxTouchPoints: p.maxTouchPoints,
+      );
+    }
+    return saved;
+  }
+
   void addDevice({
     required String name,
     required String userAgent,
     required int screenWidth,
     required int screenHeight,
     double dpr = 2.0,
+    String platform = '',
+    int maxTouchPoints = 0,
   }) {
     final device = DeviceProfile(
       id: 'custom_${_uuid.v4().substring(0, 8)}',
@@ -1125,6 +1140,8 @@ class LocalClientController extends ChangeNotifier {
       screenWidth: screenWidth,
       screenHeight: screenHeight,
       dpr: dpr,
+      platform: platform.trim(),
+      maxTouchPoints: maxTouchPoints,
       builtin: false,
     );
     _devices.add(device);
@@ -1281,6 +1298,8 @@ class LocalClientController extends ChangeNotifier {
       screenWidth: d.screenWidth,
       screenHeight: d.screenHeight,
       dpr: d.dpr,
+      platform: d.platform,
+      maxTouchPoints: d.maxTouchPoints,
       avatarUrl: avatarUrl ?? '',
       userAgent: (userAgent != null && userAgent.trim().isNotEmpty)
           ? userAgent.trim()

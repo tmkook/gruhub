@@ -19,21 +19,40 @@ class WebViewOrderExecutor {
     controller.onQueryOrder = queryOrder;
   }
 
+  static List<UserScript> _spoofScripts(LocalAccount acc) {
+    final spoof = deviceSpoofScript(
+      screenWidth: acc.screenWidth,
+      screenHeight: acc.screenHeight,
+      dpr: acc.dpr,
+      platform: acc.platform,
+      maxTouchPoints: acc.maxTouchPoints,
+    );
+    return [
+      if (spoof.isNotEmpty)
+        UserScript(
+          source: spoof,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      UserScript(
+        source: visibilitySpoofScript,
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+      ),
+    ];
+  }
+
+  static final List<UserScript> _visibleScripts = [
+    UserScript(
+      source: visibilitySpoofScript,
+      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+    ),
+  ];
+
   static UnmodifiableListView<UserScript> _createScripts(
     LocalAccount acc,
     String scriptSource,
   ) {
-    final script = screenSpoofScript(
-      acc.screenWidth,
-      acc.screenHeight,
-      acc.dpr,
-    );
     return UnmodifiableListView<UserScript>([
-      if (script.isNotEmpty)
-        UserScript(
-          source: script,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-        ),
+      ..._spoofScripts(acc),
       // 与前台一致，充值页跳转后在新文档中重新安装适配器。
       UserScript(
         source: scriptSource,
@@ -379,6 +398,7 @@ class WebViewOrderExecutor {
         onPermissionRequest: WebSession.onPermissionRequest,
         initialUrlRequest: URLRequest(url: WebUri(cashdeskUrl)),
         initialSettings: session.settings(userAgent, intercept: true),
+        initialUserScripts: UnmodifiableListView(_visibleScripts),
         shouldOverrideUrlLoading: (c, action) async {
           final scheme = action.request.url?.scheme.toLowerCase();
           // 只放行站点页面，weixin:// 等深链交回脚本提取，不交给系统外部应用。
@@ -463,6 +483,7 @@ class WebViewOrderExecutor {
           headers: {'Referer': referer},
         ),
         initialSettings: session.settings(userAgent, intercept: true),
+        initialUserScripts: UnmodifiableListView(_visibleScripts),
         shouldOverrideUrlLoading: (c, action) async {
           final raw = action.request.url?.toString() ?? '';
           final scheme = action.request.url?.scheme.toLowerCase() ?? '';
@@ -520,6 +541,7 @@ class WebViewOrderExecutor {
         onPermissionRequest: WebSession.onPermissionRequest,
         initialUrlRequest: URLRequest(url: WebUri('about:blank')),
         initialSettings: session.settings(acc.userAgent),
+        initialUserScripts: UnmodifiableListView(_spoofScripts(acc)),
         onWebViewCreated: (c) => web = c,
         onLoadStop: (c, url) {
           navigation.finish(loaded: true, url: url);

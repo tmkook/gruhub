@@ -46,7 +46,15 @@ const actions = {
   ledger: {},
   user: {
     create: z.object({ username: text, password: z.string().min(6).max(128), product_name: text }),
-    edit: z.object({ status: z.enum(["active", "disabled"]) }),
+    edit: z
+      .object({
+        status: z.enum(["active", "disabled"]).optional(),
+        dispatch_enabled: z
+          .enum(["true", "false"])
+          .transform((v) => v === "true")
+          .optional(),
+      })
+      .refine((v) => Object.keys(v).length > 0),
     balance: z.object({ balance: amount }),
     "reset-password": z.object({}),
   },

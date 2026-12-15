@@ -825,7 +825,7 @@ class _AccountCard extends StatelessWidget {
                       BorderSide(color: GruPayColors.primary),
                     ),
                   ),
-                  child: Text(isTesting ? '恢复中…' : '恢复'),
+                  child: Text(isTesting ? '测试中…' : '测试'),
                 ),
                 OutlinedButton(
                   onPressed: onDelete,

@@ -79,6 +79,14 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
   double get _effectiveDpr =>
       widget.account?.dpr ?? widget.deviceProfile?.dpr ?? 2.0;
 
+  String get _effectivePlatform =>
+      widget.account?.platform ?? widget.deviceProfile?.platform ?? '';
+
+  int get _effectiveMaxTouchPoints =>
+      widget.account?.maxTouchPoints ??
+      widget.deviceProfile?.maxTouchPoints ??
+      0;
+
   @override
   void initState() {
     super.initState();
@@ -625,15 +633,17 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
 
   UnmodifiableListView<UserScript> _buildUserScripts() {
     final scripts = <UserScript>[];
-    final screenScript = screenSpoofScript(
-      _effectiveScreenWidth,
-      _effectiveScreenHeight,
-      _effectiveDpr,
+    final spoof = deviceSpoofScript(
+      screenWidth: _effectiveScreenWidth,
+      screenHeight: _effectiveScreenHeight,
+      dpr: _effectiveDpr,
+      platform: _effectivePlatform,
+      maxTouchPoints: _effectiveMaxTouchPoints,
     );
-    if (screenScript.isNotEmpty) {
+    if (spoof.isNotEmpty) {
       scripts.add(
         UserScript(
-          source: screenScript,
+          source: spoof,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
         ),
       );

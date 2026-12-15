@@ -32,6 +32,7 @@
     let abnormalType = 'risk';
     if (status === 20003 || status === 4005436) abnormalType = 'authExpired';
     else if ([-666666, 4005177, 4005178].includes(status)) abnormalType = 'needsVerify';
+    else if (text(reason).includes('登录')) abnormalType = 'authExpired';
     else if (status === 4005136 || text(reason).includes('频繁')) abnormalType = 'frequent';
     return { ok: false, code, reason, abnormalType };
   }
@@ -246,10 +247,19 @@
           skipConfirm: channel === channels.cashier,
         });
       } catch (err) {
-        return orderFailure(
-          err?.status_code ?? err?.data?.status_code ?? null,
-          err?.data?.prompts || err?.message || '原生建单异常',
-        );
+        const code = err?.status_code ?? err?.data?.status_code ?? null;
+        const reason = text(err?.data?.prompts || err?.message);
+        if (code == null) {
+          // 站点抛异常但没带错误码时先确认登录态，避免把登录失效误记为风控。
+          const self = await read('/aweme/v1/web/user/profile/self/?device_platform=webapp&aid=6383');
+          if (!self?.user?.uid) {
+            return { ...fail('站点登录已失效，请重新登录'), abnormalType: 'authExpired' };
+          }
+          return reason
+            ? orderFailure(null, reason)
+            : fail('建单异常：站点未返回原因，请核对站点订单后再试');
+        }
+        return orderFailure(code, reason || '原生建单异常');
       }
       const code = result?.status_code ?? result?.data?.status_code ?? 0;
       if (code !== 0) {

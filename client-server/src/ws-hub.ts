@@ -252,6 +252,8 @@ export class WsHub {
           screenWidth: Number(data.screen_width ?? 0) || 0,
           screenHeight: Number(data.screen_height ?? 0) || 0,
           dpr: Number(data.dpr ?? 2.0) || 2.0,
+          platform: String(data.platform ?? ''),
+          maxTouchPoints: Number(data.max_touch_points ?? 0) || 0,
           userAgent: String(data.user_agent ?? ''),
           rechargeTarget: String(data.recharge_target ?? ''),
           weight: typeof data.weight === 'number' ? data.weight : 100,
@@ -580,7 +582,7 @@ export class WsHub {
       if (!target) {
         throw new NoAvailableDeviceError(
           input.deviceId
-            ? '指定设备不在线、已暂停或产品不匹配'
+            ? '指定设备不在线、已暂停、所属用户已关闭派单或产品不匹配'
             : `当前无产品 [${input.productName}] 的在线接单设备或可用额度不足`,
         );
       }
@@ -712,6 +714,8 @@ export class WsHub {
           d.online === 1 &&
           d.ready === 1 &&
           d.product_name === input.productName &&
+          // 关闭核销派单的用户不参与平台派单。
+          this.db.isDispatchEnabled(d.user_id) &&
           (!input.deviceId || d.device_id === input.deviceId) &&
           this.connections.has(d.device_id),
       );

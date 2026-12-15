@@ -47,7 +47,7 @@ Future<OrderOptions?> showOrderDialog(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setDialogState) => AlertDialog(
-        title: Text(batch ? '批量建单' : '恢复账号'),
+        title: Text(batch ? '批量建单' : '测试建单'),
         scrollable: true,
         content: SizedBox(
           width: 380,
@@ -58,7 +58,7 @@ Future<OrderOptions?> showOrderDialog(
               Text(
                 batch
                     ? '批量创建预订单并放入本地码池，收到建单请求时优先匹配。'
-                    : '为「$accountName」测试建单一笔，成功后恢复接单并放入码池。',
+                    : '为「$accountName」测试建单一笔，成功后账号恢复正常并放入码池。',
                 style: const TextStyle(
                   fontSize: 12.5,
                   color: GruPayColors.muted,

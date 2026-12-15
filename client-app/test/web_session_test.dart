@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:grupay_client/models/client_models.dart';
 import 'package:grupay_client/services/web_session.dart';
 
 class _Controller extends Fake implements InAppWebViewController {}
@@ -247,5 +248,39 @@ void main() {
       debugDefaultTargetPlatformOverride = platform;
       expect(WebSession.onPermissionRequest, isNull);
     }
+  });
+
+  test('设备伪装按 UA 注入屏幕尺寸、平台与触点', () {
+    expect(deviceSpoofScript(), '');
+    final mac = deviceSpoofScript(platform: 'MacIntel');
+    expect(mac, contains('define(navigator, \'platform\', "MacIntel");'));
+    expect(mac, isNot(contains('maxTouchPoints')));
+    final android = deviceSpoofScript(
+      screenWidth: 412,
+      screenHeight: 915,
+      dpr: 2.625,
+      platform: 'Linux armv8l',
+      maxTouchPoints: 5,
+    );
+    expect(android, contains('const w = 412, h = 915, dpr = 2.625;'));
+    expect(android, contains("define(window.screen, 'width', w);"));
+    expect(android, contains('define(navigator, \'platform\', "Linux armv8l");'));
+    expect(android, contains("define(navigator, 'maxTouchPoints', 5);"));
+  });
+
+  test('内置设备的平台与触点同 UA 一致，配置可持久化', () {
+    final byId = {for (final p in DeviceProfile.defaults) p.id: p};
+    expect(byId['builtin_system']!.platform, '');
+    expect(byId['builtin_system']!.maxTouchPoints, 0);
+    expect(byId['builtin_macbook']!.platform, 'MacIntel');
+    expect(byId['builtin_macbook']!.maxTouchPoints, 0);
+    expect(byId['builtin_windows']!.platform, 'Win32');
+    expect(byId['builtin_android']!.platform, 'Linux armv8l');
+    expect(byId['builtin_android']!.maxTouchPoints, 5);
+    expect(byId['builtin_ios']!.platform, 'iPhone');
+    expect(byId['builtin_ios']!.maxTouchPoints, 5);
+    final saved = DeviceProfile.fromJson(byId['builtin_ios']!.toJson());
+    expect(saved.platform, 'iPhone');
+    expect(saved.maxTouchPoints, 5);
   });
 }

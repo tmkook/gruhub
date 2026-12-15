@@ -39,6 +39,7 @@ const columns: Record<Resource, Record<string, string>> = {
     product_name: "产品",
     balance: "余额",
     status: "状态",
+    dispatch_enabled: "派单",
     created_at: "创建时间",
   },
   device: {
@@ -104,7 +105,7 @@ const labels: Record<string, string> = {
 function cell(key: string, value: Row[string] | undefined) {
   if (value == null || value === "") return "—";
   if (key.endsWith("_at")) return fmtTime(new Date(Number(value)));
-  if (["online", "ready"].includes(key)) return value ? "是" : "否";
+  if (["online", "ready", "dispatch_enabled"].includes(key)) return value ? "是" : "否";
   if (key.endsWith("limit") && !value) return "不限";
   if (["balance_after", "amount", "today_amount", "balance", "daily_limit", "total_limit"].includes(key))
     return fmtAmount(Number(value));
@@ -148,6 +149,14 @@ export function VerificationPage({ kind, page, limit, write, balance, query, res
             "edit",
             { status: row.status === "active" ? "disabled" : "active" },
             "确认更改用户状态？禁用将踢下所有设备。",
+          );
+          add(
+            row.dispatch_enabled ? "关闭派单" : "开启派单",
+            "edit",
+            { dispatch_enabled: String(!row.dispatch_enabled) },
+            row.dispatch_enabled
+              ? "确认关闭该用户的核销派单？关闭后其名下设备不再接收平台派单。"
+              : "确认开启该用户的核销派单？",
           );
           add("重置密码", "reset-password", {}, "确认重置为 123456 并踢下所有设备？");
           break;

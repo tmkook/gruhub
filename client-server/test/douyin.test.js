@@ -118,6 +118,34 @@ test('抖音错误在脚本内分类，异常与响应使用相同规则', async
   expect((await adapter.createOrder(input)).abnormalType).toBe('frequent');
 });
 
+test('站点抛异常且无错误码时先确认登录态，登录失效记未登录而不是风控', async () => {
+  const input = { price: 100, ptcode: 'wechat' };
+  const expired = fixture({}, [{ status_code: 0, data: {} }]);
+  expired.store.createOrder = async () => {
+    throw {};
+  };
+  expect(await expired.adapter.createOrder(input)).toMatchObject({
+    ok: false,
+    reason: '站点登录已失效，请重新登录',
+    abnormalType: 'authExpired',
+  });
+
+  const alive = fixture({}, [{ status_code: 0, user: { uid: '7' } }]);
+  alive.store.createOrder = async () => {
+    throw {};
+  };
+  const unknown = await alive.adapter.createOrder(input);
+  expect(unknown.ok).toBeFalse();
+  expect(unknown.abnormalType).toBeUndefined();
+  expect(unknown.reason).toContain('未返回原因');
+
+  const loginMessage = fixture({}, [{ status_code: 0, user: { uid: '7' } }]);
+  loginMessage.store.createOrder = async () => {
+    throw new Error('用户未登录');
+  };
+  expect((await loginMessage.adapter.createOrder(input)).abnormalType).toBe('authExpired');
+});
+
 test('收银台不确认，嵌套参数按指定渠道取链接', async () => {
   const links = {
     mweb_url: 'https://example.test/wechat',

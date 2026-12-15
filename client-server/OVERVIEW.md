@@ -23,6 +23,7 @@
    - `product_name TEXT NOT NULL DEFAULT 'douyin'`（**创建后不可修改**；登录时匹配产品配置键）
    - `balance INTEGER NOT NULL DEFAULT 0`（分）
    - `status TEXT NOT NULL DEFAULT 'active'`（`active` | `disabled`）
+   - `dispatch_enabled INTEGER NOT NULL DEFAULT 1`（核销派单开关，`0` 表示该用户名下设备不参与平台派单）
    - `created_at INTEGER NOT NULL`
 2. **`devices`**（`ping_ms` 仅在 `WsHub` 内存中维护，避免心跳高频写盘）
    - `id INTEGER PRIMARY KEY AUTOINCREMENT`
@@ -39,7 +40,7 @@
    - `user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE`
    - `product_name TEXT NOT NULL DEFAULT 'douyin'`
    - `external_id TEXT NOT NULL`、`nickname TEXT NOT NULL`、`avatar_url TEXT`
-   - 模拟设备快照：`device_profile_id`、`device_profile_name`、`screen_width`、`screen_height`、`dpr`、`user_agent`
+   - 模拟设备快照：`device_profile_id`、`device_profile_name`、`screen_width`、`screen_height`、`dpr`、`platform`、`max_touch_points`、`user_agent`
    - 调度与限额：`recharge_target`、`weight`（默认 `100`）、`balance`、`daily_limit`、`total_limit`
    - 统计与双状态：`today_*`、`yesterday_*`、`total_amount`、`active_unpaid_count`、`accept_status`（`ready` | `paused`）、`account_status`（`normal` | `abnormal`）、`abnormal_type`、`abnormal_reason`、`recover_at`、`last_order_at`、`created_at`
 4. **`orders`**（客户端码池预建单 + 上游正式订单统一表）
@@ -88,7 +89,7 @@
 | --- | --- |
 | `GET /api/user` | 用户列表（支持 `status`、`product_name`、`keyword`、`limit`、`offset`） |
 | `POST /api/user` | 创建用户 `{ username, password, product_name, balance? }`（**`product_name` 创建后不可修改**） |
-| `PUT /api/user/:id` | 修改用户状态 `{ status: 'active' \| 'disabled' }`（传入 `product_name` 变更将拒绝；禁用时自动踢下线其在线设备） |
+| `PUT /api/user/:id` | 修改用户状态与核销派单开关 `{ status?: 'active' \| 'disabled', dispatch_enabled?: boolean }`（传入 `product_name` 变更将拒绝；禁用时自动踢下线其在线设备；关闭派单后该用户名下设备不再参与平台派单） |
 | `POST /api/user/:id/reset-password` | **服务端重置密码为 `123456`**（旧 Token 立即失效，自动踢下线该用户在线设备） |
 | `POST /api/user/:id/balance` | 设置用户余额并实时 WS 推送 `server.balance.sync` |
 | `DELETE /api/user/:id` | 删除用户（踢下线在线设备，`ON DELETE CASCADE` 级联删除名下 `devices`、`accounts`、`orders`） |
@@ -157,6 +158,7 @@
 - 派单前在写事务内校验用户余额、账号状态、当日（上海时间）及累计已付与占用。order.create.req 指定 account_key，设备只能在该账号匹配或新建。占用默认五分钟，绑定后跟随订单到期时间。未确认的超时派单不立即重派，查单 404 可用 reservation_expired 标明未绑定占用已到期。平台过期和关单独立按平台时间推进。
 - 首次确认支付在同一事务更新状态、核销余额、流水和账号统计。超时释放后发生的真实迟付仍按原金额扣款，可能形成负余额，补足前不再派单。server.balance.sync 返回可用余额。已过期订单的迟付确认同样回推上游，平台在关单前按有效回调通知商户，关单后需人工核验冲正。
 - POST /api/notify/retry 仅限管理凭证。每分钟检查失败或未完成的支付通知，最多自动投递五次，手动重推不受次数限制。回调接收端按订单号幂等。
+- 核销用户在后台关闭派单（`users.dispatch_enabled = 0`）后，其名下设备不进入派单候选；即使建单请求指定该设备也按无可用设备拒绝。
 
 ## 渠道与脚本契约
 

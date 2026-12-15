@@ -2,7 +2,7 @@ import 'package:intl/intl.dart';
 
 enum BadgeTone { neutral, info, success, warn, danger }
 
-/// 模拟设备配置（UA + 真实屏幕尺寸）
+/// 模拟设备配置（UA + 屏幕尺寸 + 平台/触点，需与 UA 保持一致）
 class DeviceProfile {
   const DeviceProfile({
     required this.id,
@@ -11,6 +11,8 @@ class DeviceProfile {
     required this.screenWidth,
     required this.screenHeight,
     this.dpr = 2.0,
+    this.platform = '',
+    this.maxTouchPoints = 0,
     this.builtin = false,
   });
 
@@ -20,6 +22,8 @@ class DeviceProfile {
   final int screenWidth; // 0 表示跟随系统屏幕
   final int screenHeight;
   final double dpr;
+  final String platform; // navigator.platform，空表示跟随系统
+  final int maxTouchPoints; // navigator.maxTouchPoints，0 表示跟随系统
   final bool builtin;
 
   bool get overridesScreen => screenWidth > 0 && screenHeight > 0;
@@ -33,6 +37,8 @@ class DeviceProfile {
     int? screenWidth,
     int? screenHeight,
     double? dpr,
+    String? platform,
+    int? maxTouchPoints,
   }) {
     return DeviceProfile(
       id: id,
@@ -41,6 +47,8 @@ class DeviceProfile {
       screenWidth: screenWidth ?? this.screenWidth,
       screenHeight: screenHeight ?? this.screenHeight,
       dpr: dpr ?? this.dpr,
+      platform: platform ?? this.platform,
+      maxTouchPoints: maxTouchPoints ?? this.maxTouchPoints,
       builtin: builtin,
     );
   }
@@ -52,6 +60,8 @@ class DeviceProfile {
     'screen_width': screenWidth,
     'screen_height': screenHeight,
     'dpr': dpr,
+    'platform': platform,
+    'max_touch_points': maxTouchPoints,
     'builtin': builtin,
   };
 
@@ -63,6 +73,8 @@ class DeviceProfile {
       screenWidth: (json['screen_width'] as num?)?.toInt() ?? 0,
       screenHeight: (json['screen_height'] as num?)?.toInt() ?? 0,
       dpr: (json['dpr'] as num?)?.toDouble() ?? 2.0,
+      platform: (json['platform'] as String?) ?? '',
+      maxTouchPoints: (json['max_touch_points'] as num?)?.toInt() ?? 0,
       builtin: json['builtin'] == true || json['builtin'] == 1,
     );
   }
@@ -84,6 +96,8 @@ class DeviceProfile {
       screenWidth: 1440,
       screenHeight: 900,
       dpr: 2.0,
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
       builtin: true,
     ),
     DeviceProfile(
@@ -93,6 +107,8 @@ class DeviceProfile {
       screenWidth: 1920,
       screenHeight: 1080,
       dpr: 1.0,
+      platform: 'Win32',
+      maxTouchPoints: 0,
       builtin: true,
     ),
     DeviceProfile(
@@ -102,6 +118,8 @@ class DeviceProfile {
       screenWidth: 412,
       screenHeight: 915,
       dpr: 2.625,
+      platform: 'Linux armv8l',
+      maxTouchPoints: 5,
       builtin: true,
     ),
     DeviceProfile(
@@ -111,6 +129,8 @@ class DeviceProfile {
       screenWidth: 390,
       screenHeight: 844,
       dpr: 3.0,
+      platform: 'iPhone',
+      maxTouchPoints: 5,
       builtin: true,
     ),
   ];
@@ -238,6 +258,8 @@ class LocalAccount {
     this.screenWidth = 0,
     this.screenHeight = 0,
     this.dpr = 2.0,
+    this.platform = '',
+    this.maxTouchPoints = 0,
     this.avatarUrl = '',
     this.rechargeTarget = '',
     this.userAgent = '',
@@ -273,6 +295,8 @@ class LocalAccount {
   final int screenWidth;
   final int screenHeight;
   final double dpr;
+  final String platform;
+  final int maxTouchPoints;
   final String avatarUrl;
   final String rechargeTarget; // 帮充目标 ID，留空表示给自己充
   final String userAgent;
@@ -404,6 +428,8 @@ class LocalAccount {
     int? screenWidth,
     int? screenHeight,
     double? dpr,
+    String? platform,
+    int? maxTouchPoints,
     String? avatarUrl,
     String? rechargeTarget,
     String? userAgent,
@@ -438,6 +464,8 @@ class LocalAccount {
       screenWidth: screenWidth ?? this.screenWidth,
       screenHeight: screenHeight ?? this.screenHeight,
       dpr: dpr ?? this.dpr,
+      platform: platform ?? this.platform,
+      maxTouchPoints: maxTouchPoints ?? this.maxTouchPoints,
       avatarUrl: avatarUrl ?? this.avatarUrl,
       rechargeTarget: rechargeTarget ?? this.rechargeTarget,
       userAgent: userAgent ?? this.userAgent,
@@ -474,6 +502,8 @@ class LocalAccount {
     'screen_width': screenWidth,
     'screen_height': screenHeight,
     'dpr': dpr,
+    'platform': platform,
+    'max_touch_points': maxTouchPoints,
     'user_agent': userAgent,
     'recharge_target': rechargeTarget,
     'weight': weight,
@@ -515,6 +545,8 @@ class LocalAccount {
       screenWidth: (map['screen_width'] as num?)?.toInt() ?? 0,
       screenHeight: (map['screen_height'] as num?)?.toInt() ?? 0,
       dpr: (map['dpr'] as num?)?.toDouble() ?? 2.0,
+      platform: (map['platform'] ?? '').toString(),
+      maxTouchPoints: (map['max_touch_points'] as num?)?.toInt() ?? 0,
       avatarUrl: (map['avatar_url'] ?? '').toString(),
       rechargeTarget: (map['recharge_target'] ?? '').toString(),
       userAgent: (map['user_agent'] ?? '').toString(),

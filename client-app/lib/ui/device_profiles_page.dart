@@ -21,6 +21,10 @@ class DeviceProfilesPage extends StatelessWidget {
         ? '${existing.screenHeight}'
         : '844';
     var uaDraft = existing?.userAgent ?? '';
+    var platformDraft = existing?.platform ?? '';
+    var touchDraft = existing != null && existing.maxTouchPoints > 0
+        ? '${existing.maxTouchPoints}'
+        : '0';
 
     final ok = await showDialog<bool>(
       context: context,
@@ -82,6 +86,34 @@ class DeviceProfilesPage extends StatelessWidget {
                     hintText: '留空表示使用系统默认 UA',
                   ),
                 ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: TextFormField(
+                        initialValue: platformDraft,
+                        onChanged: (v) => platformDraft = v,
+                        decoration: const InputDecoration(
+                          labelText: '平台 platform',
+                          hintText: 'MacIntel / Win32 / Linux armv8l / iPhone',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        initialValue: touchDraft,
+                        keyboardType: TextInputType.number,
+                        onChanged: (v) => touchDraft = v,
+                        decoration: const InputDecoration(
+                          labelText: '触点 maxTouchPoints',
+                          hintText: '0 跟随系统',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -103,6 +135,8 @@ class DeviceProfilesPage extends StatelessWidget {
     final width = int.tryParse(widthDraft.trim()) ?? 0;
     final height = int.tryParse(heightDraft.trim()) ?? 0;
     final ua = uaDraft.trim();
+    final platform = platformDraft.trim();
+    final touchPoints = (int.tryParse(touchDraft.trim()) ?? 0).clamp(0, 10);
 
     if (ok != true) return;
     if (name.isEmpty) {
@@ -116,6 +150,8 @@ class DeviceProfilesPage extends StatelessWidget {
         userAgent: ua,
         screenWidth: width.clamp(0, 7680),
         screenHeight: height.clamp(0, 4320),
+        platform: platform,
+        maxTouchPoints: touchPoints,
       );
     } else {
       controller.updateDevice(
@@ -124,6 +160,8 @@ class DeviceProfilesPage extends StatelessWidget {
           userAgent: ua,
           screenWidth: width.clamp(0, 7680),
           screenHeight: height.clamp(0, 4320),
+          platform: platform,
+          maxTouchPoints: touchPoints,
         ),
       );
     }
@@ -247,6 +285,18 @@ class DeviceProfilesPage extends StatelessWidget {
                             fontFamily: 'monospace',
                           ),
                         ),
+                        if (p.platform.isNotEmpty || p.maxTouchPoints > 0) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'platform: ${p.platform.isEmpty ? '跟随系统' : p.platform}'
+                            ' · maxTouchPoints: ${p.maxTouchPoints > 0 ? p.maxTouchPoints : '跟随系统'}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: GruPayColors.muted,
+                              fontFamily: 'monospace',
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

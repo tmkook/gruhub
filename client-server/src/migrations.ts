@@ -8,6 +8,7 @@ const TABLES = `
       product_name TEXT NOT NULL DEFAULT 'douyin',
       balance INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'active',
+      dispatch_enabled INTEGER NOT NULL DEFAULT 1,
       created_at INTEGER NOT NULL
     );
 
@@ -43,6 +44,8 @@ const TABLES = `
       screen_width INTEGER NOT NULL DEFAULT 0,
       screen_height INTEGER NOT NULL DEFAULT 0,
       dpr REAL NOT NULL DEFAULT 2.0,
+      platform TEXT NOT NULL DEFAULT '',
+      max_touch_points INTEGER NOT NULL DEFAULT 0,
       user_agent TEXT NOT NULL DEFAULT '',
       recharge_target TEXT NOT NULL DEFAULT '',
       weight INTEGER NOT NULL DEFAULT 100,
@@ -162,6 +165,17 @@ function migrateLegacyColumns(sql: Database): void {
       );
     }
   }
+  if (!userCols.has('dispatch_enabled')) {
+    sql.run('ALTER TABLE users ADD COLUMN dispatch_enabled INTEGER NOT NULL DEFAULT 1;');
+  }
+
+  const accCols = tableCols(sql, 'accounts');
+  if (!accCols.has('platform')) {
+    sql.run("ALTER TABLE accounts ADD COLUMN platform TEXT NOT NULL DEFAULT '';");
+  }
+  if (!accCols.has('max_touch_points')) {
+    sql.run('ALTER TABLE accounts ADD COLUMN max_touch_points INTEGER NOT NULL DEFAULT 0;');
+  }
 
   const devCols = tableCols(sql, 'devices');
   if (!devCols.has('product_name')) {
@@ -232,7 +246,8 @@ function ensureForeignKeyCascade(sql: Database): void {
         INSERT INTO accounts (
           id, account_key, device_id, user_id, product_name, external_id, nickname,
           avatar_url, device_profile_id, device_profile_name, screen_width, screen_height, dpr,
-          user_agent, recharge_target, weight, balance, daily_limit, total_limit,
+          platform, max_touch_points, user_agent, recharge_target, weight, balance,
+          daily_limit, total_limit,
           today_amount, yesterday_amount, total_amount,
           today_order_count, today_paid_count, yesterday_order_count, yesterday_paid_count,
           active_unpaid_count, accept_status, account_status, abnormal_type, abnormal_reason,
@@ -241,7 +256,8 @@ function ensureForeignKeyCascade(sql: Database): void {
         SELECT
           a.id, a.account_key, a.device_id, a.user_id, a.product_name, a.external_id, a.nickname,
           a.avatar_url, a.device_profile_id, a.device_profile_name, a.screen_width, a.screen_height, a.dpr,
-          a.user_agent, a.recharge_target, a.weight, a.balance, a.daily_limit, a.total_limit,
+          a.platform, a.max_touch_points, a.user_agent, a.recharge_target, a.weight, a.balance,
+          a.daily_limit, a.total_limit,
           a.today_amount, a.yesterday_amount, a.total_amount,
           a.today_order_count, a.today_paid_count, a.yesterday_order_count, a.yesterday_paid_count,
           a.active_unpaid_count, a.accept_status, a.account_status, a.abnormal_type, a.abnormal_reason,

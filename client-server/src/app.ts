@@ -14,6 +14,7 @@ function sanitizeUser(u: UserRow) {
     product_name: u.product_name,
     balance: u.balance,
     status: u.status,
+    dispatch_enabled: u.dispatch_enabled === 1,
     created_at: u.created_at,
   };
 }
@@ -226,7 +227,7 @@ export function createApp(opts: {
     return c.json(ok(sanitizeUser(user)));
   });
 
-  // 修改用户状态（关联产品 product_name 创建后不可修改）
+  // 修改用户状态与核销派单开关（关联产品 product_name 创建后不可修改）
   app.put('/api/user/:id', async (c) => {
     const id = Number(c.req.param('id'));
     if (!Number.isSafeInteger(id) || id <= 0) return c.json(fail('用户 ID 无效', 400), 400);
@@ -257,6 +258,15 @@ export function createApp(opts: {
       if (body.status === 'disabled') {
         hub.kickUserDevices(id, '账号已被管理员禁用');
       }
+    }
+    if (body.dispatch_enabled !== undefined) {
+      const flag = body.dispatch_enabled;
+      const enabled = flag === true || flag === 1 || flag === '1' || flag === 'true';
+      const disabled = flag === false || flag === 0 || flag === '0' || flag === 'false';
+      if (!enabled && !disabled) {
+        return c.json(fail('dispatch_enabled 仅支持 true 或 false', 400), 400);
+      }
+      updated = db.updateUserDispatch(id, enabled)!;
     }
     return c.json(ok(sanitizeUser(updated)));
   });

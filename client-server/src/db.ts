@@ -24,6 +24,7 @@ export interface UserRow {
   product_name: string;
   balance: number;
   status: string;
+  dispatch_enabled: number;
   created_at: number;
 }
 
@@ -59,6 +60,8 @@ export interface AccountRow {
   screen_width: number;
   screen_height: number;
   dpr: number;
+  platform: string;
+  max_touch_points: number;
   user_agent: string;
   recharge_target: string;
   weight: number;
@@ -251,6 +254,23 @@ export class ClientServerDb {
     return this.getUserById(id);
   }
 
+  /** 核销派单开关：关闭后该用户名下设备不参与平台派单。 */
+  updateUserDispatch(id: number, enabled: boolean): UserRow | null {
+    this.sqlite.query('UPDATE users SET dispatch_enabled = ? WHERE id = ?').run(enabled ? 1 : 0, id);
+    return this.getUserById(id);
+  }
+
+  /** 用户是否允许平台派单，默认允许。 */
+  isDispatchEnabled(userId: number): boolean {
+    const row =
+      this.sqlite
+        .query<{ dispatch_enabled: number }, [number]>(
+          'SELECT dispatch_enabled FROM users WHERE id = ? LIMIT 1',
+        )
+        .get(userId) ?? null;
+    return row == null || row.dispatch_enabled === 1;
+  }
+
   deleteUser(id: number): boolean {
     const res = this.sqlite.query('DELETE FROM users WHERE id = ?').run(id);
     return res.changes > 0;
@@ -429,6 +449,8 @@ export class ClientServerDb {
     screenWidth?: number;
     screenHeight?: number;
     dpr?: number;
+    platform?: string;
+    maxTouchPoints?: number;
     userAgent?: string;
     rechargeTarget?: string;
     weight?: number;
@@ -459,12 +481,13 @@ export class ClientServerDb {
           `INSERT INTO accounts (
             account_key, device_id, user_id, product_name, external_id, nickname,
             avatar_url, device_profile_id, device_profile_name, screen_width, screen_height, dpr,
-            user_agent, recharge_target, weight, balance, daily_limit, total_limit,
+            platform, max_touch_points, user_agent, recharge_target, weight, balance,
+            daily_limit, total_limit,
             today_amount, yesterday_amount, total_amount,
             today_order_count, today_paid_count, yesterday_order_count, yesterday_paid_count,
             active_unpaid_count, accept_status, account_status, abnormal_type, abnormal_reason,
             recover_at, last_order_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           input.accountKey,
@@ -479,6 +502,8 @@ export class ClientServerDb {
           input.screenWidth ?? 0,
           input.screenHeight ?? 0,
           input.dpr ?? 2.0,
+          input.platform ?? '',
+          input.maxTouchPoints ?? 0,
           input.userAgent ?? '',
           input.rechargeTarget ?? '',
           input.weight ?? 100,
@@ -507,6 +532,7 @@ export class ClientServerDb {
           `UPDATE accounts SET
             external_id = ?, nickname = ?, avatar_url = ?,
             device_profile_id = ?, device_profile_name = ?, screen_width = ?, screen_height = ?, dpr = ?,
+            platform = ?, max_touch_points = ?,
             user_agent = ?, recharge_target = ?, weight = ?, balance = ?,
             daily_limit = ?, total_limit = ?,
             today_amount = ?, yesterday_amount = ?, total_amount = ?,
@@ -525,6 +551,8 @@ export class ClientServerDb {
           input.screenWidth ?? existing.screen_width,
           input.screenHeight ?? existing.screen_height,
           input.dpr ?? existing.dpr,
+          input.platform ?? existing.platform,
+          input.maxTouchPoints ?? existing.max_touch_points,
           input.userAgent ?? existing.user_agent,
           input.rechargeTarget ?? existing.recharge_target,
           input.weight ?? existing.weight,

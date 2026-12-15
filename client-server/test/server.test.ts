@@ -496,6 +496,85 @@ describe('client-server end-to-end', () => {
     }
   });
 
+  test('user dispatch switch removes its devices from platform dispatch', async () => {
+    const headers = { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' };
+    const login = await fetch(`${baseUrl}/api/client/login`, {
+      method: 'POST',
+      body: JSON.stringify({ username: 'admin', password: '123456', device_id: 'DISPATCH_OFF' }),
+    });
+    const { data } = (await login.json()) as { data: { token: string } };
+    const ws = new WebSocket(`${wsBaseUrl}/ws/client?token=${data.token}&device_id=DISPATCH_OFF`);
+    await new Promise<void>((resolve) => ws.addEventListener('open', () => resolve()));
+    const db = dbRef!;
+    const userId = db.getDeviceByDeviceId('DISPATCH_OFF')!.user_id;
+    const userUrl = `${baseUrl}/api/user/${userId}`;
+    const deviceUrl = `${baseUrl}/api/device/DISPATCH_OFF`;
+    try {
+      expect((await fetch(deviceUrl, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ ready: true }),
+      })).status).toBe(200);
+      ws.send(
+        JSON.stringify({
+          type: 'account.upsert',
+          data: {
+            account_key: 'dispatch_off_account',
+            external_id: '7',
+            nickname: 'Demo',
+            accept_status: 'ready',
+            account_status: 'normal',
+            platform: 'Linux armv8l',
+            max_touch_points: 5,
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 40));
+      expect(db.getAccountByKey('dispatch_off_account')!.platform).toBe('Linux armv8l');
+      expect(db.getAccountByKey('dispatch_off_account')!.max_touch_points).toBe(5);
+      db.funds.adjust(userId, 1000);
+
+      const offResp = await fetch(userUrl, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ dispatch_enabled: false }),
+      });
+      expect(offResp.status).toBe(200);
+      expect(((await offResp.json()) as { data: { dispatch_enabled: boolean } }).data.dispatch_enabled).toBe(
+        false,
+      );
+
+      const targeted = await fetch(`${baseUrl}/api/order`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ order_no: 'DISPATCH_OFF_1', amount: 100, device_id: 'DISPATCH_OFF' }),
+      });
+      expect(targeted.status).toBe(502);
+      expect(await targeted.text()).toContain('关闭派单');
+
+      const pooled = await fetch(`${baseUrl}/api/order`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ order_no: 'DISPATCH_OFF_2', amount: 100 }),
+      });
+      expect(pooled.status).toBe(502);
+      expect(await pooled.text()).toContain('当前无产品');
+
+      const onResp = await fetch(userUrl, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ dispatch_enabled: true }),
+      });
+      expect(((await onResp.json()) as { data: { dispatch_enabled: boolean } }).data.dispatch_enabled).toBe(
+        true,
+      );
+    } finally {
+      ws.close();
+      await new Promise((r) => setTimeout(r, 40));
+      await fetch(deviceUrl, { method: 'DELETE', headers });
+    }
+  });
+
   test('management CRUD, immutable product_name, client change password, server reset 123456, and ON DELETE CASCADE', async () => {
     const authHeaders = {
       'content-type': 'application/json',

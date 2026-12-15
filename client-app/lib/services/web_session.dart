@@ -10,15 +10,19 @@ import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_pla
     show ChannelController, InternalChannelController;
 import 'package:path_provider/path_provider.dart';
 
-/// 模拟设备屏幕尺寸注入脚本；尺寸缺省时返回空串表示不做伪装。
-String screenSpoofScript(int width, int height, double dpr) {
-  if (width <= 0 || height <= 0) return '';
-  return '''
-      (() => {
-        const w = $width, h = $height, dpr = $dpr;
-        const define = (obj, prop, val) => {
-          try { Object.defineProperty(obj, prop, { get: () => val, configurable: true }); } catch {}
-        };
+/// 模拟设备注入脚本（屏幕尺寸、平台与触点数量）；
+/// 全部缺省时返回空串表示不做伪装。
+String deviceSpoofScript({
+  int screenWidth = 0,
+  int screenHeight = 0,
+  double dpr = 2.0,
+  String platform = '',
+  int maxTouchPoints = 0,
+}) {
+  final parts = <String>[
+    if (screenWidth > 0 && screenHeight > 0)
+      '''
+        const w = $screenWidth, h = $screenHeight, dpr = $dpr;
         if (window.screen) {
           define(window.screen, 'width', w);
           define(window.screen, 'height', h);
@@ -29,10 +33,45 @@ String screenSpoofScript(int width, int height, double dpr) {
         define(window, 'outerHeight', h);
         define(window, 'innerWidth', w);
         define(window, 'innerHeight', h);
-        define(window, 'devicePixelRatio', dpr);
+        define(window, 'devicePixelRatio', dpr);''',
+    if (platform.isNotEmpty)
+      'define(navigator, \'platform\', ${jsonEncode(platform)});',
+    if (maxTouchPoints > 0)
+      "define(navigator, 'maxTouchPoints', $maxTouchPoints);",
+  ];
+  if (parts.isEmpty) return '';
+  return '''
+      (() => {
+        const define = (obj, prop, val) => {
+          try { Object.defineProperty(obj, prop, { get: () => val, configurable: true }); } catch {}
+        };
+        ${parts.join('\n        ')}
       })();
     ''';
 }
+
+/// 后台/无头视图伪装成可见且有焦点，避免站点用 visibilityState 与 hasFocus 判定自动化。
+const visibilitySpoofScript = '''
+  (() => {
+    const define = (obj, prop, value) => {
+      try { Object.defineProperty(obj, prop, { get: () => value, configurable: true }); } catch {}
+    };
+    define(document, 'hidden', false);
+    define(document, 'visibilityState', 'visible');
+    define(document, 'webkitHidden', false);
+    define(document, 'webkitVisibilityState', 'visible');
+    try { document.hasFocus = () => true; } catch {}
+    const notify = () => {
+      try { document.dispatchEvent(new Event('visibilitychange')); } catch {}
+      try { window.dispatchEvent(new Event('focus')); } catch {}
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', notify, { once: true });
+    } else {
+      notify();
+    }
+  })();
+''';
 
 /// 按脚本提供的页面入口导航，忽略上一页迟到的加载结束事件。
 class AdapterNavigation {
