@@ -52,7 +52,7 @@ test('收银台不确认，嵌套参数按指定渠道取链接', async () => {
     expect(calls.at(-1).skipConfirm).toBe(ptcode === 'cashier');
   }
   expect(store.selectedCombo.price).toBe(100);
-  for (const ptcode of ['wx', 'qrcode', 'unknown', 'constructor']) {
+  for (const ptcode of ['bank', 'card', 'unionpay', 'transfer', 'crypto', 'other', 'wallet', 'ecny', 'wx', 'qrcode', 'unknown', 'constructor']) {
     expect((await adapter.createOrder({ price: 100, ptcode })).ok).toBeFalse();
   }
   expect((await adapter.createOrder({ price: 1.5, ptcode: 'wechat' })).ok).toBeFalse();

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { gatewayPayTypes } from "../../adapters/types";
 
 const enabledField = z
   .enum(["true", "false"])
@@ -36,29 +37,38 @@ export const merchantUpdateSchema = z.object({
   legal_license_photo: z.string().max(512).optional().default(""),
 });
 
-export const gatewayCreateSchema = z.object({
+export const gatewayAdapterSchema = z.strictObject({
+  adapter_uri: z.string().trim().min(1, "请填写适配器标识").max(256),
+  adapter_config: z.string().trim().default("").transform((text, ctx) => {
+    try {
+      const value: unknown = JSON.parse(text || "{}");
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        return value as Record<string, unknown>;
+      }
+    } catch {
+      // 格式错误与非对象值统一提示。
+    }
+    ctx.addIssue({ code: "custom", message: "适配器配置必须是有效的 JSON 对象，例如 {}" });
+    return z.NEVER;
+  }),
+});
+
+export const gatewayCreateSchema = gatewayAdapterSchema.extend({
   name: z.string().min(1).max(128),
   currency: z.string().length(3),
   direction: z.enum(["payin", "payout"]),
-  pay_type: z.string().min(1).max(32),
+  pay_type: z.enum(gatewayPayTypes),
   fee_rate: z.coerce.number().int().min(0),
   fee_fixed: z.coerce.number().int().min(0),
-  adapter_uri: z.string().min(1).max(256),
-  adapter_config: z.string().optional(),
-  icon_url: z.string().max(128).optional().default(""),
+  icon_url: z.string().trim().max(128).refine(
+    (url) => !url || /^\/(?![\/\\])/.test(url) || z.url({ protocol: /^https?$/ }).safeParse(url).success,
+    "图标请使用 HTTP(S) 地址或本站绝对路径",
+  ).optional().default(""),
   remark: z.string().max(255).optional().default(""),
   enabled: enabledField.optional().default(true),
 });
 
-export const gatewayUpdateSchema = gatewayCreateSchema.extend({
-  enabled: enabledField,
-});
-
-export const gatewayAdapterSchema = z.object({
-  adapter_uri: z.string().min(1).max(256),
-  adapter_config: z.string().optional(),
-});
-
+export const gatewayUpdateSchema = gatewayCreateSchema.extend({ enabled: enabledField });
 
 export const accountCreateSchema = z.object({
   name: z.string().min(1).max(64),

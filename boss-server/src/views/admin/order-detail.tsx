@@ -1,3 +1,4 @@
+import { payTypeLabel } from "../../adapters/types";
 import type { Child } from "hono/jsx";
 import type { Order, order_request_logs } from "#database/schema";
 import {
@@ -99,7 +100,7 @@ export function OrderDetailPage(props: {
             <Field label="订单金额">
               {`${fmtAmount(order.amount)} ${order.currency}`}
             </Field>
-            <Field label="支付方式">{order.pay_type}</Field>
+            <Field label="支付方式">{payTypeLabel(order.pay_type)}</Field>
             <Field label="商户费率">{`${fmtPercentBp(order.fee_rate)} + ${fmtAmount(order.fee_fixed)} ${order.currency}`}</Field>
             <Field label="手续费">{fmtAmount(order.fee_amount)}</Field>
             <Field label="上游成本">{fmtAmount(order.cost_amount)}</Field>

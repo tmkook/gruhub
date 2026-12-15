@@ -110,7 +110,7 @@ try {
   const [appRow] = await sql`select * from merchant_apps limit 1`;
   merchantKey = appRow!.app_key;
   await sql`with gw as (insert into gateways(name,currency,pay_type,adapter_uri,adapter_config)
-    values ('local','CNY','wechat','client-server','{"product_name":"douyin"}') returning id)
+    values ('local','CNY','wechat','client-server','{}') returning id)
     insert into sub_channel_gateways(sub_channel_id,gateway_id) select 1,id from gw`;
   const apiHeaders = { authorization: "Bearer " + apiKey };
   assert.equal(
@@ -134,6 +134,42 @@ try {
     (await fetch(origin + "/admin/profile", { headers: { cookie }, redirect: "manual" })).status,
     200,
   );
+  const gatewayPage = await (await fetch(origin + "/admin/gateways", { headers: { cookie } })).text();
+  assert(/<input[^>]*name="adapter_uri"[^>]*type="text"/.test(gatewayPage));
+  assert(/<textarea[^>]*name="adapter_config"/.test(gatewayPage));
+  assert(!gatewayPage.includes('name="scheme"') && !gatewayPage.includes('name="timeout"'));
+  const options = gatewayPage.match(/<select[^>]*name="pay_type"[^>]*>(.*?)<\/select>/s)?.[1] ?? "";
+  assert.deepEqual([...options.matchAll(/<option value="([^"]+)"[^>]*>/g)].map((match) => match[1]), [
+    "bank", "wechat", "alipay", "cashier", "card", "unionpay", "transfer", "crypto", "other", "wallet", "ecny",
+  ]);
+  for (const label of ["网银", "微信", "支付宝", "收银台", "银行卡", "云闪付", "转账汇款", "数字货币", "其他方式", "电子钱包", "数字人民币"]) {
+    assert(options.includes(label));
+  }
+  const localGateway = (await sql`select id from gateways where name='local'`)[0]!;
+  async function saveGateway(timeout: number, scheme: boolean, payType = "wechat") {
+    const response = await fetch(origin + "/admin/gateways/" + localGateway.id + "/update", {
+      method: "POST", headers: { cookie }, redirect: "manual",
+      body: new URLSearchParams({
+        name: "local", currency: "CNY", direction: "payin", pay_type: payType,
+        fee_rate: "0", fee_fixed: "0", enabled: "true", adapter_uri: "client-server",
+        icon_url: "https://example.test/icon.png",
+        adapter_config: JSON.stringify({ product: "douyin", timeout, scheme }),
+      }),
+    });
+    assert.equal(response.status, 303);
+    const location = new URL(response.headers.get("location")!, origin);
+    if (payType !== "wechat") assert(location.searchParams.get("error")?.includes(`不支持 ${payType}`));
+    else assert(location.searchParams.has("notice"));
+    return (await sql`select adapter_config from gateways where id=${localGateway.id}`)[0]!.adapter_config;
+  }
+  assert.deepEqual(await saveGateway(15000, true), { timeout: 15000, scheme: true });
+  const editedPage = await (await fetch(origin + "/admin/gateways", { headers: { cookie } })).text();
+  assert(/<img[^>]*src="https:\/\/example\.test\/icon\.png"/.test(editedPage));
+  const unsupported = ["bank", "card", "unionpay", "transfer", "crypto", "other", "wallet", "ecny"];
+  for (const type of unsupported) {
+    assert.deepEqual(await saveGateway(25000, false, type), { timeout: 15000, scheme: true });
+  }
+  assert.deepEqual(await saveGateway(25000, false), {});
   const merchantLogin = await fetch(origin + "/merchant/login", {
     method: "POST",
     body: new URLSearchParams({ email: "merchant@demo.com", password: "123456" }),
@@ -286,23 +322,33 @@ try {
     currency: "CNY",
     notify_url: "http://127.0.0.1:" + merchant.port,
   };
-  async function payin() {
+  async function payin(payType?: string) {
+    const request = payType ? { ...body, pay_type: payType } : body;
     const timestamp = String(Math.floor(Date.now() / 1000));
     const res = await fetch(origin + "/api/payin", {
       method: "POST",
-      body: JSON.stringify(body),
+      body: JSON.stringify(request),
       headers: {
         "content-type": "application/json",
         "x-app-id": appRow!.app_id,
         "x-timestamp": timestamp,
         "x-signature": hmacSha256Hex(
           appRow!.app_key,
-          buildSignString("POST", "/api/payin", { ...body, timestamp }),
+          buildSignString("POST", "/api/payin", { ...request, timestamp }),
         ),
       },
     });
     return (await res.json()) as { code: number; data: { pay_url: string } };
   }
+  // 绕过表单写入异常网关，指定方式和自动路由都必须在建单前拦截。
+  for (const type of unsupported) {
+    await sql`update gateways set pay_type=${type} where id=${localGateway.id}`;
+    assert.equal((await payin(type)).code, 50001);
+    assert.equal((await payin()).code, 50001);
+  }
+  assert.equal(creates, 0);
+  assert.equal((await sql`select id from orders where merchant_no='M1'`).length, 0);
+  await sql`update gateways set pay_type='wechat' where id=${localGateway.id}`;
   const created = await payin();
   assert.equal(created.code, 0, JSON.stringify(created));
   assert.equal(created.data.pay_url, "https://example.test/pay");
@@ -367,7 +413,7 @@ try {
   const late = (await sql`select pay_status,notify_status,notify_count from orders where id=${m2.id}`)[0]!;
   assert.deepEqual(late, { pay_status: "paid", notify_status: "success", notify_count: 1 });
   assert.equal(received, 2);
-  await sql`update gateways set adapter_config='{"product_name":"douyin","timeout_ms":1000}'`;
+  assert.deepEqual(await saveGateway(1000, false), { timeout: 1000 });
   body.merchant_no = "TIMEOUT";
   const inflight = payin();
   for (let i = 0; i < 100 && creates < 3; i++) await Bun.sleep(5);
@@ -440,7 +486,7 @@ try {
   await drainNotifications();
   ws.close();
   if (Bun.argv.includes("--flutter")) {
-    await sql`update gateways set adapter_config='{"product_name":"douyin"}'`;
+    await sql`update gateways set adapter_config='{}'`;
     const flutter = Bun.spawn(
       [
         "flutter",

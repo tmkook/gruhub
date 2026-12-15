@@ -1,3 +1,24 @@
+const payTypeLabels = {
+  bank: "网银",
+  wechat: "微信",
+  alipay: "支付宝",
+  cashier: "收银台",
+  card: "银行卡",
+  unionpay: "云闪付",
+  transfer: "转账汇款",
+  crypto: "数字货币",
+  other: "其他方式",
+  wallet: "电子钱包",
+  ecny: "数字人民币",
+};
+
+type PayType = keyof typeof payTypeLabels;
+export const gatewayPayTypes = Object.keys(payTypeLabels) as PayType[];
+
+export function payTypeLabel(type: string) {
+  return Object.hasOwn(payTypeLabels, type) ? payTypeLabels[type as PayType] : type;
+}
+
 export interface PayinParams {
   orderNo: string;
   amount: number;
@@ -58,6 +79,7 @@ export interface RefundResult {
 /** 上游网关适配器统一接口 */
 export interface PaymentAdapter {
   readonly uri: string;
+  readonly config: Record<string, unknown>;
   createPayin(params: PayinParams): Promise<PayinResult>;
   createPayout(params: PayoutParams): Promise<PayoutResult>;
   query(orderNo: string): Promise<QueryResult>;

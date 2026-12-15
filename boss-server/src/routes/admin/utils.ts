@@ -44,21 +44,6 @@ export function parseIpList(value?: string): string[] {
     .filter(Boolean);
 }
 
-/** 解析 JSON 对象文本；空值返回空对象 */
-export function parseJsonObject(
-  raw: string | undefined,
-): Record<string, unknown> | null {
-  const text = raw?.trim();
-  if (!text) return {};
-  try {
-    const value: unknown = JSON.parse(text);
-    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-    return value as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
 export function errorRedirect(path: string, message: string): string {
   return `${path}${path.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`;
 }

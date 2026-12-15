@@ -1,3 +1,4 @@
+import { payTypeLabel } from "../../adapters/types";
 import type { OrderListResult } from "../../modules/merchant/portal";
 
 type OrderRow = OrderListResult["items"][number];
@@ -185,7 +186,7 @@ export function SettlementsPage(props: {
                     )}
                     <td data-column="direction">
                       <DirectionTag direction={order.direction} />
-                      <div>{order.pay_type}</div>
+                      <div>{payTypeLabel(order.pay_type)}</div>
                     </td>
                     <td data-column="amount" class="text-right tabular-nums">
                       <div>{fmtAmount(order.amount)} {order.currency}</div>

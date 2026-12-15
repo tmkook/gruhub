@@ -17,31 +17,26 @@ interface GatewayInput {
   enabled?: boolean;
 }
 
-function validate(input: GatewayInput) {
-  if (input.adapter_uri === "client-server" && (input.direction !== "payin" || input.currency !== "CNY"))
+function gatewayValues(input: GatewayInput) {
+  const adapter = getAdapter(input.adapter_uri, input.pay_type, input.adapter_config);
+  if (adapter.uri === "client-server" && (input.direction !== "payin" || input.currency !== "CNY"))
     throw new Error("核销服务仅支持 CNY 代收");
-  try {
-    getAdapter(input.adapter_uri, { ...input.adapter_config, gatewayPayType: input.pay_type });
-  } catch {
-    throw new Error("适配器、产品配置或支付方式无效");
-  }
+  return { ...input, adapter_config: adapter.config };
 }
 
 export const gatewayService = {
   async createGateway(input: GatewayInput) {
-    validate(input);
     const [created] = await db
       .insert(gateways)
-      .values({ ...input, enabled: input.enabled ?? true })
+      .values({ ...gatewayValues(input), enabled: input.enabled ?? true })
       .returning();
     return created!;
   },
 
   async updateGateway(id: number, input: GatewayInput) {
-    validate(input);
     const [updated] = await db
       .update(gateways)
-      .set({ ...input, updated_at: new Date() })
+      .set({ ...gatewayValues(input), updated_at: new Date() })
       .where(and(eq(gateways.id, id), isNull(gateways.deleted_at)))
       .returning();
     return updated;

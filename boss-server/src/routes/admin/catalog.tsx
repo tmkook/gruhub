@@ -31,7 +31,6 @@ import {
   parseBool,
   parseId,
   parseIds,
-  parseJsonObject,
   parsePagination,
 } from "./utils";
 
@@ -393,13 +392,8 @@ catalogRouter.post(
     if (!parsed.success) {
       return c.redirect(errorRedirect("/admin/gateways", firstIssue(parsed.error)), 303);
     }
-    const adapterConfig = parseJsonObject(parsed.data.adapter_config);
-    if (!adapterConfig) {
-      return c.redirect(errorRedirect("/admin/gateways", "adapter_config 必须是 JSON 对象"), 303);
-    }
     try {
-      const { adapter_config: _ignored, ...rest } = parsed.data;
-      await gatewayService.createGateway({ ...rest, adapter_config: adapterConfig });
+      await gatewayService.createGateway(parsed.data);
       return c.redirect(noticeRedirect("/admin/gateways", "网关已创建"), 303);
     } catch (err) {
       return c.redirect(errorRedirect("/admin/gateways", errorMessage(err)), 303);
@@ -417,16 +411,8 @@ catalogRouter.post(
     if (!parsed.success) {
       return c.redirect(errorRedirect("/admin/gateways", firstIssue(parsed.error)), 303);
     }
-    const adapterConfig = parseJsonObject(parsed.data.adapter_config);
-    if (!adapterConfig) {
-      return c.redirect(errorRedirect("/admin/gateways", "adapter_config 必须是 JSON 对象"), 303);
-    }
     try {
-      const { adapter_config: _ignored, ...rest } = parsed.data;
-      const updated = await gatewayService.updateGateway(Number(c.req.param("id")), {
-        ...rest,
-        adapter_config: adapterConfig,
-      });
+      const updated = await gatewayService.updateGateway(Number(c.req.param("id")), parsed.data);
       if (!updated) throw new Error("网关不存在");
       return c.redirect(noticeRedirect("/admin/gateways", "网关已更新"), 303);
     } catch (err) {
@@ -445,15 +431,11 @@ catalogRouter.post(
     if (!parsed.success) {
       return c.redirect(errorRedirect("/admin/gateways", firstIssue(parsed.error)), 303);
     }
-    const adapterConfig = parseJsonObject(parsed.data.adapter_config);
-    if (!adapterConfig) {
-      return c.redirect(errorRedirect("/admin/gateways", "adapter_config 必须是 JSON 对象"), 303);
-    }
     try {
       await updatePaymentAdapter(
         Number(c.req.param("id")),
         parsed.data.adapter_uri,
-        adapterConfig,
+        parsed.data.adapter_config,
       );
       return c.redirect(noticeRedirect("/admin/gateways", "适配器配置已保存"), 303);
     } catch (err) {

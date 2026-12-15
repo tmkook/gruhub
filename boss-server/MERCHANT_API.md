@@ -129,7 +129,7 @@ await fetch("https://api.example.com/api/payin", {
 | `product_code` | string(64) | ✅ | 产品编码 |
 | `amount` | integer | ✅ | 金额（**分**，正整数） |
 | `currency` | string(3) | ✅ | ISO 4217 币种代码（如 `CNY`、`USD`） |
-| `pay_type` | string(32) | ❌ | 指定支付方式；不传由路由匹配 |
+| `pay_type` | string(32) | ❌ | 按已开通的支付方式精确匹配，不传由平台路由。网银 `bank`、微信 `wechat`、支付宝 `alipay`、收银台 `cashier`、银行卡 `card`、云闪付 `unionpay`、转账汇款 `transfer`、数字货币 `crypto`、其他方式 `other`、电子钱包 `wallet`、数字人民币 `ecny`。不确定时省略，`other` 不代表自动选择 |
 | `notify_url` | string(URL) | ❌ | 回调地址（覆盖应用默认配置） |
 | `payload` | object | ❌ | 下单参数，传递给上游网关（如指定渠道 `pay_channel` 等） |
 | `extra` | object | ❌ | 透传参数，平台不做业务解析，查单与回调通知原样回传 |

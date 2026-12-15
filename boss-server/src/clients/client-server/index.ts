@@ -45,12 +45,6 @@ export function clientServer(key: string | undefined) {
   };
 }
 
-export function matchingPayTypes(type: string) {
-  if (type === "wechat" || type === "wx") return ["wechat", "wx"];
-  if (type === "cashier" || type === "qrcode") return ["cashier", "qrcode"];
-  return [type];
-}
-
 export const ptcode = z.enum(["cashier", "wechat", "alipay"]);
 const order = z.object({
   order_no: z.string().min(1),

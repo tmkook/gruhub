@@ -1,5 +1,4 @@
-import { matchingPayTypes } from "../../clients/client-server";
-import { and, asc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
   channel_gateways,
@@ -24,6 +23,7 @@ import type {
   RefundResult,
 } from "../../adapters/types";
 import { CallbackVerificationError } from "../../adapters/types";
+import { ptcode } from "../../clients/client-server";
 import { getAdapter } from "../../adapters/registry";
 import { formatStatDate, tzDayStart } from "#library/timezone";
 
@@ -156,7 +156,9 @@ export const routingService = {
             eq(gateways.enabled, true),
             eq(gateways.currency, input.currency),
             eq(gateways.direction, input.direction),
-            input.pay_type ? inArray(gateways.pay_type, matchingPayTypes(input.pay_type)) : undefined,
+            input.pay_type ? eq(gateways.pay_type, input.pay_type) : undefined,
+            // 历史或手工写入的异常网关也不能进入自动路由或降级列表。
+            or(ne(gateways.adapter_uri, "client-server"), inArray(gateways.pay_type, ptcode.options)),
             isNull(gateways.deleted_at),
           ),
         );
@@ -416,8 +418,5 @@ function weightedOrder<T>(list: T[], weightOf: (item: T) => number): T[] {
 }
 
 function adapterFor(gateway: typeof gateways.$inferSelect) {
-  return getAdapter(gateway.adapter_uri, {
-    ...gateway.adapter_config,
-    gatewayPayType: matchingPayTypes(gateway.pay_type)[0],
-  });
+  return getAdapter(gateway.adapter_uri, gateway.pay_type, gateway.adapter_config);
 }

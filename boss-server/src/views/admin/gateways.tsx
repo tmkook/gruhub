@@ -1,4 +1,4 @@
-import { matchingPayTypes, ptcode } from "../../clients/client-server";
+import { gatewayPayTypes, payTypeLabel } from "../../adapters/types";
 import type { GatewayListResult } from "../../modules/merchant/portal";
 import { DirectionTag, fmtPercentBp, fmtAmount, fmtTime } from "../shared/orders";
 import {
@@ -21,8 +21,8 @@ import {
   SelectField,
   TableToolbar,
   TableWrap,
-  TextareaField,
   TextField,
+  TextareaField,
   hrefTemplate,
 } from "../shared/ui";
 
@@ -174,8 +174,25 @@ export function GatewaysPage(props: {
                       <RowCheckbox value={row.id} />
                     </td>
                     <td data-column="name" class="font-medium">
-                      {row.name}
-                      <div class="text-xs text-muted-foreground">{row.remark}</div>
+                      <div class="flex items-center gap-2">
+                        <span class="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-md bg-muted text-muted-foreground" aria-hidden="true">
+                          {Array.from(row.name)[0]}
+                          {row.icon_url && (
+                            <img
+                              src={row.icon_url}
+                              alt=""
+                              loading="lazy"
+                              referrerpolicy="no-referrer"
+                              class="absolute inset-0 size-full bg-background object-contain"
+                              onerror="this.remove()"
+                            />
+                          )}
+                        </span>
+                        <div>
+                          {row.name}
+                          <div class="text-xs text-muted-foreground">{row.remark}</div>
+                        </div>
+                      </div>
                     </td>
                     <td data-column="direction">
                       <DirectionTag direction={row.direction} />
@@ -183,7 +200,7 @@ export function GatewaysPage(props: {
                     <td data-column="currency">{row.currency}</td>
                     <td data-column="adapter" class="font-mono text-xs">
                       {row.adapter_uri}
-                      <div>{row.pay_type}</div>
+                      <div>{payTypeLabel(row.pay_type)}（{row.pay_type}）</div>
                     </td>
                     <td data-column="fee" class="text-right tabular-nums">
                       <div>{fmtPercentBp(row.fee_rate)}</div>
@@ -263,13 +280,13 @@ export function GatewaysPage(props: {
           <FormDialog
             id="create-gateway"
             label="新建网关"
-            description="网关用于支付路由，创建后可继续配置金额范围与关联通道。"
+            description="核销服务支持人民币代收。默认使用抖音，建单超时 25 秒。"
             action="/admin/gateways"
             submitLabel="创建"
           >
             <GatewayFormFields
               currencies={currencyOptions()}
-              defaultCurrency={props.currencies[0] ?? "CNY"}
+              defaultCurrency={props.currencies.includes("CNY") ? "CNY" : props.currencies[0] ?? "CNY"}
             />
           </FormDialog>
 
@@ -321,10 +338,10 @@ function GatewayFormFields(props: {
       <SelectField
         label="支付方式"
         name="pay_type"
-        value={matchingPayTypes(row?.pay_type ?? "wechat")[0]}
-        options={ptcode.options.map((value) => ({
+        value={row?.pay_type ?? "wechat"}
+        options={gatewayPayTypes.map((value) => ({
           value,
-          label: { cashier: "收银台", wechat: "微信", alipay: "支付宝" }[value],
+          label: `${payTypeLabel(value)}（${value}）`,
         }))}
       />
       <TextField
@@ -336,9 +353,9 @@ function GatewayFormFields(props: {
       />
       <TextField label="固定成本（分）" name="fee_fixed" type="number" value={row?.fee_fixed ?? 0} />
       <TextField
-        label="adapter_uri"
+        label="适配器（adapter_uri）"
         name="adapter_uri"
-        value={row?.adapter_uri ?? "client-server"}
+        value={row?.adapter_uri ?? ""}
         placeholder="client-server"
         maxlength={256}
         required
@@ -355,9 +372,9 @@ function GatewayFormFields(props: {
       <TextField label="图标 URL" name="icon_url" value={row?.icon_url ?? ""} maxlength={128} />
       <TextField label="备注" name="remark" value={row?.remark ?? ""} maxlength={255} />
       <TextareaField
-        label="adapter_config（JSON）"
+        label="适配器配置（adapter_config，JSON）"
         name="adapter_config"
-        value={row ? JSON.stringify(row.adapter_config ?? {}, null, 2) : '{"product_name":"douyin"}'}
+        value={JSON.stringify(row?.adapter_config ?? {}, null, 2)}
         rows={5}
         class="md:col-span-2"
       />

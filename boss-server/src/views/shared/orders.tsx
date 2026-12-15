@@ -1,3 +1,4 @@
+import { payTypeLabel } from "../../adapters/types";
 import type { Child } from "hono/jsx";
 import type { Order } from "#database/schema";
 import { DEFAULT_TIMEZONE } from "#library/preferences";
@@ -428,7 +429,7 @@ export function OrdersView(props: {
                     <small>{order.gateway_name ?? "—"}</small>
                   </td>}
                   <td data-column="direction">
-                    <DirectionTag direction={order.direction} /><div>{order.pay_type}</div>
+                    <DirectionTag direction={order.direction} /><div>{payTypeLabel(order.pay_type)}</div>
                   </td>
                   <td data-column="amount" class="tabular-nums">
                     <div>{fmtAmount(order.amount)} {order.currency}</div>
