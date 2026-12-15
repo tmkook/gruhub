@@ -15,7 +15,7 @@ cp -n .env.example .env
 
 | 配置 | 要点 |
 | --- | --- |
-| PORT、DB_PATH | 默认 8787、data/client-server.db。部署时持久化数据库目录 |
+| HOST、PORT、DB_PATH | 同机反代设置 HOST=127.0.0.1，未设置时沿用 Bun 默认监听地址。端口和库路径默认 8787、data/client-server.db。部署时持久化数据库目录 |
 | API_KEY | 与支付平台 CLIENT_SERVER_API_KEY 一致，管理请求、核销回调和重试任务共用 |
 | DEFAULT_USER_PASSWORD、DEFAULT_PRODUCT | 首次建库初始化 admin 和产品，启动前设置独立强密码。已有账号不受改动影响 |
 

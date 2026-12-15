@@ -32,7 +32,7 @@ export function startServer(options?: {
   const server = Bun.serve<WsClientData>({
     port,
     maxRequestBodySize: maxReleaseBytes,
-    hostname: port === 0 ? "127.0.0.1" : undefined,
+    hostname: port === 0 ? "127.0.0.1" : process.env.HOST || undefined,
     fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === '/ws/client') {
@@ -99,6 +99,6 @@ export function startServer(options?: {
 if (import.meta.main) {
   const { server } = startServer();
   console.log(
-    `[client-server] listening on http://127.0.0.1:${server.port} (debug: http://127.0.0.1:${server.port}/debug)`,
+    `[client-server] listening on http://${process.env.HOST || '127.0.0.1'}:${server.port}`,
   );
 }
