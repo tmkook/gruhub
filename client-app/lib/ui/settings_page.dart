@@ -378,6 +378,19 @@ class SettingsPage extends StatelessWidget {
           title: '浏览器',
           children: [
             _InfoTile(
+              icon: Icons.home_outlined,
+              label: '账号识别首页',
+              value: cfg.defaultHomeUrl,
+              onTap: () => _editText(
+                context: context,
+                title: '账号识别首页',
+                current: cfg.defaultHomeUrl,
+                hint: 'https://example.com/',
+                onSaved: (v) =>
+                    controller.updateConfig(cfg.copyWith(defaultHomeUrl: v)),
+              ),
+            ),
+            _InfoTile(
               icon: Icons.public,
               label: '充值页面地址',
               value: cfg.defaultPayUrl,
@@ -385,7 +398,7 @@ class SettingsPage extends StatelessWidget {
                 context: context,
                 title: '充值页面地址',
                 current: cfg.defaultPayUrl,
-                hint: 'https://www.douyin.com/pay',
+                hint: 'https://example.com/pay',
                 onSaved: (v) =>
                     controller.updateConfig(cfg.copyWith(defaultPayUrl: v)),
               ),
@@ -398,7 +411,7 @@ class SettingsPage extends StatelessWidget {
                 context: context,
                 title: '登录页面地址',
                 current: cfg.defaultLoginUrl,
-                hint: 'https://www.douyin.com/',
+                hint: 'https://example.com/login',
                 onSaved: (v) =>
                     controller.updateConfig(cfg.copyWith(defaultLoginUrl: v)),
               ),

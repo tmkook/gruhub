@@ -31,6 +31,7 @@ class IsolatedWebViewPage extends StatefulWidget {
     this.account,
     this.deviceProfile,
     required this.initialUrl,
+    required this.homeUrl,
   });
 
   final String id;
@@ -39,12 +40,14 @@ class IsolatedWebViewPage extends StatefulWidget {
   final LocalAccount? account;
   final DeviceProfile? deviceProfile;
   final String initialUrl;
+  final String homeUrl;
 
   @override
   State<IsolatedWebViewPage> createState() => _IsolatedWebViewPageState();
 }
 
 class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
+  final _homeNavigation = AccountHomeNavigation();
   final _urlController = TextEditingController();
   final _urlFocusNode = FocusNode();
 
@@ -103,6 +106,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
 
   @override
   void dispose() {
+    _homeNavigation.finish(loaded: false);
     _webController = null;
     _urlController.dispose();
     _urlFocusNode.dispose();
@@ -193,20 +197,55 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
     if (web == null || _busyAction) return;
     setState(() => _busyAction = true);
     try {
-      final injected = await _ensureAdapterInjected(web);
+      if (widget.homeUrl.trim().isEmpty) {
+        _notice('未配置账号识别首页，请重新登录客户端或在浏览器设置中填写', tone: BadgeTone.warn);
+        return;
+      }
+      final home = _validateHttpsUrl(widget.homeUrl);
+      final loaded = await _homeNavigation
+          .open(web, home)
+          .timeout(
+            const Duration(seconds: 20),
+            onTimeout: () {
+              _homeNavigation.finish(loaded: false);
+              throw TimeoutException('首页加载超时');
+            },
+          );
+      if (!mounted) return;
+      if (!loaded) {
+        _notice('账号识别首页加载失败，请重试', tone: BadgeTone.warn);
+        return;
+      }
+      final current = await web.getUrl().timeout(const Duration(seconds: 5));
+      if (!AccountHomeNavigation.matches(home, current)) {
+        _notice('未进入账号识别首页，请完成登录或验证后重试', tone: BadgeTone.warn);
+        return;
+      }
+      if (!mounted) return;
+      final injected = await _ensureAdapterInjected(web)
+          .timeout(const Duration(seconds: 5));
       if (!mounted) return;
       if (!injected) {
         _notice('当前站点尚未下发适配脚本，请先在服务端配置脚本', tone: BadgeTone.warn);
         return;
       }
-      final result = await web.callAsyncJavaScript(
-        functionBody: r'''
+      final result = await web
+          .callAsyncJavaScript(
+            arguments: {'homeUrl': home.toString()},
+            functionBody: r'''
+          const home = new URL(homeUrl);
+          if (location.origin !== home.origin || location.pathname !== home.pathname ||
+              (home.search && home.search !== location.search) ||
+              (home.hash && home.hash !== location.hash)) {
+            return { ok: false, reason: '页面已跳转，请重新添加账号' };
+          }
           if (!window.__GRUPAY_ADAPTER__ || typeof window.__GRUPAY_ADAPTER__.getUserInfo !== 'function') {
             return { ok: false, reason: '未找到当前站点适配脚本' };
           }
           return await window.__GRUPAY_ADAPTER__.getUserInfo();
         ''',
-      );
+          )
+          .timeout(const Duration(seconds: 20));
 
       final value = result?.value;
       if (value is Map && value['ok'] == true) {
@@ -228,6 +267,10 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
             (value is Map ? value['reason']?.toString() : null) ?? '检测登录态失败';
         _notice(reason, tone: BadgeTone.warn);
       }
+    } on TimeoutException {
+      _notice('添加账号超时，请重试', tone: BadgeTone.warn);
+    } on FormatException {
+      _notice('账号识别首页地址无效，请检查浏览器设置', tone: BadgeTone.warn);
     } catch (e) {
       _notice('读取页面登录态失败：$e', tone: BadgeTone.danger);
     } finally {
@@ -813,8 +856,19 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                         }
                         return false;
                       },
+                      onReceivedError: (controller, request, error) {
+                        if (request.isForMainFrame == true) {
+                          _homeNavigation.finish(loaded: false);
+                        }
+                      },
+                      onReceivedHttpError: (controller, request, response) {
+                        if (request.isForMainFrame == true) {
+                          _homeNavigation.finish(loaded: false);
+                        }
+                      },
                       onLoadStart: (controller, url) {
                         if (!mounted) return;
+                        _homeNavigation.started();
                         final u = url?.toString() ?? '';
                         setState(() {
                           _loading = true;
@@ -829,6 +883,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                       },
                       onLoadStop: (controller, url) {
                         if (!mounted) return;
+                        _homeNavigation.finish(loaded: true);
                         final u = url?.toString() ?? '';
                         setState(() {
                           _loading = false;

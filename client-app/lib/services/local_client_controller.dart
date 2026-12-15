@@ -31,6 +31,7 @@ class SignInResult {
     this.token = '',
     this.wsUrl = '',
     this.loginUrl = '',
+    this.homeUrl = '',
     this.payUrl = '',
   });
 
@@ -38,6 +39,7 @@ class SignInResult {
   final String token;
   final String wsUrl;
   final String loginUrl;
+  final String homeUrl;
   final String payUrl;
 }
 
@@ -947,6 +949,7 @@ class LocalClientController extends ChangeNotifier {
       var token = '';
       var wsUrl = '';
       var loginUrl = '';
+      var homeUrl = '';
       var payUrl = '';
 
       final handler = onSignIn;
@@ -961,6 +964,7 @@ class LocalClientController extends ChangeNotifier {
         token = res.token;
         wsUrl = res.wsUrl;
         loginUrl = res.loginUrl;
+        homeUrl = res.homeUrl;
         payUrl = res.payUrl;
       }
 
@@ -975,11 +979,11 @@ class LocalClientController extends ChangeNotifier {
         onSessionRestored?.call(wsUrl: wsUrl, token: token);
       }
 
-      // 按服务端产品元信息自动更新登录页与充值页地址
-      if (loginUrl.isNotEmpty || payUrl.isNotEmpty) {
+      if (handler != null) {
         _config = _config.copyWith(
-          defaultLoginUrl: loginUrl.isNotEmpty ? loginUrl : null,
-          defaultPayUrl: payUrl.isNotEmpty ? payUrl : null,
+          defaultLoginUrl: loginUrl,
+          defaultHomeUrl: homeUrl,
+          defaultPayUrl: payUrl,
         );
         unawaited(_prefs.saveConfig(_config));
       }

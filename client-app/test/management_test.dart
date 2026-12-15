@@ -82,6 +82,10 @@ void main() {
       ),
       isTrue,
     );
+    expect(ctrl.config.defaultLoginUrl, 'https://creator.douyin.com');
+    expect(ctrl.config.defaultHomeUrl, 'https://www.douyin.com/');
+    expect(ctrl.config.defaultPayUrl, 'https://www.douyin.com/pay');
+    expect(prefs.loadConfig().defaultHomeUrl, ctrl.config.defaultHomeUrl);
     await waitFor(() => ctrl.logs.any((log) => log.action == 'ws.hydrate'));
     await api('device/${ctrl.deviceId}/send', 'POST', {
       'type': 'order.create.req',

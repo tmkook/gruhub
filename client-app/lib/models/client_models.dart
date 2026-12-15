@@ -722,8 +722,9 @@ class SchedulerConfig {
     this.defaultDailyLimit = 0,
     this.defaultTotalLimit = 0,
     this.orderExpiryMinutes = 5,
-    this.defaultPayUrl = 'https://www.douyin.com/pay',
-    this.defaultLoginUrl = 'https://www.douyin.com/',
+    this.defaultPayUrl = '',
+    this.defaultLoginUrl = '',
+    this.defaultHomeUrl = '',
   });
 
   final int minCooldownSeconds;
@@ -734,6 +735,7 @@ class SchedulerConfig {
   final int orderExpiryMinutes;
   final String defaultPayUrl;
   final String defaultLoginUrl;
+  final String defaultHomeUrl;
 
   SchedulerConfig copyWith({
     int? minCooldownSeconds,
@@ -744,6 +746,7 @@ class SchedulerConfig {
     int? orderExpiryMinutes,
     String? defaultPayUrl,
     String? defaultLoginUrl,
+    String? defaultHomeUrl,
   }) {
     return SchedulerConfig(
       minCooldownSeconds: minCooldownSeconds ?? this.minCooldownSeconds,
@@ -754,6 +757,7 @@ class SchedulerConfig {
       orderExpiryMinutes: orderExpiryMinutes ?? this.orderExpiryMinutes,
       defaultPayUrl: defaultPayUrl ?? this.defaultPayUrl,
       defaultLoginUrl: defaultLoginUrl ?? this.defaultLoginUrl,
+      defaultHomeUrl: defaultHomeUrl ?? this.defaultHomeUrl,
     );
   }
 
@@ -766,6 +770,7 @@ class SchedulerConfig {
     'orderExpiryMinutes': orderExpiryMinutes,
     'defaultPayUrl': defaultPayUrl,
     'defaultLoginUrl': defaultLoginUrl,
+    'defaultHomeUrl': defaultHomeUrl,
   };
 
   factory SchedulerConfig.fromJson(Map<String, dynamic> json) {
@@ -782,14 +787,9 @@ class SchedulerConfig {
               ?.toInt() ??
           0,
       orderExpiryMinutes: (json['orderExpiryMinutes'] as num?)?.toInt() ?? 5,
-      defaultPayUrl:
-          (json['defaultPayUrl'] as String?)?.trim().isNotEmpty == true
-          ? (json['defaultPayUrl'] as String).trim()
-          : 'https://www.douyin.com/pay',
-      defaultLoginUrl:
-          (json['defaultLoginUrl'] as String?)?.trim().isNotEmpty == true
-          ? (json['defaultLoginUrl'] as String).trim()
-          : 'https://www.douyin.com/',
+      defaultPayUrl: (json['defaultPayUrl'] as String?)?.trim() ?? '',
+      defaultLoginUrl: (json['defaultLoginUrl'] as String?)?.trim() ?? '',
+      defaultHomeUrl: (json['defaultHomeUrl'] as String?)?.trim() ?? '',
     );
   }
 }

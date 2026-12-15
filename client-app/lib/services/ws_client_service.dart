@@ -123,6 +123,7 @@ class WsClientService {
       final scripts = data['scripts'];
       final scriptSha = data['script_sha256']?.toString() ?? '';
       final productLoginUrl = data['login_url']?.toString() ?? '';
+      final productHomeUrl = data['home_url']?.toString().trim() ?? '';
       final productPayUrl = data['pay_url']?.toString() ?? '';
       final balance = (user['available_balance'] as num?)?.toInt() ?? 0;
 
@@ -143,6 +144,7 @@ class WsClientService {
         token: token,
         wsUrl: wsUrl,
         loginUrl: productLoginUrl,
+        homeUrl: productHomeUrl,
         payUrl: productPayUrl,
       );
     } finally {

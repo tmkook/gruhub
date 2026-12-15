@@ -34,6 +34,56 @@ String screenSpoofScript(int width, int height, double dpr) {
     ''';
 }
 
+/// 在当前浏览器等待账号识别首页，忽略上一页迟到的加载结束事件。
+class AccountHomeNavigation {
+  Completer<bool>? _pending;
+  bool _started = false;
+  bool _failed = false;
+
+  static bool matches(Uri home, Uri? current) {
+    if (current == null ||
+        current.scheme != 'https' ||
+        current.host.isEmpty ||
+        current.userInfo.isNotEmpty) {
+      return false;
+    }
+    String path(Uri uri) => uri.path.isEmpty ? '/' : uri.path;
+    return current.origin == home.origin &&
+        path(current) == path(home) &&
+        (!home.hasQuery || home.query == current.query) &&
+        (!home.hasFragment || home.fragment == current.fragment);
+  }
+
+  Future<bool> open(InAppWebViewController web, Uri home) async {
+    final pending = _pending = Completer<bool>();
+    _started = false;
+    try {
+      final current = await web.getUrl();
+      if (pending.isCompleted) return false;
+      if (!_failed && matches(home, current) && !await web.isLoading()) {
+        return !pending.isCompleted;
+      }
+      if (pending.isCompleted) return false;
+      await web.loadUrl(urlRequest: URLRequest(url: WebUri(home.toString())));
+      return await pending.future;
+    } finally {
+      if (_pending == pending) _pending = null;
+    }
+  }
+
+  void started() {
+    _started = true;
+    _failed = false;
+  }
+
+  void finish({required bool loaded}) {
+    if (!loaded) _failed = true;
+    final pending = _pending;
+    if (pending == null || pending.isCompleted || (loaded && !_started)) return;
+    pending.complete(loaded);
+  }
+}
+
 /// Foreground and headless views share one persistent account store.
 class WebSession {
   WebSession._(this.id, this.environment);

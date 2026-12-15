@@ -63,7 +63,7 @@
 
 ## 二、产品脚本目录与认证签名
 
-1. **产品配置**在 `src/config.ts`。启动时读取配置指定的 JS 文件并计算 SHA-256。修改后重启服务，客户端重新登录。仅在认证成功后下发绑定产品的 `login_url`、`pay_url`、`scripts`（源码字符串）和 `script_sha256`，不提供公开下载。
+1. **产品配置**在 `src/config.ts`。启动时读取配置指定的 JS 文件并计算 SHA-256。修改后重启服务，客户端重新登录。仅在认证成功后下发绑定产品的 `login_url`（登录页）、`home_url`（账号识别首页）、`pay_url`（充值页）、`scripts`（源码字符串）和 `script_sha256`，不提供公开下载。
 2. **客户端可逆加密 Token**：使用 `password_hash` 作为密钥（AES-256-GCM，Key = `SHA256(password_hash)`）加密 `{ id, username }`；客户端修改密码或服务端重置密码后旧 Token 自动失效。
 3. **支付成功通知签名**：`HMAC-SHA256("${order_no}:${trade_no}", secret)`。
 

@@ -102,6 +102,7 @@ class _AppShellState extends State<AppShell> {
               'action': 'browser',
               'id': id,
               'url': url,
+              'homeUrl': ctrl.config.defaultHomeUrl,
               'script': script,
               'account': account?.toSyncMap(),
               'device': device.toJson(),
@@ -118,6 +119,7 @@ class _AppShellState extends State<AppShell> {
             account: account,
             deviceProfile: device,
             initialUrl: url,
+            homeUrl: ctrl.config.defaultHomeUrl,
           ),
         );
         await WebSession.withBrowser(

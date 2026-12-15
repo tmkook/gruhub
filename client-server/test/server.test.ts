@@ -110,6 +110,7 @@ describe('client-server end-to-end', () => {
         scripts: string;
         script_sha256: string;
         login_url: string;
+        home_url: string;
         pay_url: string;
       };
     };
@@ -121,6 +122,7 @@ describe('client-server end-to-end', () => {
     expect(loginData.data.scripts).toBe(source);
     expect(loginData.data.script_sha256).toBe(sha256Hex(source));
     expect(loginData.data.login_url).toBe(resolveProduct('douyin')!.login_url);
+    expect(loginData.data.home_url).toBe('https://www.douyin.com/');
     expect(loginData.data.pay_url).toBe('https://www.douyin.com/pay');
     const token = loginData.data.token;
 

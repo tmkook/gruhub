@@ -13,13 +13,13 @@
 
 ### 1. 登录、客户端修改密码与产品脚本自动匹配
 1. 登录页输入服务端地址、用户名、密码、设备名称。
-2. 服务端按 `users.product_name`（如 `douyin`，创建后不可修改）自动下发 `scripts`（源码字符串）、`script_sha256`、`login_url`、`pay_url`。
+2. 服务端按 `users.product_name`（如 `douyin`，创建后不可修改）自动下发 `scripts`（源码字符串）、`script_sha256`、`login_url`、`home_url`、`pay_url`。
 3. 客户端校验登录响应中的源码摘要，缓存脚本并建立 WSS 长连接，收到 `server.welcome` 后自动回填该设备下的账号与订单列表。
 4. 用户可在「设置 → 服务信息 → 修改密码」中直接调用 `POST /api/client/password` 修改登录密码，客户端自动更新新加密 `token` 并无缝重连 WSS；服务端仅提供重置为默认密码 `123456`。
 
 ### 2. 账号接入与测试恢复
 1. 主页点击右上角 `+` 选择模拟设备（`当前系统 / Macbook / Windows / Android / iOS` 或自定义 UA + 屏幕尺寸），打开独立会话浏览器进入 `login_url`。
-2. 完成登录（或通过菜单导入 Cookie）后点击菜单「添加账号」，调用 `window.__GRUPAY_ADAPTER__.getUserInfo()` 识别 UID、昵称、头像，新增账号并通过 `account.upsert` 同步至服务端。
+2. 完成登录（或通过菜单导入 Cookie）后点击菜单「添加账号」，当前浏览器复用同一会话打开 `home_url`，已在首页且加载完成时跳过跳转。首页加载完成后调用 `window.__GRUPAY_ADAPTER__.getUserInfo()` 识别 UID、昵称、头像，新增账号并通过 `account.upsert` 同步至服务端。加载超时、跳转到其他页面或识别失败时保留页面，提示原因并允许重试。
 3. 点击账号卡片「恢复」后，使用与批量建单相同的表单选择金额（默认 100 分）、支付方式（微信 wechat、支付宝 alipay、收银台 cashier）和是否提取 Schema（默认关闭，收银台禁用）。确认后仅对当前账号在后台无头 WebView 测试建单一次，成功后订单自动放入码池并恢复账号与接单状态。
 
 ### WebView 会话隔离

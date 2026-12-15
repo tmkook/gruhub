@@ -49,6 +49,7 @@ Future<void> runWebWorker({
           id: job['id'],
           script: job['script'],
           initialUrl: job['url'],
+          homeUrl: job['homeUrl'],
           deviceProfile: DeviceProfile.fromJson(job['device']),
           account: job['account'] == null
               ? null
