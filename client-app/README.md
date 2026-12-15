@@ -25,6 +25,8 @@ flutter run -d macos
 | macOS arm64 | `flutter build macos --release`，使用 macOS 14+ 验证账号隔离 |
 | Windows x64 | `flutter build windows --release`，完整分发 Release 目录，单文件打包见工作流 |
 
+Windows 使用 Visual Studio 2026 构建时，项目 CMake 仅对 flutter_inappwebview_windows 0.6.0 启用实验性协程兼容宏，避免 MSVC STL1011。升级插件后复查是否仍需此设置。
+
 本地已配置签名时可在当前终端执行 `source android/.env.local`。签名文件和密码需另行备份，不能提交。工作流见 [Build Client App](../.github/workflows/build-client-app.yml)。
 
 ## GitHub Actions 打包
