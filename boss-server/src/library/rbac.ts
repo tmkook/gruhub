@@ -49,7 +49,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { code: "verification.order.view", name: "核销订单查看", group: "核销管理", description: "查询支付、分配与通知状态" },
   { code: "verification.order.write", name: "核销订单管理", group: "核销管理", description: "远程查单、补单与回调" },
   // 订单
-  { code: "order.test.create", name: "测试订单", group: "订单", description: "通过 Mock 通道创建测试代收订单" },
+  { code: "order.test.create", name: "手动建单", group: "订单", description: "通过真实通道手动创建代收订单" },
   { code: "order.payin.view", name: "代收订单查看", group: "订单", description: "查看代收订单" },
   { code: "order.payin.operate", name: "代收订单操作", group: "订单", description: "查单、冲正代收订单" },
   { code: "order.payout.view", name: "代付订单查看", group: "订单", description: "查看代付订单" },
@@ -57,7 +57,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { code: "order.settlement.view", name: "结算管理", group: "订单", description: "查看结算订单" },
   { code: "order.settlement.operate", name: "结算重试", group: "订单", description: "将失败结算重新排队" },
   { code: "order.callback.view", name: "回调管理", group: "订单", description: "查看回调与通知日志" },
-  { code: "order.callback.operate", name: "回调重试", group: "订单", description: "重试商户通知" },
+  { code: "order.callback.operate", name: "人工回调", group: "订单", description: "按订单状态发送或重试商户通知" },
 ];
 
 export interface RoleSeed {

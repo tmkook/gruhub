@@ -23,6 +23,7 @@ const upstream = startServer({ port: 0, dbPath: ":memory:", apiKey });
 const base = "http://127.0.0.1:" + upstream.server.port;
 const flutterNotifications: string[] = [];
 let received = 0;
+let closedReceived = 0;
 let merchantKey: string;
 const merchant = Bun.serve({
   hostname: "127.0.0.1",
@@ -36,12 +37,16 @@ const merchant = Bun.serve({
       currency: string;
       notify_time: string;
     };
-    if (data.pay_status === "closed") return new Response("OK");
-    assert.equal(data.pay_status, "paid");
     const signed = [data.order_no, data.pay_status, data.amount, data.currency, data.notify_time].join(
       "\n",
     );
     assert.equal(req.headers.get("x-notify-signature"), hmacSha256Hex(merchantKey, signed));
+    if (data.pay_status === "closed") {
+      closedReceived++;
+      assert.equal(req.headers.get("x-notify-id"), data.order_no + ":closed");
+      return new Response("OK");
+    }
+    assert.equal(data.pay_status, "paid");
     if (data.merchant_no === "FLUTTER") {
       const id = req.headers.get("x-notify-id");
       assert.equal(id, data.order_no + ":paid");
@@ -70,6 +75,10 @@ try {
   const { migrate } = await import("drizzle-orm/postgres-js/migrator");
   const { db } = await import("../src/database");
   await migrate(db, { migrationsFolder: "./drizzle" });
+  const removed = await sql`select column_name from information_schema.columns
+    where table_schema='public' and table_name in ('merchant_daily_stats','gateway_daily_stats')
+    and column_name in ('failed_amount','failed_fee_amount','failed_cost_amount')`;
+  assert.equal(removed.length, 0);
 
   const proc = Bun.spawn(["bun", "--no-env-file", "src/database/seed.ts", "demo"], {
     env: { ...process.env, DATABASE_URL: url.href },
@@ -79,6 +88,9 @@ try {
   assert.equal(await proc.exited, 0);
   await sql`update admin_menu_items set label='定制菜单' where href='/admin/verification/device'`;
   await sql`delete from admin_menu_items where href='/admin/verification/ledger'`;
+  await sql`update admin_menu_items set parent_id=(select id from admin_menu_items where label='商户管理')
+    where href='/admin/stats'`;
+  await sql`delete from admin_menu_items where href='/admin/stats/gateways'`;
   const reseed = Bun.spawn(["bun", "--no-env-file", "src/database/seed.ts", "system"], {
     env: { ...process.env, DATABASE_URL: url.href },
   });
@@ -140,6 +152,30 @@ try {
     ).status,
     200,
   );
+  for (const [scope, session] of [["admin", cookie], ["merchant", merchantCookie]] as const) {
+    const profile = origin + "/" + scope + "/profile";
+    const options = { headers: { cookie: session }, redirect: "manual" as const };
+    const page = await (await fetch(profile, options)).text();
+    for (const name of ["merchant-docking.md", "merchant-guide.md", "manager-guide.md", "AGENTS.md"]) {
+      const path = "/docs/" + name;
+      const allowed = name !== "AGENTS.md" && (scope === "admin" || name !== "manager-guide.md");
+      assert.equal(page.includes("/profile" + path), allowed);
+      const res = await fetch(profile + path, options);
+      assert.equal(res.status, allowed ? 200 : 404);
+      if (allowed) {
+        assert.equal(res.headers.get("content-disposition"), `attachment; filename="${name}"`);
+        assert.equal(await res.text(), await Bun.file(name).text());
+      }
+    }
+  }
+  for (const session of ["", merchantCookie]) {
+    const res = await fetch(origin + "/admin/profile/docs/manager-guide.md", {
+      headers: { cookie: session }, redirect: "manual",
+    });
+    assert.notEqual(res.status, 200);
+  }
+  assert.notEqual((await fetch(origin + "/merchant/profile/docs/merchant-guide.md", { redirect: "manual" })).status, 200);
+
   assert.notEqual(
     (
       await fetch(origin + "/admin/verification/user", {
@@ -290,11 +326,8 @@ try {
     const page = await fetch(origin + "/admin/verification/" + kind, { headers: { cookie } });
     assert((await page.text()).includes(label), kind);
   }
-  const paid = await fetch(base + "/api/order/pool1/mark-paid", {
-    method: "POST",
-    headers: { authorization: "Bearer " + apiKey },
-  });
-  assert.equal(((await paid.json()) as { data: { notified: boolean } }).data.notified, true);
+  // 管理端不再提供补单：直接模拟上游已支付，回调校验通过后由回调确认。
+  upstream.db.markOrderPaid(order, order.trade_no, Date.now());
   assert.equal((await callback({ ...event, amount: 1 })).status, 400);
   await Promise.all([callback(event), callback(event)]);
   for (let i = 0; i < 30 && !received; i++) await Bun.sleep(30);
@@ -306,11 +339,33 @@ try {
   assert.equal((await payin()).code, 0);
   const second = upstream.db.getOrderByKey("pool2")!;
   upstream.db.markOrderPaid(second, second.trade_no, Date.now());
-  await sql`update orders set updated_at=now()-interval '2 minutes' where merchant_no='M2'`;
-  const { reconcile } = await import("../src/modules/order/reconcile");
-  assert.equal((await reconcile()).paid, 1);
+  // 支付确认只走网关回调，管理端不再提供查单/补单。
+  const { expiryService } = await import("../src/modules/order/expiry");
+  const { routingService } = await import("../src/modules/routing");
   const { drainNotifications } = await import("../src/modules/order/transition");
+  const queryGateway = routingService.queryGateway;
+  const m2 = (await sql`select id from orders where merchant_no='M2'`)[0]!;
+  // 回调读到 processing 后，模拟核验期间平台刚好执行过期任务。
+  routingService.queryGateway = async (gateway, no) => {
+    await sql`update orders set expires_at=now()-interval '1 minute' where id=${m2.id}`;
+    assert.equal((await expiryService.expireOverdue()).expired, 1);
+    return queryGateway(gateway, no);
+  };
+  try {
+    assert.equal((await callback({
+      order_no: second.order_no,
+      trade_no: second.trade_no,
+      status: "paid",
+      amount: 1000,
+      ptcode: "wechat",
+      sign: hmacSha256Hex(apiKey, second.order_no + ":" + second.trade_no),
+    })).status, 200);
+  } finally {
+    routingService.queryGateway = queryGateway;
+  }
   await drainNotifications();
+  const late = (await sql`select pay_status,notify_status,notify_count from orders where id=${m2.id}`)[0]!;
+  assert.deepEqual(late, { pay_status: "paid", notify_status: "success", notify_count: 1 });
   assert.equal(received, 2);
   await sql`update gateways set adapter_config='{"product_name":"douyin","timeout_ms":1000}'`;
   body.merchant_no = "TIMEOUT";
@@ -333,15 +388,46 @@ try {
   assert.equal(upstream.db.getUserById(uid)!.balance, 1000);
   const ledger = await fetch(origin + "/admin/verification/ledger?kind=charge", { headers: { cookie } });
   assert((await ledger.text()).includes("tester"));
-  const missing = (await sql`select id,gateway_request_no from orders where merchant_no='TIMEOUT'`)[0]!;
-  await sql`update orders set expires_at=now()-interval '1 minute' where id=${missing.id}`;
+  const missing = (await sql`select id,order_no,gateway_request_no from orders where merchant_no='TIMEOUT'`)[0]!;
   const { expire, close } = await import("../src/modules/order/query");
-  await assert.rejects(expire(missing.id));
+  let queries = 0;
+  routingService.queryGateway = async () => {
+    queries++;
+    throw new Error("过期或关单不得查询核销端");
+  };
+  try {
+    await assert.rejects(expire(missing.id));
+    await assert.rejects(close(missing.id));
+    await sql`update orders set expires_at=now()-interval '1 minute' where id=${missing.id}`;
+    const expired = await expiryService.expireOverdue();
+    assert.equal(expired.expired, 1);
+    assert.equal(expired.closed, 0);
+    assert.equal((await sql`select pay_status from orders where id=${missing.id}`)[0]?.pay_status, "expired");
+    await sql`update orders set created_at=now()-interval '25 hours' where id=${missing.id}`;
+    assert.equal((await expiryService.expireOverdue()).closed, 1);
+    assert.equal((await expiryService.expireOverdue()).closed, 0);
+    await assert.rejects(close(missing.id));
+    // 关单后收到有效签名的支付回调，保留原关单结果，不发送支付通知。
+    assert.equal((await callback({
+      ...event,
+      order_no: missing.gateway_request_no,
+      trade_no: "VERIFIED-3",
+      sign: hmacSha256Hex(apiKey, missing.gateway_request_no + ":VERIFIED-3"),
+    })).status, 200);
+    await drainNotifications();
+    const closed = (await sql`select pay_status,notify_status,notify_count from orders where id=${missing.id}`)[0]!;
+    assert.deepEqual(closed, { pay_status: "closed", notify_status: "success", notify_count: 1 });
+    assert.equal(received, 2);
+    assert.equal(queries, 0);
+    assert.equal(upstream.db.funds.available(uid), 0);
+    await sql`update orders set created_at=now()-interval '6 minutes' where id=${missing.id}`;
+  } finally {
+    routingService.queryGateway = queryGateway;
+  }
   upstream.db.sqlite.run("UPDATE user_ledgers SET expires_at=1 WHERE order_no=?", [
     missing.gateway_request_no,
   ]);
-  assert.equal((await expire(missing.id)).pay_status, "expired");
-  assert.equal((await close(missing.id)).pay_status, "closed");
+  upstream.db.funds.releaseExpired();
   assert.equal(upstream.db.funds.available(uid), 1000);
   upstream.hub.kickDevice("DEVICE");
   body.merchant_no = "M3";
@@ -350,7 +436,7 @@ try {
     (await sql`select pay_status from orders where merchant_no='M3'`)[0]?.pay_status,
     "failed",
   );
-  console.log("PASS HTTP / RBAC / WS / callback / settlement / reconciliation / rejection");
+  console.log("PASS HTTP / RBAC / WS / callback / settlement / local expiry / rejection");
   await drainNotifications();
   ws.close();
   if (Bun.argv.includes("--flutter")) {
@@ -368,7 +454,7 @@ try {
         "test/platform_test.dart",
       ],
       {
-        cwd: "../client-v2",
+        cwd: "../client-app",
         env: { HOME: process.env.HOME, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, CI: "true" },
         stdout: "inherit",
         stderr: "inherit",
@@ -439,6 +525,182 @@ try {
     assert.equal((await sql`select count(*)::int as n from merchant_ledgers`)[0]?.n, 3);
     console.log("PASS Flutter / signed payment / merchant retry / jobs / settlement replay");
   }
+  await drainNotifications();
+  await settlementService.execute();
+  const { notifyService } = await import("../src/modules/notify");
+  const { portalService } = await import("../src/modules/merchant/portal");
+  const balance = async () => (await sql`select balance from merchants where id=1`)[0]!.balance;
+  const before = await balance();
+  const beforeReceived = received;
+  const detailUrl = origin + "/admin/orders/" + missing.id;
+  const postOrder = (action: string, fields: Record<string, string>, url = detailUrl) =>
+    fetch(url + "/" + action, {
+      method: "POST", redirect: "manual", headers: { cookie, origin },
+      body: new URLSearchParams(fields),
+    });
+  const confirm = {
+    expected_settlement: "pending", expected_status: "closed", order_no: missing.order_no,
+    amount: "1000", trade_no: "VERIFIED-3", reason: "查验对账凭据 #3",
+  };
+  async function manual(order_no: string, status: string, session = cookie) {
+    const response = await fetch(origin + "/admin/callbacks/manual", {
+      method: "POST", headers: { cookie: session, origin }, redirect: "manual",
+      body: new URLSearchParams({ order_no, status }),
+    });
+    return response.headers.get("location") ?? "";
+  }
+  const callbackPage = await (await fetch(origin + "/admin/callbacks", { headers: { cookie } })).text();
+  assert(callbackPage.includes('action="/admin/callbacks/manual"') && callbackPage.includes("人工回调"));
+  for (const url of [detailUrl, origin + "/admin/orders?direction=payin", origin + "/merchant/callbacks"]) {
+    const res = await fetch(url, { headers: { cookie: url.includes("/merchant/") ? merchantCookie : cookie } });
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert(!text.includes("/admin/manual-notify") && !text.includes("/admin/callbacks/manual"));
+  }
+  const closedBefore = closedReceived;
+  assert((await manual(missing.order_no, "paid")).includes("error="));
+  assert((await manual(missing.order_no, "closed")).includes("notice="));
+  assert.equal(closedReceived, closedBefore + 1);
+  assert.equal(received, beforeReceived);
+  const correct = (overrides = {}) => postOrder("reverse", { ...confirm, ...overrides });
+  const state = async () => (await sql`select * from orders where id=${missing.id}`)[0]!;
+  assert((await (await fetch(detailUrl, { headers: { cookie } })).text()).includes("冲正 · 补记支付"));
+  for (const invalid of [{ amount: "1" }, { reason: " " }, { trade_no: "DY1" }, { trade_no: "" }]) {
+    assert.equal((await correct(invalid)).status, 303);
+    assert.equal((await state()).pay_status, "closed");
+  }
+  await Promise.all([correct(), correct()]);
+  const corrected = await state();
+  assert.equal(corrected.pay_status, "paid");
+  assert.equal(corrected.gateway_no, confirm.trade_no);
+  assert.equal(corrected.notify_status, "hold");
+  assert.equal(corrected.notify_count, 0);
+  assert.equal(corrected.settlement_amount, 990);
+  assert.equal((await notifyService.notify(missing.id)).skipped, true);
+  assert.equal(received, beforeReceived);
+  const adminLogs = (await portalService.orderDetail(missing.id))!.logs.filter(l => l.log_type === "correction");
+  assert.equal(adminLogs.length, 1);
+  assert.equal(JSON.parse(adminLogs[0]!.request_body).reason, confirm.reason);
+  assert(JSON.parse(adminLogs[0]!.request_body).operatorId);
+  assert(!(await portalService.orderDetail(missing.id, 1))!.logs.some(l => l.log_type === "correction"));
+  assert((await manual(missing.order_no, "closed")).includes("error="));
+  assert((await manual(missing.order_no, "reversed")).includes("error="));
+  await manual(missing.order_no, "paid", merchantCookie);
+  assert.equal(received, beforeReceived);
+  assert((await manual(missing.order_no, "paid")).includes("notice="));
+  assert.equal((await state()).notify_status, "success");
+  assert.equal(received, beforeReceived + 1);
+  await Promise.all([settlementService.execute(), settlementService.execute()]);
+  assert.equal(await balance(), before + 990);
+  const revoke = { expected_settlement: "success", expected_status: "paid", reason: "凭据归属更正" };
+  await correct({ ...revoke, expected_settlement: "processing" });
+  assert.equal(await balance(), before + 990);
+  assert.equal((await state()).pay_status, "paid");
+  await Promise.all([correct(revoke), correct(revoke)]);
+  await correct();
+  assert.equal((await state()).pay_status, "reversed");
+  assert.equal(await balance(), before);
+  assert.equal((await sql`select count(*)::int as n from merchant_ledgers where order_id=${missing.id}`)[0]?.n, 2);
+  assert.equal((await sql`select count(*)::int as n from order_request_logs where order_id=${missing.id} and log_type='correction'`)[0]?.n, 2);
+  assert((await manual(missing.order_no, "paid")).includes("error="));
+  assert.equal(received, beforeReceived + 1);
+  const failed = (await sql`select id,order_no from orders where merchant_no='M3'`)[0]!;
+  const failedUrl = origin + "/admin/orders/" + failed.id;
+  const evidence = { ...confirm, order_no: failed.order_no, expected_status: "failed", trade_no: "VERIFIED-4" };
+  await postOrder("reverse", evidence, failedUrl);
+  assert.equal((await portalService.orderDetail(failed.id))!.order.pay_status, "paid");
+  await postOrder("reverse", { ...evidence, ...revoke, expected_settlement: "processing" }, failedUrl);
+  const canceled = (await portalService.orderDetail(failed.id))!.order;
+  assert.equal(canceled.pay_status, "reversed");
+  assert.equal(canceled.settlement_amount, 0);
+  assert((await manual(failed.order_no, "paid")).includes("error="));
+  await settlementService.execute();
+  assert.equal(received, beforeReceived + 1);
+  assert.equal(await balance(), before);
+  assert.equal((await sql`select count(*)::int as n from merchant_ledgers where order_id=${failed.id}`)[0]?.n, 0);
+  console.log("PASS manual correction / audit isolation / notification hold / settlement reversal");
+  for (const method of ["GET", "POST"]) {
+    const response = await fetch(origin + "/test/notify", { method });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "success");
+  }
+  // 此时模拟设备已下线，仍可检查测试表单签名建单后保存的通知地址。
+  const testUrl = origin + "/admin/test-orders";
+  const formPage = await (await fetch(testUrl, { headers: { cookie } })).text();
+  assert(formPage.includes("手动建单") && formPage.includes('value="100"'));
+  const createManual = (request_id: string) => fetch(testUrl, {
+    method: "POST", headers: { cookie, origin }, redirect: "manual",
+    body: new URLSearchParams({ app_id: appRow!.app_id, product_code: "888", amount: "1000", request_id }),
+  });
+  const testOrder = await createManual(crypto.randomUUID());
+  assert.equal(testOrder.status, 200);
+  const failedBody = await testOrder.text();
+  assert(failedBody.includes("网关返回结果") && failedBody.includes("避免重复建单"));
+  const [testRow] = await sql`select notify_url from orders where merchant_no like 'TEST-%'`;
+  assert.equal(testRow?.notify_url, origin + "/test/notify");
+  const requestPayin = routingService.requestPayin;
+  routingService.requestPayin = async () => ({ gatewayNo: "MANUAL-OK", payUrl: "https://example.test/manual" });
+  try {
+    const id = crypto.randomUUID();
+    const created = await createManual(id);
+    assert.equal(created.status, 200);
+    const html = await created.text();
+    assert(html.includes("MANUAL-OK") && html.includes("https://example.test/manual") && html.includes("打开收银台"));
+    assert((await (await createManual(id)).text()).includes("该请求已提交"));
+    assert.equal((await sql`select count(*)::int n from orders where merchant_no=${"TEST-" + id}`)[0]?.n, 1);
+  } finally {
+    routingService.requestPayin = requestPayin;
+  }
+  console.log("PASS manual order / error details / duplicate submission / signed manual notify");
+  const { analyticsService, dailyStats } = await import("../src/modules/statistics/analytics");
+  const { statsService } = await import("../src/modules/statistics");
+  const { yesterdayStatDate, tzDayStart } = await import("../src/library/timezone");
+  const yesterday = yesterdayStatDate();
+  const prior = tzDayStart(-1);
+  // 昨日创建、今日支付的订单只计入今日，昨日支付的计入日汇总。
+  await sql`update orders set created_at=${prior} where merchant_no in ('M1','M2')`;
+  await sql`update orders set paid_at=${prior} where merchant_no='M1'`;
+  await statsService.rebuild(yesterday);
+  const groups = await sql`select p.label, c.href from admin_menu_items c join admin_menu_items p
+    on p.id=c.parent_id where c.href in ('/admin/stats','/admin/stats/gateways')`;
+  assert.equal(groups.length, 2);
+  assert(groups.every(r => r.label === "历史统计"));
+  for (const board of ["system", "merchants", "gateways"] as const) {
+    const data = await analyticsService.board({ board, days: 7, currency: "CNY" });
+    assert.equal(data.series.at(-1)?.metrics.success_amount, 1000);
+    assert.equal(data.series.at(-1)?.metrics.success_count, 1);
+    assert.equal(data.today.success_amount, Bun.argv.includes("--flutter") ? 2000 : 1000);
+    const res = await fetch(origin + "/admin/dashboard/" + board + "?days=30&metric=success_rate", { headers: { cookie } });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert(html.includes("历史趋势") && html.includes("今日成功率") && html.includes("历史统计"));
+  }
+  for (const gateway of [false, true]) {
+    const filters = { gateway, to: yesterday, from: yesterday, page: 1, limit: 10 };
+    const report = await dailyStats(filters);
+    assert.equal(report.rows[0]?.stat.success_amount, 1000);
+    assert.equal(report.rows[0]?.settlement, 990);
+    assert.equal(report.orders, report.rows.reduce((sum, row) => sum + row.stat.order_count, 0));
+    assert.equal((await dailyStats({ ...filters, id: 99999 })).total, 0);
+    if (!gateway) assert.equal((await dailyStats({ ...filters, direction: "payout" })).total, 0);
+    assert.equal((await dailyStats({ ...filters, currency: "USD" })).total, 0);
+    const path = gateway ? "/admin/stats/gateways" : "/admin/stats";
+    const res = await fetch(origin + path + "?currency=CNY&date=" + yesterday, { headers: { cookie } });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.equal(html.match(/<input[^>]+data-stat-date/g)?.length, 2);
+    assert(html.includes("历史统计截至昨日") && html.includes("笔订单") && html.includes("查看今日"));
+    assert(html.includes("结算金额") && html.includes("9.90"));
+    assert(!/失败金额|失败手续费|失败成本/.test(html));
+    assert(html.includes("成功手续费") && html.includes("10.00") && !html.includes("历史趋势"));
+  }
+  // 仅在隔离的日表中模拟代付，验证历史金额取自原交易方向。
+  await sql`update merchant_daily_stats set direction='payout' where stat_date=${yesterday}`;
+  for (const gateway of [false, true]) {
+    const report = await dailyStats({ gateway, from: yesterday, to: yesterday, page: 1, limit: 10 });
+    assert.equal(report.rows[0]?.settlement, 1010);
+  }
+  console.log("PASS today metrics / cross-day payment / history tables / dashboard trends");
   await client.end();
 } finally {
   platform.stop(true);

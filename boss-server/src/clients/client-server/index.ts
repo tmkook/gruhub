@@ -2,7 +2,6 @@ import { z } from "zod";
 import { env } from "#env";
 
 const envelope = z.object({
-  reservation_expired: z.boolean().optional(),
   accepted: z.boolean().optional(),
   code: z.number(),
   message: z.string(),
@@ -15,7 +14,6 @@ export class ClientServerError extends Error {
     readonly status: number,
     message: string,
     readonly accepted?: boolean,
-    readonly reservationExpired?: boolean,
   ) {
     super(message);
   }
@@ -42,7 +40,6 @@ export function clientServer(key: string | undefined) {
         response.status,
         result.message,
         result.accepted,
-        result.reservation_expired,
       );
     return result;
   };
@@ -69,10 +66,10 @@ const order = z.object({
 
 const request = clientServer(env.CLIENT_SERVER_API_KEY);
 
-export async function readOrder(no: string, remote = false) {
+export async function readOrder(no: string) {
   const path = "/api/order/" + segment(no);
-  const result = remote ? await request(path + "/query", "POST", {}, 25000) : await request(path);
-  const row = remote ? z.object({ order }).parse(result.data).order : order.parse(result.data);
+  const result = await request(path);
+  const row = order.parse(result.data);
   if (row.order_no !== no) throw new Error("核销订单号不匹配");
   return row;
 }

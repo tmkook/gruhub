@@ -6,10 +6,17 @@
 在实现功能时请问问自己你的方案是业界最优吗？是当前最佳方案吗？
 ---
 
-## 文档目录说明
-- `docs/payment-standard/` — 支付系统标准文档目录。
-- `docs/douyin-standard/` — 抖音系统标准文档目录。
-- `docs/hono-best-practices/` — Hono 最佳实践文档规范目录。
+## 文档入口
+
+改动前阅读对应目录的 AGENTS 和 OVERVIEW。跨服务变更核对两端契约。
+
+| 系统 | 安装与运维 | 智能体约定 | 系统标准 |
+| --- | --- | --- | --- |
+| boss-server | [README](boss-server/README.md) | [AGENTS](boss-server/AGENTS.md) | [OVERVIEW](boss-server/OVERVIEW.md) |
+| client-server | [README](client-server/README.md) | [AGENTS](client-server/AGENTS.md) | [OVERVIEW](client-server/OVERVIEW.md) |
+| client-app | [README](client-app/README.md) | [AGENTS](client-app/AGENTS.md) | [OVERVIEW](client-app/OVERVIEW.md) |
+
+[商户对接文档](boss-server/merchant-docking.md)、[商户操作手册](boss-server/merchant-guide.md)、[后台操作手册](boss-server/manager-guide.md) 直接提供给登录用户下载。不要写入内部凭证。
 
 ## 工作原则
 

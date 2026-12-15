@@ -5,6 +5,7 @@ import { errorHandler, notFoundHandler } from "./middlewares/error-handler";
 import { adminRouter } from "./routes/admin";
 import { merchantRouter } from "./routes/merchant";
 import { gatewayOrdersRouter } from "./routes/callback";
+import { testNotifyPath } from "./routes/order/test";
 import { ordersRouter } from "./routes/order";
 import { requestId } from "hono/request-id";
 import { accessLog } from "./middlewares/logger";
@@ -17,6 +18,8 @@ app.onError(errorHandler);
 app.notFound(notFoundHandler);
 
 app.get("/healthz", (c) => c.json({ ok: true, env: env.NODE_ENV }));
+
+app.on(["GET", "POST"], testNotifyPath, (c) => c.text("success"));
 
 // 主题风格样式（src/styles/themes/*.css → public/static/themes/*.css）
 app.get("/static/themes/:file", async (c) => {

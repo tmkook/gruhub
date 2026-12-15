@@ -62,10 +62,20 @@ export class Funds {
       .immediate();
   }
 
+  releaseUnstarted(no: string, account: string) {
+    const now = Date.now();
+    return this.sql.run(
+      `UPDATE user_ledgers SET released_at=?, expires_at=?
+       WHERE kind='hold' AND order_no=? AND account_key=? AND order_id IS NULL AND released_at IS NULL`,
+      [now, now, no, account],
+    ).changes === 1;
+  }
+
   reserve(
     userId: number,
     deviceId: string,
     input: { orderNo: string; amount: number; ptcode: PtCode; notifyUrl?: string },
+    excluded: string[] = [],
   ) {
     return this.sql
       .transaction(() => {
@@ -89,6 +99,7 @@ export class Funds {
         SELECT a.account_key FROM accounts a JOIN users u ON u.id=a.user_id
         LEFT JOIN usage p USING(account_key) LEFT JOIN holds h USING(account_key)
         WHERE a.device_id=? AND a.user_id=? AND u.status='active' AND a.product_name=u.product_name
+          AND a.account_key NOT IN (SELECT value FROM json_each(?))
           AND a.accept_status='ready' AND a.account_status='normal'
           AND (a.daily_limit=0 OR COALESCE(p.today,0)+COALESCE(h.held,0)+?<=a.daily_limit)
           AND (a.total_limit=0 OR COALESCE(p.total,0)+COALESCE(h.held,0)+?<=a.total_limit)
@@ -103,6 +114,7 @@ export class Funds {
             now,
             deviceId,
             userId,
+            JSON.stringify(excluded),
             input.amount,
             input.amount,
             now,
@@ -110,6 +122,14 @@ export class Funds {
             input.ptcode,
           );
         if (!account) return null;
+        if (excluded.length) {
+          const released = this.sql.run(
+            `UPDATE user_ledgers SET order_no=NULL WHERE kind='hold' AND order_no=?
+             AND account_key=? AND released_at IS NOT NULL AND order_id IS NULL`,
+            [input.orderNo, excluded[excluded.length - 1]!],
+          );
+          if (!released.changes) throw new Error('原派单状态已变化');
+        }
         this.sql.run(
           `INSERT INTO user_ledgers(user_id,account_key,order_no,kind,amount,balance_after,created_at,expires_at,ptcode,notify_url)
         SELECT id,?,?,'hold',?,balance,?,?,?,? FROM users WHERE id=?`,

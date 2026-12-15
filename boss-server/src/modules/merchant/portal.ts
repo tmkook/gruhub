@@ -1,12 +1,12 @@
 import { containsText } from "#library/list-search";
 import { dayEnd, dayStart, tzDayStart } from "#library/timezone";
-import { and, getTableColumns, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, getTableColumns, desc, eq, gte, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
+  LOG_TYPE,
   channels,
   products,
   gateways,
-  merchant_daily_stats,
   merchant_ledgers,
   merchants,
   order_request_logs,
@@ -246,7 +246,7 @@ export const portalService = {
     if (query.currency) conditions.push(eq(orders.currency, query.currency.toUpperCase()));
     if (query.settlement_status) conditions.push(eq(orders.settlement_status, query.settlement_status));
     if (query.notify_status) {
-      const eligible = sql`(${orders.pay_status} in ('paid', 'closed') or (${orders.pay_status} = 'reversed' and ${orders.paid_at} is not null)))`;
+      const eligible = sql`(${orders.pay_status} in ('paid', 'closed'))`;
       conditions.push(query.notify_status === "none" ? sql`not ${eligible}` :
         sql`${eligible} and ${orders.notify_status} = ${query.notify_status}`);
     }
@@ -340,7 +340,10 @@ export const portalService = {
     const logs = await db
       .select()
       .from(order_request_logs)
-      .where(eq(order_request_logs.order_id, id))
+      .where(and(
+        eq(order_request_logs.order_id, id),
+        merchantId !== undefined ? ne(order_request_logs.log_type, LOG_TYPE.CORRECTION) : undefined,
+      ))
       .orderBy(desc(order_request_logs.id))
       .limit(50);
 
@@ -403,44 +406,6 @@ export const portalService = {
   },
 
   /** 最近一天商户级汇总（各维度为 NULL 的行） */
-  async dailyStats(filter: { date?: number; merchant_id?: number; direction?: string; currency?: string }) {
-    const [latest] = await db
-      .select({ stat_date: merchant_daily_stats.stat_date })
-      .from(merchant_daily_stats)
-      .orderBy(desc(merchant_daily_stats.stat_date))
-      .limit(1);
-    const date = filter.date ?? latest?.stat_date;
-    if (!date) return { stat_date: null, rows: [] };
-
-    const rows = await db
-      .select({
-        stat: merchant_daily_stats,
-        merchant_name: merchants.full_name,
-      })
-      .from(merchant_daily_stats)
-      .leftJoin(merchants, eq(merchants.id, merchant_daily_stats.merchant_id))
-      .where(
-        and(
-          eq(merchant_daily_stats.stat_date, date),
-          filter.merchant_id ? eq(merchant_daily_stats.merchant_id, filter.merchant_id) : undefined,
-          filter.direction ? sql`${merchant_daily_stats.direction} = ${filter.direction}` : undefined,
-          filter.currency ? eq(merchant_daily_stats.currency, filter.currency.toUpperCase()) : undefined,
-          isNull(merchant_daily_stats.product_id),
-          isNull(merchant_daily_stats.channel_id),
-          isNull(merchant_daily_stats.gateway_id),
-        ),
-      )
-      .orderBy(merchant_daily_stats.merchant_id);
-
-    return {
-      stat_date: date,
-      rows: rows.map((row) => ({
-        ...row.stat,
-        merchant_name: row.merchant_name,
-      })),
-    };
-  },
-
   async merchantLedgers(merchantId: number, limit = 20) {
     return db
       .select()
@@ -518,7 +483,7 @@ export const portalService = {
 
   /** 回调 / 通知日志列表 */
   async listCallbackLogs(query: CallbackLogListQuery) {
-    const conditions = [isNull(order_request_logs.deleted_at)];
+    const conditions = [isNull(order_request_logs.deleted_at), ne(order_request_logs.log_type, LOG_TYPE.CORRECTION)];
     if (query.merchant_no) conditions.push(eq(orders.merchant_no, query.merchant_no));
     if (query.log_type) {
       conditions.push(eq(order_request_logs.log_type, query.log_type as never));

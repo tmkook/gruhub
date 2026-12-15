@@ -1,3 +1,4 @@
+import type { Order } from "#database/schema";
 import { Hono, type Context } from "hono";
 import {
   hasPermission,
@@ -120,6 +121,9 @@ ordersAdminRouter.get(
     return c.render(
       <OrderDetailPage
         order={detail.order}
+        canClose={ordersService.canClose(detail.order)}
+        canConfirmPayin={ordersService.canConfirmPayin(detail.order)}
+        notice={c.req.query("notice")}
         logs={detail.logs}
         error={c.req.query("error")}
         canOperate={hasPermission(
@@ -131,36 +135,6 @@ ordersAdminRouter.get(
       />,
       { title: `订单 ${detail.order.order_no}`, user: c.get("user") },
     );
-  },
-);
-
-ordersAdminRouter.post(
-  "/orders/:id/query",
-  requireAnyPermission(["order.payin.operate", "order.payout.operate"]),
-  async (c) => {
-    const id = Number(c.req.param("id"));
-    const detail = await portalService.orderDetail(id);
-    if (!detail) return c.text("Not Found", 404);
-    const code =
-      detail.order.direction === "payin"
-        ? "order.payin.operate"
-        : "order.payout.operate";
-    if (!hasPermission(c, code)) return c.text("Forbidden", 403);
-    try {
-      const result = await ordersService.queryOrder(id,true);
-      return c.redirect(
-        noticeRedirect(
-          `/admin/orders/${id}`,
-          `查单完成：上游状态 ${result.upstream_status}，本地状态 ${result.order.pay_status}`,
-        ),
-        303,
-      );
-    } catch (err) {
-      return c.redirect(
-        errorRedirect(`/admin/orders/${id}`, errorMessage(err)),
-        303,
-      );
-    }
   },
 );
 
@@ -201,14 +175,27 @@ async function operateOrder(
       : "order.payout.operate";
   if (!hasPermission(c, code)) return c.text("Forbidden", 403);
   try {
-    if (action === "reverse") await ordersService.reverse(id);
-    else if (action === "close") await ordersService.close(id);
+    if (action === "reverse") {
+      const body = await c.req.parseBody();
+      const field = (key: string) => typeof body[key] === "string" ? body[key].trim() : "";
+      await ordersService.reverse(id, {
+        operatorId: c.get("user").id,
+        expectedSettlement: field("expected_settlement"),
+        orderNo: field("order_no"),
+        expectedStatus: field("expected_status"),
+        amount: field("amount"),
+        tradeNo: field("trade_no"),
+        reason: field("reason"),
+      });
+    } else if (action === "close") await ordersService.close(id);
     else await ordersService.retryReturned(id);
     return c.redirect(
       noticeRedirect(
         `/admin/orders/${id}`,
         action === "reverse"
-          ? "订单已冲正"
+          ? detail.order.pay_status === "paid"
+            ? "已冲正并撤销支付，请核对结算流水。"
+            : "已冲正补记支付，待人工回调。请核对商户后发送。"
           : action === "close"
             ? "订单关闭流程已处理"
             : "订单已重新提交网关",
@@ -306,7 +293,7 @@ ordersAdminRouter.get(
       log_type: filters.log_type,
       result: filters.result,
       merchant_no: filters.merchant_no,
-        order_no: filters.order_no,
+      order_no: filters.order_no,
       created_from: filters.created_from,
       created_to: filters.created_to,
     });
@@ -320,6 +307,25 @@ ordersAdminRouter.get(
       />,
       { title: "回调管理", user: c.get("user") },
     );
+  },
+);
+
+ordersAdminRouter.post(
+  "/callbacks/manual",
+  requirePermission("order.callback.view"),
+  requirePermission("order.callback.operate"),
+  async (c) => {
+    const fields = await c.req.parseBody();
+    const orderNo = typeof fields.order_no === "string" ? fields.order_no.trim() : "";
+    const status = fields.status;
+    const path = "/admin/callbacks";
+    if (!orderNo || orderNo.length > 64 || (status !== "paid" && status !== "closed"))
+      return c.redirect(errorRedirect(path, "请填写平台订单号并选择有效的回调状态"), 303);
+    const result = await notifyService.notify({ orderNo, status, operatorId: c.get("user").id });
+    const href = path + "?" + new URLSearchParams({ order_no: orderNo, log_type: "notify" });
+    return c.redirect(result.ok
+      ? noticeRedirect(href, `商户已接收回调（HTTP ${result.status}）`)
+      : errorRedirect(href, result.error ?? "发送失败，请查看通知日志"), 303);
   },
 );
 
@@ -349,35 +355,23 @@ ordersAdminRouter.post(
 
 function adminOrderActions(
   c: { get: (key: "permissions") => string[] | undefined },
-  order: {
-    id: number;
-    direction: string;
-    pay_status: string;
-  },
+  order: Order,
 ): RowActionItem[] {
   const items: RowActionItem[] = [];
   const operateCode =
     order.direction === "payin" ? "order.payin.operate" : "order.payout.operate";
   if (hasPermission(c, operateCode)) {
-    if (order.pay_status !== "closed") {
-      items.push({
-        label: "查单",
-        action: `/admin/orders/${order.id}/query`,
-        confirm: "确定向网关发起查单？",
-      });
-    }
-    if (order.pay_status === "paid") {
+    if (order.pay_status === "paid" || ordersService.canConfirmPayin(order)) {
       items.push({
         label: "冲正",
-        action: `/admin/orders/${order.id}/reverse`,
-        confirm: "确定冲正该已支付订单？",
+        href: `/admin/orders/${order.id}#correction`,
       });
     }
-    if (["pending", "processing", "expired", "returned"].includes(order.pay_status)) {
+    if (ordersService.canClose(order)) {
       items.push({
         label: "关闭",
         action: `/admin/orders/${order.id}/close`,
-        confirm: "确认检查并关闭订单？",
+        confirm: "确认在平台关闭订单并通知商户？",
       });
     }
     if (order.pay_status === "returned") {

@@ -1,161 +1,34 @@
-# GRUPAY Client Server（独立 WSS + HTTP 网关）
+# client-server · 核销服务
 
-为 `GRUPAY 核销客户端` 提供 WebSocket 长连接调度、SQLite 统一持久化（单一数据源）、完整后台管理 HTTP 接口与内置 API/WS 调试台（`GET /debug`）。
+[系统标准与接口](OVERVIEW.md) · [开发约定](AGENTS.md) · [客户端部署](../client-app/README.md)
 
-技术栈：**Bun + Hono + `bun:sqlite`（WAL 模式 + `PRAGMA foreign_keys = ON`）**。
+## 初始化与启动
 
----
+在本目录使用支持 Bun.cron 的 Bun。SQLite 随 Bun 提供，无需单独启动数据库。
 
-## 一、SQLite 数据表（统一自增主键 `id` + `ON DELETE CASCADE` 级联删除）
+```sh
+bun install --frozen-lockfile
+cp -n .env.example .env
+```
 
-建表、旧列补齐、级联外键重建和索引统一由 `src/migrations.ts` 在启动时按顺序执行，包含 `user_ledgers`。资金模块只处理业务读写。
+编辑 [环境配置](.env.example) 后再启动。
 
-文件位置：`data/client-server.db`（可通过环境变量 `DB_PATH` 覆盖）。
-
-级联关系：`users (id)` ──cascade──▶ `devices (device_id)` ──cascade──▶ `accounts (account_key)` ──cascade──▶ `orders`。删除任意上级记录时，SQLite 外键约束自动级联删除全部下属数据。
-
-1. **`users`**
-   - `id INTEGER PRIMARY KEY AUTOINCREMENT`
-   - `username TEXT NOT NULL UNIQUE`
-   - `password_hash TEXT NOT NULL`（PBKDF2-SHA256）
-   - `product_name TEXT NOT NULL DEFAULT 'douyin'`（**创建后不可修改**；登录时匹配产品配置键）
-   - `balance INTEGER NOT NULL DEFAULT 0`（分）
-   - `status TEXT NOT NULL DEFAULT 'active'`（`active` | `disabled`）
-   - `created_at INTEGER NOT NULL`
-2. **`devices`**（`ping_ms` 仅在 `WsHub` 内存中维护，避免心跳高频写盘）
-   - `id INTEGER PRIMARY KEY AUTOINCREMENT`
-   - `device_id TEXT NOT NULL UNIQUE`
-   - `user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE`
-   - `product_name TEXT NOT NULL DEFAULT 'douyin'`
-   - `name TEXT NOT NULL`、`model TEXT`、`app_version TEXT`
-   - `online INTEGER`、`ready INTEGER`、`account_count INTEGER`、`ready_account_count INTEGER`、`free_slots INTEGER`、`pool_count INTEGER`
-   - `last_seen_at INTEGER`、`created_at INTEGER NOT NULL`
-3. **`accounts`**（核销账号单一数据源，**不存任何 Cookie**）
-   - `id INTEGER PRIMARY KEY AUTOINCREMENT`
-   - `account_key TEXT NOT NULL UNIQUE`
-   - `device_id TEXT NOT NULL REFERENCES devices(device_id) ON DELETE CASCADE`
-   - `user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE`
-   - `product_name TEXT NOT NULL DEFAULT 'douyin'`
-   - `external_id TEXT NOT NULL`、`nickname TEXT NOT NULL`、`avatar_url TEXT`
-   - 模拟设备快照：`device_profile_id`、`device_profile_name`、`screen_width`、`screen_height`、`dpr`、`user_agent`
-   - 调度与限额：`recharge_target`、`weight`（默认 `100`）、`balance`、`daily_limit`、`total_limit`
-   - 统计与双状态：`today_*`、`yesterday_*`、`total_amount`、`active_unpaid_count`、`accept_status`（`ready` | `paused`）、`account_status`（`normal` | `abnormal`）、`abnormal_type`、`abnormal_reason`、`recover_at`、`last_order_at`、`created_at`
-4. **`orders`**（客户端码池预建单 + 上游正式订单统一表）
-   - `id INTEGER PRIMARY KEY AUTOINCREMENT`
-   - `order_key TEXT NOT NULL UNIQUE`
-   - `order_no TEXT NOT NULL DEFAULT ''`（未分配码池单为空，非空时部分唯一索引约束）
-   - `trade_no TEXT NOT NULL DEFAULT ''`
-   - `product_name TEXT NOT NULL DEFAULT 'douyin'`
-   - `device_id TEXT NOT NULL REFERENCES devices(device_id) ON DELETE CASCADE`
-   - `user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE`
-   - `account_key TEXT REFERENCES accounts(account_key) ON DELETE CASCADE`（允许 `NULL`，非空时关联账号级联删除）
-   - `account_nickname TEXT`、`account_uid TEXT`
-   - `amount INTEGER NOT NULL`（分）、`ptcode TEXT NOT NULL`（`cashier` | `wechat` | `alipay`）
-   - `is_test INTEGER`、`extract_schema INTEGER`、`from_pool INTEGER`
-   - `pay_url TEXT`、`schema_url TEXT`
-   - `status TEXT NOT NULL DEFAULT 'pending'`（`pending` | `paid` | `expired`）
-   - `notify_url TEXT`、`notify_status TEXT`（`none` | `pending` | `success` | `failed`）、`notify_count INTEGER`
-   - `expires_at INTEGER NOT NULL`、`paid_at INTEGER`、`created_at INTEGER NOT NULL`
-
----
-
-## 二、产品脚本目录与认证签名
-
-1. **产品配置**在 `src/config.ts`。启动时读取配置指定的 JS 文件并计算 SHA-256。修改后重启服务，客户端重新登录。仅在认证成功后下发绑定产品的 `login_url`、`pay_url`、`scripts`（源码字符串）和 `script_sha256`，不提供公开下载。
-2. **客户端可逆加密 Token**：使用 `password_hash` 作为密钥（AES-256-GCM，Key = `SHA256(password_hash)`）加密 `{ id, username }`；客户端修改密码或服务端重置密码后旧 Token 自动失效。
-3. **支付成功通知签名**：`HMAC-SHA256("${order_no}:${trade_no}", secret)`。
-
----
-
-## 三、HTTP 接口（单数命名）
-
-列表接口统一返回 `{ code: 0, message: "ok", data: [...], total: number }`，支持 `limit` 与 `offset` 分页。
-
-### 1. 公共与客户端接口
-
-| 方法 & 路径 | 鉴权 | 说明 |
-| --- | --- | --- |
-| `GET /health` | 无 | 健康检查（在线设备数、总槽位、总码池） |
-| `GET /debug` | 无 | 内置 API & WS 实时调试台，管理密钥手动输入 |
-| `POST /api/client/login` | 账号密码 | 客户端登录（自动匹配 `users.product_name`） |
-| `POST /api/client/password` | 客户端 Token | **客户端修改密码** `{ old_password, new_password, device_id? }`，返回新加密 `token` |
-
-### 2. 用户管理（`/api/user`，`API_KEY` 鉴权）
-
-| 方法 & 路径 | 说明 |
+| 配置 | 要点 |
 | --- | --- |
-| `GET /api/user` | 用户列表（支持 `status`、`product_name`、`keyword`、`limit`、`offset`） |
-| `POST /api/user` | 创建用户 `{ username, password, product_name, balance? }`（**`product_name` 创建后不可修改**） |
-| `PUT /api/user/:id` | 修改用户状态 `{ status: 'active' \| 'disabled' }`（传入 `product_name` 变更将拒绝；禁用时自动踢下线其在线设备） |
-| `POST /api/user/:id/reset-password` | **服务端重置密码为 `123456`**（旧 Token 立即失效，自动踢下线该用户在线设备） |
-| `POST /api/user/:id/balance` | 设置用户余额并实时 WS 推送 `server.balance.sync` |
-| `DELETE /api/user/:id` | 删除用户（踢下线在线设备，`ON DELETE CASCADE` 级联删除名下 `devices`、`accounts`、`orders`） |
+| PORT、DB_PATH | 默认 8787、data/client-server.db。部署时持久化数据库目录 |
+| API_KEY | 与支付平台 CLIENT_SERVER_API_KEY 一致，管理请求、核销回调和重试任务共用 |
+| DEFAULT_USER_PASSWORD、DEFAULT_PRODUCT | 首次建库初始化 admin 和产品，启动前设置独立强密码。已有账号不受改动影响 |
 
-### 3. 设备管理（`/api/device`，`API_KEY` 鉴权）
-
-| 方法 & 路径 | 说明 |
-| --- | --- |
-| `GET /api/device` | 设备列表（支持 `user_id`、`product_name`、`online`、`limit`、`offset`，实时拼装内存 `ping_ms`） |
-| `PUT /api/device/:deviceId` | 修改设备 `{ name?, ready? }` 并向在线设备实时推送 `device.sync` |
-| `POST /api/device/:deviceId/kick` | 强制踢设备下线 |
-| `POST /api/device/:deviceId/send` | 向在线设备发送调试 WS 消息 `{ type, data }` |
-| `DELETE /api/device/:deviceId` | 删除设备（在线先踢下线，`ON DELETE CASCADE` 级联删除该设备的 `accounts`、`orders`） |
-
-### 4. 账号管理（`/api/account`，`API_KEY` 鉴权）
-
-| 方法 & 路径 | 说明 |
-| --- | --- |
-| `GET /api/account` | 核销账号列表（支持 `device_id`、`product_name`、`accept_status`、`account_status`、`keyword`、`limit`、`offset`） |
-| `PUT /api/account/:accountKey` | 修改 `{ weight?, daily_limit?, total_limit?, accept_status?, recharge_target? }` 并推送 `account.sync` |
-| `POST /api/account/:accountKey/test` | 远程触发所属在线客户端对该账号执行无头测试建单（成功自动入码池并恢复账号就绪） |
-| `DELETE /api/account/:accountKey` | 删除账号（`ON DELETE CASCADE` 级联删除关联 `orders`，并向在线客户端推送 `account.remove`） |
-
-### 5. 订单管理（`/api/order`，`API_KEY` 鉴权）
-
-| 方法 & 路径 | 说明 |
-| --- | --- |
-| `POST /api/order` | 发起建单：`{ order_no, product_name?, amount, ptcode?, extract_schema?, notify_url?, timeout_ms?, device_id? }` |
-| `GET /api/order` | 订单列表（支持 `status`、`device_id`、`product_name`、`account_key`、`order_no`、`limit`、`offset`） |
-| `GET /api/order/:orderNo` | 上游按平台订单号查单（只读数据库状态） |
-| `POST /api/order/:keyOrNo/query` | 远程触发所属在线客户端立即向站点查单（已支付则更新 `paid` 并回调上游） |
-| `POST /api/order/:keyOrNo/mark-paid` | 后台手动补单（强制标记 `paid`，推送 `order.sync` 并触发上游回调） |
-| `POST /api/order/:keyOrNo/notify` | 手动重推上游 `notify_url` 回调 |
-| `DELETE /api/order/:keyOrNo` | 删除订单并向在线客户端推送 `order.remove` |
-| `GET /api/ws-log` | 查看最近 200 条 WS 收发日志 |
-
----
-
-## 四、WSS 协议
-
-连接地址：`ws(s)://<host>/ws/client?device_id=<device_id>`，使用 `Authorization: Bearer <token>`（也支持 token 查询参数），统一信封 `{ id, type, ts, data }`。
-
-- **上行（客户端 → 服务端）**：`client.hello`、`client.heartbeat`、`account.upsert`、`account.delete`、`account.test.ack`、`order.upsert`、`order.create.ack`、`order.query.ack`、`order.paid.notify`
-- **下行（服务端 → 客户端）**：`server.welcome`、`app.update`、`server.pong`、`server.balance.sync`、`device.sync`、`account.sync`、`account.remove`、`account.test.req`、`order.create.req`、`order.query.req`、`order.sync`、`order.remove`、`order.paid.ack`、`client.kick`
-
-### 管理同步约定
-
-新增账号入库后下发 `account.saved`（`account_key`）。`server.welcome.accounts_total` 为该设备和产品的账号总数。客户端只在账号列表完整时对比已确认的本机会话，补清理离线期间删除的账号。
-
-- 客户端发起 `account.delete` 后，服务端校验账号归属并完成级联删除，通过 `account.remove` 确认移除。
-- 设备 ID 绑定所属用户，其他用户不能复用。重连时以 `server.welcome` 的 `name`、`ready` 为准，客户端回报实际容量。暂停设备不参与自动或指定设备建单。
-- 客户端上报 `client.hello` 后，服务端立即推送 `app.update`（`{ latest_version, min_version, update_url, notes }`），内容来自 `src/config.ts` 的 `appUpdateInfo` 常量；客户端自行比较版本号并在主页横幅提示更新，低于 `min_version` 时禁止开启全局接单。该机制只做推送，不建表、不提供配置接口。
-- `account.test.req` 携带 `account_key`，`order.query.req` 携带 `order_key` 和订单快照 `order`。回执原样返回 `req_id`、`ok`，查单另返回 `paid`，失败可附 `message`。
-- 上游订单以签名通知、远程查单或补单首次确认支付。重复确认不重复回调，重推使用 `/notify`。订单表的 `notify_status`、`notify_count` 仅记录上游回调，客户端到服务端的通知状态仅在本机维护。
-
-### boss-server 对接
-管理与订单接口统一使用一把 API_KEY（Bearer），回调签名同样由该密钥派生 HMAC。重复建单保留 409，调用方使用原订单号查单，并发中的同号请求也返回 409。
-
-建单未选中可用设备时，HTTP 502 响应额外返回 `accepted: false`，表示请求尚未下发。其他 502、连接中断或冲突均应按原订单号查询，避免重复派单。
+开发运行 `bun run dev`，生产运行 `bun run start`。检查 `curl -fsS http://127.0.0.1:8787/health`。代理需支持 `/ws/client` 的 WebSocket 升级，外网使用 HTTPS 和 WSS。限制调试台 `/debug` 的访问范围。
 
 ## 核销资金和回调
 
-新版本使用 SQLite user_ledgers，按分记账。新增表与索引随启动初始化，升级前备份数据库。线上先升级 client-v2，再升级 client-server，最后启用 boss-server 网关。历史订单没有占用流水，不追扣；未绑定平台订单的本地预建和测试不扣款。已绑定的码池订单与实时单规则相同。
+- SQLite 在启动时自动迁移。升级前做一致性备份，避免运行中仅复制 WAL 模式的主库文件。涉及资金功能时先升级客户端，再升级本服务，最后启用平台网关。删除用户、设备或账号可能级联删除订单和流水，先导出需保留的记录。
+- 生产在本目录设置 PORT 和 API_KEY 后执行 `bun run retry:install` 注册每分钟的系统任务。单次重试用 `bun run retry`，会实际发送回调。服务启动不自动安装。检查输出 sent、failed，以及平台 APP_URL 是否可达。
+- 无可用设备时检查健康接口、设备开关、产品、账号限额、可用余额与占用。结果未知时保留原订单号，避免重复派单。
+- 更新 scripts/douyin.js 后重启服务，让设备重新登录刷新脚本。修改协议后运行 `bun run typecheck && bun test`，联测见 [支付平台](../boss-server/README.md#验证)。
 
-- 管理调账仍按目标余额执行，不能低于未释放占用。GET /api/ledger 支持 keyword（用户名或订单号）、kind、limit、offset，仅管理凭证可访问。流水按用户、关联账号、关联订单外键级联清理，删除前需导出需要保留的历史。
-- 派单前在写事务内校验用户余额、账号状态、当日（上海时间）及累计已付与占用。order.create.req 指定 account_key，设备只能在该账号匹配或新建。占用默认五分钟，绑定后跟随订单到期时间。未确认的超时派单不立即重派，查单 404 仅在服务明确给出 reservation_expired=true 时允许平台进入到期流程。
-- 首次确认支付在同一事务更新状态、核销余额、流水和账号统计。超时释放后发生的真实迟付仍按原金额扣款，可能形成负余额，补足前不再派单。server.balance.sync 返回可用余额。
-- POST /api/notify/retry 仅限管理凭证。每分钟检查失败或未完成的支付通知，最多自动投递五次，手动重推不受次数限制。运行 bun run retry 单次执行，bun run retry:install 注册系统任务，需在本目录配置 PORT、API_KEY。回调接收端按订单号幂等。
+## 客户端版本托管
 
-## 新版支付渠道
-
-HTTP 建单、WS 及支付通知的 ptcode 只使用 cashier、wechat、alipay。省略时默认 wechat，显式传入其他值会被拒绝。历史 SQLite 中的 wx 按 wechat 读取，不改写历史数据。cashier 仅返回收银台，忽略 extract_schema。新旧客户端需配套升级并重新登录刷新脚本。
+- 配置 `RELEASE_BASE_URL` 为客户端可访问的 HTTPS 服务根地址，`RELEASE_UPLOAD_TOKEN` 为独立随机密钥，缺少任一项时禁用上传。将 `RELEASE_DIR`（默认数据库同级的 releases）挂载到持久卷并备份。单实例运行，反向代理需放行上传大小与超时。
+- GitHub Actions 的同名变量与密钥保持一致，上传凭证独立于 API_KEY。启动及上传后扫描历史包。检查推送时核对平台、版本和构建号。上传限制与重试规则见[接口标准](OVERVIEW.md#客户端版本托管)。

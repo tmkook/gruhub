@@ -12,6 +12,23 @@ import QRCode from "qrcode";
 export function profileRouter(scope: "admin" | "merchant") {
   const prefix = "/" + scope;
   const router = new Hono<AuthContext>();
+  const documents = ["merchant-docking.md", "merchant-guide.md"];
+  if (scope === "admin") documents.push("manager-guide.md");
+  for (const name of documents) {
+    router.get("/profile/docs/" + name, async (c) => {
+      const file = Bun.file(new URL("../../" + name, import.meta.url));
+      if (!(await file.exists())) return c.notFound();
+      return new Response(file, {
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${name}"`,
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    });
+  }
+
   function totpActions(prefix: string) {
     return {
       enable: `${prefix}/profile/two-factor/enable`,

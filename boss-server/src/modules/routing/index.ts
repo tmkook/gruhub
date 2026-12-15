@@ -246,10 +246,10 @@ export const routingService = {
     }
   },
 
-  /** 主动查单（后台查单操作） */
-  async queryGateway(gateway: typeof gateways.$inferSelect, orderNo: string, remote = false) {
+  /** 支付回调验签后只读核对交易 */
+  async queryGateway(gateway: typeof gateways.$inferSelect, orderNo: string) {
     const adapter = adapterFor(gateway);
-    return adapter.query(orderNo, remote);
+    return adapter.query(orderNo);
   },
 };
 

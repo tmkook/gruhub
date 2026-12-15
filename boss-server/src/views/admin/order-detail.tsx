@@ -11,6 +11,7 @@ import {
 import {
   EmptyRow,
   ErrorAlert,
+  NoticeAlert,
   PageToolbar,
   TableWrap,
 } from "../shared/ui";
@@ -18,6 +19,7 @@ import {
 export type LogRow = typeof order_request_logs.$inferSelect;
 
 const LOG_TYPE_LABEL: Record<string, string> = {
+  correction: "人工冲正",
   callback: "上游回调",
   notify: "商户通知",
 };
@@ -36,18 +38,23 @@ export function OrderDetailPage(props: {
   logs: LogRow[];
   error?: string;
   canOperate?: boolean;
+  canClose?: boolean;
+  notice?: string;
+  canConfirmPayin?: boolean;
   merchantView?: boolean;
 }) {
   const { order } = props;
-  const canOperate = props.canOperate ?? true;
-  const canReverse = canOperate && order.pay_status === "paid";
-  const canClose = canOperate && ["pending", "processing", "expired", "returned"].includes(order.pay_status);
+  const canOperate = !props.merchantView && props.canOperate;
+  const paid = order.pay_status === "paid";
+  const settled = order.settlement_status === "success";
+  const canClose = canOperate && props.canClose;
   const canRetry = canOperate && order.pay_status === "returned";
 
   const merchantName = (order as Order & { merchant_name?: string | null }).merchant_name;
 
   return (
     <>
+      {props.notice && <NoticeAlert message={props.notice} />}
       {props.error ? <ErrorAlert message={props.error} /> : null}
 
       <div class="card">
@@ -87,6 +94,7 @@ export function OrderDetailPage(props: {
             </Field>
             <Field label="应用">{order.app_id ?? "-"}</Field>
             <Field label="商户单号">{order.merchant_no}</Field>
+            {!props.merchantView ? <Field label="网关请求号">{order.gateway_request_no ?? "-"}</Field> : null}
             <Field label="上游单号">{order.gateway_no ?? "-"}</Field>
             <Field label="订单金额">
               {`${fmtAmount(order.amount)} ${order.currency}`}
@@ -125,20 +133,8 @@ export function OrderDetailPage(props: {
           ) : null}
         </section>
 
-        {canReverse || canClose ? (
+        {canRetry || canClose ? (
           <footer class="flex flex-wrap items-center gap-3">
-            {canReverse ? (
-              <form method="post" action={`/admin/orders/${order.id}/reverse`}>
-                <button
-                  type="submit"
-                  class="btn"
-                  data-variant="outline"
-                  data-size="sm"
-                >
-                  冲正
-                </button>
-              </form>
-            ) : null}
             {canRetry ? (
               <form method="post" action={`/admin/orders/${order.id}/retry`}>
                 <button
@@ -165,9 +161,42 @@ export function OrderDetailPage(props: {
             ) : null}
           </footer>
         ) : null}
+        {canOperate && (paid || props.canConfirmPayin) ? (
+          <form id="correction" class="grid gap-3 rounded-md border p-4" method="post"
+            action={`/admin/orders/${order.id}/reverse`}>
+            <strong>冲正 · {paid ? (settled ? "反向结算" : "取消待结算") : "补记支付"}</strong>
+            <p class="text-sm text-muted-foreground">
+              {paid
+                ? settled
+                  ? `将撤销支付，按原流水立即${order.direction === "payin" ? "扣回" : "退回"}商户余额 ${fmtAmount(order.settlement_amount)} ${order.currency}，不再发送支付通知。`
+                  : "将撤销支付并取消待结算金额，不改变已入账余额，不再发送支付通知。"
+                : "确认已到账后补记支付，按原手续费进入正常结算，需另行人工回调。若已通知关闭，请先与商户核对。"}
+              冲正不改变核销端资金。
+            </p>
+            <input type="hidden" name="order_no" value={order.order_no} />
+            <input type="hidden" name="expected_status" value={order.pay_status} />
+            <input type="hidden" name="expected_settlement" value={order.settlement_status} />
+            {!paid ? (
+              <label>核实的网关交易号
+                <input class="input" name="trade_no" required maxlength={128} autocomplete="off" />
+              </label>
+            ) : null}
+            <label>核实的订单金额（分）
+              <input class="input" name="amount" required inputmode="numeric" pattern="[0-9]+" autocomplete="off" />
+            </label>
+            <label>核验依据及冲正原因
+              <input class="input" name="reason" required maxlength={500} />
+            </label>
+            <div>
+              <button type="submit" class="btn" data-variant="destructive" data-size="sm">
+                {paid ? (settled ? "确认冲正并反向结算" : "确认冲正并撤销支付") : "确认冲正并补记支付"}
+              </button>
+            </div>
+          </form>
+        ) : null}
       </div>
 
-      <PageToolbar left={<span class="font-medium">回调 / 通知日志</span>} />
+      <PageToolbar left={<span class="font-medium">{props.merchantView ? "回调 / 通知日志" : "回调 / 通知 / 冲正日志"}</span>} />
 
       <TableWrap>
         <table class="table data-table">

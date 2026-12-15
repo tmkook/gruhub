@@ -116,9 +116,9 @@ test('查单按状态与金额认定已付，不依赖接口回显交易号', as
     {},
   ]) {
     const { adapter } = fixture({}, [{ status_code: 0, data }]);
-    expect((await adapter.queryOrder({ tradeNo: 'T', amount: 100 })).paid).toBe(
-      data.status === 1 && data.money === 100,
-    );
+    const result = await adapter.queryOrder({ tradeNo: 'T', amount: 100 });
+    expect(result.ok).toBe(data.money === 100 && [0, 1].includes(data.status));
+    expect(result.paid).toBe(data.status === 1 && data.money === 100);
   }
 });
 

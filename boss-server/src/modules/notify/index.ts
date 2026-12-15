@@ -1,6 +1,6 @@
 import { logger } from "#library/logger";
 import { acquireJobLock } from "#library/job-lock";
-import { and, asc, eq, inArray, isNull, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
   LOG_RESULT,
@@ -50,15 +50,27 @@ export const notifyService = {
     const [log] = await db.select().from(order_request_logs).where(eq(order_request_logs.id, id));
     return log;
   },
-  async notify(orderId: number): Promise<NotifyAttemptResult> {
-    const [order] = await db
-      .select()
-      .from(orders)
-      .where(and(eq(orders.id, orderId), isNull(orders.deleted_at)))
-      .limit(1);
-    if (!order) return { ok: false, status: null, error: "order not found" };
-    if (!notificationStatus(order) || order.notify_status === NOTIFY_STATUS.SUCCESS) {
-      return { ok: false, skipped: true, status: null };
+  async notify(target: number | {
+    orderNo: string;
+    status: "paid" | "closed";
+    operatorId: string;
+  }): Promise<NotifyAttemptResult> {
+    const manual = typeof target !== "number";
+    const [order] = await db.select().from(orders).where(and(
+      manual ? eq(orders.order_no, target.orderNo) : eq(orders.id, target),
+      isNull(orders.deleted_at),
+    )).limit(1);
+    if (!order) return { ok: false, status: null, error: "未找到该平台订单" };
+    const status = notificationStatus(order);
+    if (manual) {
+      if (status !== target.status)
+        return { ok: false, skipped: true, status: null, error: "所选状态与订单不符，请核实订单。漏单需先冲正。" };
+      logger.info({ operator_id: target.operatorId, order_id: order.id, status }, "人工回调");
+    } else {
+      if (order.notify_status === NOTIFY_STATUS.HOLD)
+        return { ok: false, skipped: true, status: null, error: "请通过人工回调发送" };
+      if (!status || order.notify_status === NOTIFY_STATUS.SUCCESS)
+        return { ok: false, skipped: true, status: null, error: "当前订单无需自动通知" };
     }
 
     const app = await resolveApp(order);
@@ -73,12 +85,11 @@ export const notifyService = {
         responseBody: null,
         durationMs: 0,
         result: LOG_RESULT.FAILED,
-        error: "missing app or invalid notify_url",
+        error: "商户应用不可用或通知地址无效",
       });
-      return { ok: false, status: null, error: "missing app or invalid notify_url" };
+      return { ok: false, status: null, error: "商户应用不可用或通知地址无效" };
     }
 
-    const status = notificationStatus(order)!;
     const notifyTime =
       (status === "paid" ? order.paid_at : order.failed_at)?.toISOString() ??
       order.created_at.toISOString();
@@ -139,7 +150,7 @@ export const notifyService = {
 
       return { ok, status: res.status, ...(error ? { error } : {}) };
     } catch (err) {
-      const message = String(err);
+      const message = err instanceof Error && err.name === "TimeoutError" ? "商户响应超时" : "无法访问商户通知地址";
       await updateNotifyState(order, false);
       await recordNotifyLog({
         order,
@@ -169,11 +180,9 @@ export const notifyService = {
         .from(orders)
         .where(
           and(
-            or(
-              inArray(orders.pay_status, [...NOTIFIABLE_STATUS]),
-              and(eq(orders.pay_status, "reversed"), isNotNull(orders.paid_at)),
-            ),
-            ne(orders.notify_status, NOTIFY_STATUS.SUCCESS),
+            inArray(orders.pay_status, [...NOTIFIABLE_STATUS]),
+            // 仅重试待投递订单，冲正待人工回调、已成功及已耗尽次数的订单均跳过。
+            eq(orders.notify_status, NOTIFY_STATUS.PENDING),
             sql`${orders.notify_count} < ${maxRetry}`,
             isNull(orders.deleted_at),
             retryDue,
@@ -202,7 +211,7 @@ export const notifyService = {
 
 function notificationStatus(order: Order) {
   if (order.pay_status === "closed") return "closed";
-  if (order.pay_status === "paid" || (order.pay_status === "reversed" && order.paid_at)) return "paid";
+  if (order.pay_status === "paid") return "paid";
 }
 
 /** 仅允许原商户的下单应用签名 */
@@ -233,7 +242,7 @@ async function updateNotifyState(order: Order, ok: boolean): Promise<void> {
         : sql`case when ${orders.notify_count} + 1 >= ${maxRetry} then ${NOTIFY_STATUS.FAILED} else ${NOTIFY_STATUS.PENDING} end`,
       updated_at: new Date(),
     })
-    .where(and(eq(orders.id, order.id), ne(orders.notify_status, NOTIFY_STATUS.SUCCESS)));
+    .where(and(eq(orders.id, order.id), eq(orders.pay_status, order.pay_status), ne(orders.notify_status, NOTIFY_STATUS.SUCCESS)));
 }
 
 async function getMaxNotifyRetry(): Promise<number> {

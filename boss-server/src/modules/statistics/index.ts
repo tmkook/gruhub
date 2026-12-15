@@ -29,11 +29,8 @@ interface LeafRow {
   success_count: number;
   failed_count: number;
   success_amount: number;
-  failed_amount: number;
   success_fee_amount: number;
-  failed_fee_amount: number;
   success_cost_amount: number;
-  failed_cost_amount: number;
 }
 
 type Metrics = Omit<
@@ -113,6 +110,22 @@ export const statsService = {
   },
 };
 
+export const orderMetrics = sql`
+      count(*)::bigint as order_count,
+      count(*) filter (where pay_status = 'paid')::bigint as success_count,
+      count(*) filter (
+        where pay_status in ('failed', 'returned', 'closed', 'reversed')
+      )::bigint as failed_count,
+      coalesce(sum(amount) filter (where pay_status = 'paid'), 0)::bigint as success_amount,
+      coalesce(sum(fee_amount) filter (where pay_status = 'paid'), 0)::bigint as success_fee_amount,
+      coalesce(sum(cost_amount) filter (where pay_status = 'paid'), 0)::bigint as success_cost_amount`;
+
+export function orderWindow(start: Date, end: Date) {
+  return sql`deleted_at is null
+    and coalesce(paid_at, failed_at, created_at) >= ${start.toISOString()}::timestamptz
+    and coalesce(paid_at, failed_at, created_at) < ${end.toISOString()}::timestamptz`;
+}
+
 async function queryLeafRows(start: Date, end: Date): Promise<LeafRow[]> {
   const rows = await db.execute(sql`
     select
@@ -122,27 +135,9 @@ async function queryLeafRows(start: Date, end: Date): Promise<LeafRow[]> {
       gateway_id,
       currency,
       direction,
-      count(*)::int as order_count,
-      count(*) filter (where pay_status = 'paid')::int as success_count,
-      count(*) filter (
-        where pay_status in ('failed', 'returned', 'closed', 'reversed')
-      )::int as failed_count,
-      coalesce(sum(amount) filter (where pay_status = 'paid'), 0)::int as success_amount,
-      coalesce(sum(amount) filter (
-        where pay_status in ('failed', 'returned', 'closed', 'reversed')
-      ), 0)::int as failed_amount,
-      coalesce(sum(fee_amount) filter (where pay_status = 'paid'), 0)::int as success_fee_amount,
-      coalesce(sum(fee_amount) filter (
-        where pay_status in ('failed', 'returned', 'closed', 'reversed')
-      ), 0)::int as failed_fee_amount,
-      coalesce(sum(cost_amount) filter (where pay_status = 'paid'), 0)::int as success_cost_amount,
-      coalesce(sum(cost_amount) filter (
-        where pay_status in ('failed', 'returned', 'closed', 'reversed')
-      ), 0)::int as failed_cost_amount
+      ${orderMetrics}
     from orders
-    where deleted_at is null
-      and coalesce(paid_at, failed_at, created_at) >= ${start.toISOString()}::timestamptz
-      and coalesce(paid_at, failed_at, created_at) < ${end.toISOString()}::timestamptz
+    where ${orderWindow(start, end)}
     group by merchant_id, main_channel_id, sub_channel_id, gateway_id, currency, direction
   `);
   return (rows as unknown as LeafRow[]).map(normalizeLeafRow);
@@ -160,11 +155,8 @@ function normalizeLeafRow(row: LeafRow): LeafRow {
     success_count: Number(row.success_count),
     failed_count: Number(row.failed_count),
     success_amount: Number(row.success_amount),
-    failed_amount: Number(row.failed_amount),
     success_fee_amount: Number(row.success_fee_amount),
-    failed_fee_amount: Number(row.failed_fee_amount),
     success_cost_amount: Number(row.success_cost_amount),
-    failed_cost_amount: Number(row.failed_cost_amount),
   };
 }
 
@@ -186,6 +178,8 @@ function buildMerchantRows(
   >();
 
   for (const row of rows) {
+    // 未分配网关或通道时，相邻汇总层级可能落在同一维度。
+    const seen = new Set<string>();
     for (const level of ROLLUP_LEVELS) {
       const dim = level(row);
       const key = [
@@ -196,6 +190,8 @@ function buildMerchantRows(
         dim.channel_id,
         dim.gateway_id,
       ].join(":");
+      if (seen.has(key)) continue;
+      seen.add(key);
       const group = groups.get(key) ?? {
         merchant_id: row.merchant_id,
         ...dim,
@@ -257,11 +253,8 @@ function emptyMetrics(): Metrics {
     success_count: 0,
     failed_count: 0,
     success_amount: 0,
-    failed_amount: 0,
     success_fee_amount: 0,
-    failed_fee_amount: 0,
     success_cost_amount: 0,
-    failed_cost_amount: 0,
   };
 }
 
@@ -270,14 +263,11 @@ function addMetrics(metrics: Metrics, row: LeafRow): void {
   metrics.success_count += row.success_count;
   metrics.failed_count += row.failed_count;
   metrics.success_amount += row.success_amount;
-  metrics.failed_amount += row.failed_amount;
   metrics.success_fee_amount += row.success_fee_amount;
-  metrics.failed_fee_amount += row.failed_fee_amount;
   metrics.success_cost_amount += row.success_cost_amount;
-  metrics.failed_cost_amount += row.failed_cost_amount;
 }
 
-function successRate(metrics: Metrics): number {
+export function successRate(metrics: Pick<Metrics, "order_count" | "success_count">): number {
   if (metrics.order_count === 0) return 0;
   return Math.round((metrics.success_count * 10000) / metrics.order_count);
 }

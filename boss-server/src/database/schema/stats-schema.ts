@@ -9,6 +9,22 @@ import {
 } from "drizzle-orm/pg-core";
 import { DIRECTION, type Direction } from "./shared-enums";
 
+function dailyMetrics() {
+  return {
+    order_count: integer("order_count").notNull().default(0),
+    success_count: integer("success_count").notNull().default(0),
+    /** 含退回 */
+    failed_count: integer("failed_count").notNull().default(0),
+    success_amount: integer("success_amount").notNull().default(0),
+    success_fee_amount: integer("success_fee_amount").notNull().default(0),
+    success_cost_amount: integer("success_cost_amount").notNull().default(0),
+    /** 成功率，bp（0-10000） */
+    success_rate: smallint("success_rate").notNull().default(0),
+    /** YYYYMMDD */
+    stat_date: integer("stat_date").notNull(),
+  };
+}
+
 /**
  * 商户日统计
  * 维度：商户 → 产品 → 通道 → 网关；NULL 表示不含该维度（上级汇总）
@@ -26,20 +42,7 @@ export const merchant_daily_stats = pgTable(
       .notNull()
       .default(DIRECTION.PAYIN)
       .$type<Direction>(),
-    order_count: integer("order_count").notNull().default(0),
-    success_count: integer("success_count").notNull().default(0),
-    /** 含退回 */
-    failed_count: integer("failed_count").notNull().default(0),
-    success_amount: integer("success_amount").notNull().default(0),
-    failed_amount: integer("failed_amount").notNull().default(0),
-    success_fee_amount: integer("success_fee_amount").notNull().default(0),
-    failed_fee_amount: integer("failed_fee_amount").notNull().default(0),
-    success_cost_amount: integer("success_cost_amount").notNull().default(0),
-    failed_cost_amount: integer("failed_cost_amount").notNull().default(0),
-    /** 成功率，bp（0-10000） */
-    success_rate: smallint("success_rate").notNull().default(0),
-    /** YYYYMMDD */
-    stat_date: integer("stat_date").notNull(),
+    ...dailyMetrics(),
     created_at: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -65,17 +68,7 @@ export const gateway_daily_stats = pgTable(
     id: serial("id").primaryKey(),
     gateway_id: integer("gateway_id").notNull(),
     currency: varchar("currency", { length: 3 }).notNull(),
-    order_count: integer("order_count").notNull().default(0),
-    success_count: integer("success_count").notNull().default(0),
-    failed_count: integer("failed_count").notNull().default(0),
-    success_amount: integer("success_amount").notNull().default(0),
-    failed_amount: integer("failed_amount").notNull().default(0),
-    success_fee_amount: integer("success_fee_amount").notNull().default(0),
-    failed_fee_amount: integer("failed_fee_amount").notNull().default(0),
-    success_cost_amount: integer("success_cost_amount").notNull().default(0),
-    failed_cost_amount: integer("failed_cost_amount").notNull().default(0),
-    success_rate: smallint("success_rate").notNull().default(0),
-    stat_date: integer("stat_date").notNull(),
+    ...dailyMetrics(),
     created_at: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

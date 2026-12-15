@@ -37,7 +37,6 @@ export interface CallbackEvent {
 export type GatewayQueryStatus = "pending" | "paid" | "failed" | "returned" | "unknown";
 
 export interface QueryResult {
-  reservationExpired?: boolean;
   amount?: number;
   payUrl?: string;
   status: GatewayQueryStatus;
@@ -61,7 +60,7 @@ export interface PaymentAdapter {
   readonly uri: string;
   createPayin(params: PayinParams): Promise<PayinResult>;
   createPayout(params: PayoutParams): Promise<PayoutResult>;
-  query(orderNo: string, remote?: boolean): Promise<QueryResult>;
+  query(orderNo: string): Promise<QueryResult>;
   refund(params: RefundParams): Promise<RefundResult>;
   /** 验收上游回调并解析为统一事件；验签失败抛 CallbackVerificationError */
   parseCallback(raw: string, headers: Record<string, string>): Promise<CallbackEvent>;

@@ -1,13 +1,14 @@
-import { sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
+import { gateway_daily_stats, merchant_daily_stats, merchants, gateways } from "#database/schema";
 import { db } from "#database";
-import { APP_TIMEZONE, tzDayStart } from "#library/timezone";
+import { formatStatDate, tzDayStart } from "#library/timezone";
+import { orderMetrics, orderWindow, successRate } from "./index";
 
 export interface Metrics {
   order_count: number;
   success_count: number;
   failed_count: number;
   success_amount: number;
-  failed_amount: number;
   success_fee_amount: number;
   success_cost_amount: number;
   profit_amount: number;
@@ -26,204 +27,156 @@ export interface DailyPoint {
   metrics: Metrics;
 }
 
-export interface DimensionMetrics {
-  id: number;
-  name: string;
-  today: Metrics;
-  yesterday: Metrics;
-  last7: Metrics;
-  last30: Metrics;
+export type Board = "system" | "merchants" | "gateways";
+export interface BoardFilter {
+  board: Board;
+  currency: string;
+  days: number;
+  id?: number;
 }
 
-const METRIC_FIELDS = `
-  count(*)::int as order_count,
-  count(*) filter (where pay_status = 'paid')::int as success_count,
-  count(*) filter (where pay_status in ('failed','returned','closed','reversed'))::int as failed_count,
-  coalesce(sum(amount) filter (where pay_status = 'paid'), 0)::bigint as success_amount,
-  coalesce(sum(amount) filter (where pay_status in ('failed','returned','closed','reversed')), 0)::bigint as failed_amount,
-  coalesce(sum(fee_amount) filter (where pay_status = 'paid'), 0)::bigint as success_fee_amount,
-  coalesce(sum(cost_amount) filter (where pay_status = 'paid'), 0)::bigint as success_cost_amount,
-  coalesce(sum(profit_amount) filter (where pay_status = 'paid'), 0)::bigint as profit_amount
-`;
-
-export const analyticsService = {
-  async summary(merchantId?: number): Promise<DashboardSummary> {
-    const todayStart = tzDayStart(0);
-    const yesterdayStart = tzDayStart(-1);
-    const tomorrowStart = tzDayStart(1);
-
-    const [today, yesterday, last7, last30] = await Promise.all([
-      aggregate(todayStart, tomorrowStart, merchantId),
-      aggregate(yesterdayStart, todayStart, merchantId),
-      aggregate(tzDayStart(-6), tomorrowStart, merchantId),
-      aggregate(tzDayStart(-29), tomorrowStart, merchantId),
-    ]);
-    return { today, yesterday, last7, last30 };
-  },
-
-  async dailySeries(days: number, merchantId?: number): Promise<DailyPoint[]> {
-    const start = tzDayStart(-(days - 1));
-    const end = tzDayStart(1);
-    const merchantCond = merchantId
-      ? sql` and merchant_id = ${merchantId}`
-      : sql``;
-    const rows = await db.execute(sql`
-      select
-        to_char(created_at at time zone ${APP_TIMEZONE}, 'YYYYMMDD')::int as stat_date,
-        ${sql.raw(METRIC_FIELDS)}
-      from orders
-      where deleted_at is null
-        and created_at >= ${start.toISOString()}::timestamptz
-        and created_at < ${end.toISOString()}::timestamptz
-        ${merchantCond}
-      group by 1
-      order by 1
-    `);
-    return (rows as unknown as Record<string, unknown>[]).map((row) => ({
-      stat_date: Number(row.stat_date),
-      metrics: normalizeMetrics(row),
-    }));
-  },
-
-  async byGateway(): Promise<DimensionMetrics[]> {
-    const rows = await db.execute(sql`
-      select
-        o.gateway_id as id,
-        coalesce(g.name, '未分配网关') as name,
-        ${periodMetricColumns()}
-      from orders o
-      left join gateways g on g.id = o.gateway_id
-      where o.deleted_at is null and o.gateway_id is not null
-      group by o.gateway_id, g.name
-      order by last30_success_amount desc
-    `);
-    return (rows as unknown as Record<string, unknown>[]).map((row) => ({
-      id: Number(row.id),
-      name: String(row.name),
-      today: normalizeMetrics(row, "today_"),
-      yesterday: normalizeMetrics(row, "yesterday_"),
-      last7: normalizeMetrics(row, "last7_"),
-      last30: normalizeMetrics(row, "last30_"),
-    }));
-  },
-
-  async byMerchant(): Promise<DimensionMetrics[]> {
-    const rows = await db.execute(sql`
-      select
-        o.merchant_id as id,
-        coalesce(m.full_name, '未知商户') as name,
-        ${periodMetricColumns()}
-      from orders o
-      left join merchants m on m.id = o.merchant_id
-      where o.deleted_at is null
-      group by o.merchant_id, m.full_name
-      order by last30_success_amount desc
-    `);
-    return (rows as unknown as Record<string, unknown>[]).map((row) => ({
-      id: Number(row.id),
-      name: String(row.name),
-      today: normalizeMetrics(row, "today_"),
-      yesterday: normalizeMetrics(row, "yesterday_"),
-      last7: normalizeMetrics(row, "last7_"),
-      last30: normalizeMetrics(row, "last30_"),
-    }));
-  },
-
-  /** 按方向拆分（近 30 天） */
-  async byDirection() {
-    const start = tzDayStart(-29);
-    const end = tzDayStart(1);
-    const rows = await db.execute(sql`
-      select
-        direction,
-        count(*)::int as order_count,
-        count(*) filter (where pay_status = 'paid')::int as success_count,
-        coalesce(sum(amount) filter (where pay_status = 'paid'), 0)::bigint as success_amount,
-        coalesce(sum(profit_amount) filter (where pay_status = 'paid'), 0)::bigint as profit_amount
-      from orders
-      where deleted_at is null
-        and created_at >= ${start.toISOString()}::timestamptz
-        and created_at < ${end.toISOString()}::timestamptz
-      group by direction
-    `);
-    return (rows as unknown as Record<string, unknown>[]).map((row) => ({
-      direction: String(row.direction),
-      order_count: Number(row.order_count),
-      success_count: Number(row.success_count),
-      success_amount: Number(row.success_amount),
-      profit_amount: Number(row.profit_amount),
-    }));
-  },
-};
-
-function periodMetricColumns(): SQL {
-  const prefixes: Array<[string, string]> = [
-    ["today", tzDayStartIso(0)],
-    ["yesterday", tzDayStartIso(-1)],
-    ["last7", tzDayStartIso(-6)],
-    ["last30", tzDayStartIso(-29)],
-  ];
-  return sql.join(
-    prefixes.map(([prefix, start]) => sql.raw(periodColumns(prefix, start))),
-    sql.raw(",\n"),
-  );
-}
-
-function periodColumns(prefix: string, startIso: string): string {
-  const cond =
-    prefix === "yesterday"
-      ? `o.created_at >= '${startIso}'::timestamptz and o.created_at < '${tzDayStartIso(0)}'::timestamptz`
-      : `o.created_at >= '${startIso}'::timestamptz`;
-  return `
-    count(*) filter (where ${cond})::int as ${prefix}_order_count,
-    count(*) filter (where ${cond} and pay_status = 'paid')::int as ${prefix}_success_count,
-    coalesce(sum(amount) filter (where ${cond} and pay_status = 'paid'), 0)::bigint as ${prefix}_success_amount,
-    coalesce(sum(fee_amount) filter (where ${cond} and pay_status = 'paid'), 0)::bigint as ${prefix}_success_fee_amount,
-    coalesce(sum(cost_amount) filter (where ${cond} and pay_status = 'paid'), 0)::bigint as ${prefix}_success_cost_amount,
-    coalesce(sum(profit_amount) filter (where ${cond} and pay_status = 'paid'), 0)::bigint as ${prefix}_profit_amount,
-    count(*) filter (where ${cond} and pay_status in ('failed','returned','closed','reversed'))::int as ${prefix}_failed_count
-  `;
-}
-
-async function aggregate(
-  start: Date,
-  end: Date,
-  merchantId?: number,
-): Promise<Metrics> {
-  const merchantCond = merchantId
-    ? sql` and merchant_id = ${merchantId}`
-    : sql``;
-  const rows = await db.execute(sql`
-    select ${sql.raw(METRIC_FIELDS)}
-    from orders
-    where deleted_at is null
-      and created_at >= ${start.toISOString()}::timestamptz
-      and created_at < ${end.toISOString()}::timestamptz
-      ${merchantCond}
-  `);
-  return normalizeMetrics((rows[0] ?? {}) as Record<string, unknown>);
-}
-
-function normalizeMetrics(
-  row: Record<string, unknown>,
-  prefix = "",
-): Metrics {
-  const orderCount = Number(row[`${prefix}order_count`] ?? 0);
-  const successCount = Number(row[`${prefix}success_count`] ?? 0);
+function metrics(row: Record<string, unknown> = {}): Metrics {
+  const orders = Number(row.order_count ?? 0);
+  const success = Number(row.success_count ?? 0);
+  const fees = Number(row.success_fee_amount ?? 0);
+  const cost = Number(row.success_cost_amount ?? 0);
   return {
-    order_count: orderCount,
-    success_count: successCount,
-    failed_count: Number(row[`${prefix}failed_count`] ?? 0),
-    success_amount: Number(row[`${prefix}success_amount`] ?? 0),
-    failed_amount: Number(row[`${prefix}failed_amount`] ?? 0),
-    success_fee_amount: Number(row[`${prefix}success_fee_amount`] ?? 0),
-    success_cost_amount: Number(row[`${prefix}success_cost_amount`] ?? 0),
-    profit_amount: Number(row[`${prefix}profit_amount`] ?? 0),
-    success_rate:
-      orderCount === 0 ? 0 : Math.round((successCount * 10000) / orderCount),
+    order_count: orders,
+    success_count: success,
+    failed_count: Number(row.failed_count ?? 0),
+    success_amount: Number(row.success_amount ?? 0),
+    success_fee_amount: fees,
+    success_cost_amount: cost,
+    profit_amount: fees - cost,
+    success_rate: successRate({ order_count: orders, success_count: success }),
   };
 }
 
-function tzDayStartIso(offsetDays: number): string {
-  return tzDayStart(offsetDays).toISOString();
+function total(rows: Metrics[]) {
+  const sums: Record<string, number> = {};
+  for (const row of rows) {
+    for (const [key, value] of Object.entries(row)) sums[key] = (sums[key] ?? 0) + value;
+  }
+  return metrics(sums);
+}
+
+// 历史只取商户顶层汇总，避免将主通道、子通道和网关明细重复相加。
+const merchantTotal = sql`main_channel_id is null and sub_channel_id is null and gateway_id is null`;
+
+async function history(days: number, gateway: boolean, id?: number, currency?: string) {
+  const table = gateway ? sql`gateway_daily_stats` : sql`merchant_daily_stats`;
+  const key = gateway ? sql`gateway_id` : sql`merchant_id`;
+  const rows = await db.execute(sql`
+    select stat_date, sum(order_count) order_count, sum(success_count) success_count,
+      sum(failed_count) failed_count, sum(success_amount) success_amount,
+      sum(success_fee_amount) success_fee_amount,
+      sum(success_cost_amount) success_cost_amount
+    from ${table}
+    where deleted_at is null and stat_date >= ${formatStatDate(tzDayStart(-days))}
+      and stat_date < ${formatStatDate(new Date())}
+      ${gateway ? sql`` : sql`and ${merchantTotal}`}
+      ${id ? sql`and ${key} = ${id}` : sql``}
+      ${currency ? sql`and currency = ${currency}` : sql``}
+    group by stat_date order by stat_date
+  `);
+  return rows.map((row) => ({ stat_date: Number(row.stat_date), metrics: metrics(row) }));
+}
+
+export const analyticsService = {
+  async board({ board, currency, days, id }: BoardFilter) {
+    const gateway = board === "gateways";
+    const key = gateway ? sql`gateway_id` : board === "merchants" ? sql`merchant_id` : sql`direction`;
+    const name = gateway ? sql`g.name` : board === "merchants" ? sql`m.full_name` :
+      sql`case when d.dimension = 'payin' then '代收' else '代付' end`;
+    const join = gateway ? sql`left join gateways g on g.id = d.dimension` :
+      board === "merchants" ? sql`left join merchants m on m.id = d.dimension` : sql``;
+    const [live, series] = await Promise.all([
+      db.execute(sql`
+        select d.*, ${name} as name from (
+          select ${key} as dimension, ${orderMetrics}
+          from orders where ${orderWindow(tzDayStart(), tzDayStart(1))}
+            and currency = ${currency} and ${key} is not null
+            ${id && board !== "system" ? sql`and ${key} = ${id}` : sql``}
+          group by ${key}
+        ) d ${join} order by success_amount desc, d.dimension
+      `),
+      history(days, gateway, board === "system" ? undefined : id, currency),
+    ]);
+    const rows = live.map((row) => ({ name: String(row.name ?? "已删除"), metrics: metrics(row) }));
+    return { today: total(rows.map((row) => row.metrics)), rows, series };
+  },
+
+  async summary(merchantId?: number) {
+    const [live, series] = await Promise.all([
+      db.execute(sql`select ${orderMetrics} from orders
+        where ${orderWindow(tzDayStart(), tzDayStart(1))}
+        ${merchantId ? sql`and merchant_id = ${merchantId}` : sql``}`),
+      history(29, false, merchantId),
+    ]);
+    const today = metrics(live[0]);
+    const yesterdayDate = formatStatDate(tzDayStart(-1));
+    const yesterday = series.find((p) => p.stat_date === yesterdayDate)?.metrics ?? metrics();
+    if (today.order_count) series.push({ stat_date: formatStatDate(new Date()), metrics: today });
+    const week = formatStatDate(tzDayStart(-6));
+    return {
+      today, yesterday, series,
+      last7: total(series.filter((p) => p.stat_date >= week).map((p) => p.metrics)),
+      last30: total(series.map((p) => p.metrics)),
+    };
+  },
+};
+
+export interface HistoryFilter {
+  gateway: boolean;
+  id?: number;
+  from?: number;
+  to: number;
+  currency?: string;
+  direction?: string;
+  page: number;
+  limit: number;
+}
+
+// 商户日表保留交易方向。网关日表没有方向，按同日同币种的网关明细汇总。
+const dailySettlement = sql`case when ${merchant_daily_stats.direction} = 'payout'
+  then ${merchant_daily_stats.success_amount}::bigint + ${merchant_daily_stats.success_fee_amount}
+  else ${merchant_daily_stats.success_amount}::bigint - ${merchant_daily_stats.success_fee_amount} end`;
+
+const gatewaySettlement = sql`case when ${gateway_daily_stats.success_count} = 0 then 0 else (
+  select case when sum(${merchant_daily_stats.success_count}) = ${gateway_daily_stats.success_count}
+    then sum(${dailySettlement}) end
+  from ${merchant_daily_stats}
+  where ${merchant_daily_stats.gateway_id} = ${gateway_daily_stats.gateway_id}
+    and ${merchant_daily_stats.stat_date} = ${gateway_daily_stats.stat_date}
+    and ${merchant_daily_stats.currency} = ${gateway_daily_stats.currency}
+    and ${merchant_daily_stats.deleted_at} is null
+) end`;
+
+export async function dailyStats(filter: HistoryFilter) {
+  const { gateway, id, from, to, currency, direction, page, limit } = filter;
+  const table = gateway ? gateway_daily_stats : merchant_daily_stats;
+  const key = gateway ? gateway_daily_stats.gateway_id : merchant_daily_stats.merchant_id;
+  const where = and(
+    isNull(table.deleted_at),
+    lte(table.stat_date, to),
+    from ? gte(table.stat_date, from) : undefined,
+    id ? eq(key, id) : undefined,
+    currency ? eq(table.currency, currency) : undefined,
+    !gateway ? merchantTotal : undefined,
+    !gateway && (direction === "payin" || direction === "payout")
+      ? eq(merchant_daily_stats.direction, direction) : undefined,
+  );
+  const source = gateway
+    ? db.select({ stat: gateway_daily_stats, name: gateways.name, settlement: gatewaySettlement.mapWith(Number) }).from(gateway_daily_stats)
+        .leftJoin(gateways, eq(key, gateways.id))
+    : db.select({ stat: merchant_daily_stats, name: merchants.full_name, settlement: dailySettlement.mapWith(Number) }).from(merchant_daily_stats)
+        .leftJoin(merchants, eq(key, merchants.id));
+  const [rows, [result]] = await Promise.all([
+    source.where(where).orderBy(desc(table.stat_date), desc(table.id)).limit(limit).offset((page - 1) * limit),
+    db.select({
+      n: count(),
+      orders: sql`coalesce(sum(${table.order_count}), 0)`.mapWith(Number),
+    }).from(table).where(where),
+  ]);
+  return { rows, total: result?.n ?? 0, orders: result?.orders ?? 0, page, limit };
 }

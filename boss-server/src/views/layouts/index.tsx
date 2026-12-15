@@ -296,6 +296,22 @@ function Shell(props: {
                   >
                     安全设置
                   </a>
+                  <div class="my-1 border-t"></div>
+                  <div class="px-2 py-1 text-xs text-muted-foreground">资料下载</div>
+                  {[
+                    ["merchant-docking.md", "商户对接文档"],
+                    ["merchant-guide.md", "商户操作手册"],
+                    ...(props.profilePath === "/admin/profile" ? [["manager-guide.md", "后台操作手册"]] : []),
+                  ].map(([file, label]) => (
+                    <a
+                      href={`${props.profilePath}/docs/${file}`}
+                      download={file}
+                      class="flex items-center rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted"
+                    >
+                      {label}
+                    </a>
+                  ))}
+                  <div class="my-1 border-t"></div>
                   <form method="post" action={props.logoutPath}>
                     <button
                       type="submit"
@@ -355,6 +371,23 @@ function Shell(props: {
             __html: `document.addEventListener("DOMContentLoaded",function(){
   if(!window.flatpickr)return;
   var zh={weekdays:{shorthand:["日","一","二","三","四","五","六"],longhand:["周日","周一","周二","周三","周四","周五","周六"]},months:{shorthand:["1月","2月","3月","4月","5月","6月","7月","8月","9月","10月","11月","12月"],longhand:["一月","二月","三月","四月","五月","六月","七月","八月","九月","十月","十一月","十二月"]},firstDayOfWeek:1,rangeSeparator:" ~ ",weekAbbreviation:"周",scrollTitle:"滚动切换",toggleTitle:"点击切换",amPM:["上午","下午"],yearAriaLabel:"年",monthAriaLabel:"月",hourAriaLabel:"时",minuteAriaLabel:"分",time_24hr:true};
+  document.querySelectorAll("[data-stat-date]").forEach(function(input){
+    window.flatpickr(input,{
+      locale:zh,
+      dateFormat:"Y-m-d",
+      maxDate:input.dataset.max,
+      disableMobile:true,
+      onReady:function(_,__,picker){
+        picker.calendarContainer.classList.add("stat-calendar");
+      },
+      onChange:function(_,date){
+        var other=input.form.elements.namedItem(input.name==="from"?"to":"from");
+        if(date && other.value && (input.name==="from"?date>other.value:date<other.value)){
+          other._flatpickr.clear();
+        }
+      }
+    });
+  });
   document.querySelectorAll("[data-date-range]").forEach(function(input){
     var wrap=input.parentElement;
     var fromHidden=wrap.querySelector("[data-range-from]");
@@ -385,18 +418,19 @@ function Shell(props: {
 
 export const ADMIN_MENU_ROUTES: NavItem[] = [
   { href: "/admin", label: "主页", icon: "home", exact: true },
-  { href: "/admin/dashboard/system", label: "系统统计", icon: "stats", permission: "dashboard.system.view" },
+  { href: "/admin/dashboard/system", label: "系统看板", icon: "stats", permission: "dashboard.system.view" },
   { href: "/admin/dashboard/merchants", label: "商户看板", icon: "merchants", permission: "dashboard.merchant.view" },
   { href: "/admin/dashboard/gateways", label: "网关看板", icon: "gateways", permission: "dashboard.gateway.view" },
   { href: "/admin/orders?direction=payin", label: "代收订单", icon: "orders", permission: "order.payin.view" },
   { href: "/admin/orders?direction=payout", label: "代付订单", icon: "orders", permission: "order.payout.view" },
   { href: "/admin/settlements", label: "结算管理", icon: "check", permission: "order.settlement.view" },
   { href: "/admin/callbacks", label: "回调管理", icon: "webhook", permission: "order.callback.view" },
-  { href: "/admin/test-orders", label: "测试建单", icon: "receipt", permission: "order.test.create" },
+  { href: "/admin/test-orders", label: "手动建单", icon: "receipt", permission: "order.test.create" },
   { href: "/admin/merchants", label: "商户列表", icon: "merchants", permission: "merchant.manage.view" },
   { href: "/admin/apps", label: "商户应用", icon: "grid", permission: "merchant.app.view" },
   { href: "/admin/bills", label: "商户账单", icon: "receipt", permission: "merchant.bill.view" },
-  { href: "/admin/stats", label: "商户统计", icon: "stats", permission: "merchant.stats.view" },
+  { href: "/admin/stats", exact: true, label: "商户统计", icon: "stats", permission: "merchant.stats.view" },
+  { href: "/admin/stats/gateways", label: "网关统计", icon: "gateways", permission: "dashboard.gateway.view" },
   { href: "/admin/products", label: "主通道管理", icon: "package", permission: "product.manage.view" },
   { href: "/admin/channels", label: "子通道管理", icon: "route", permission: "channel.manage.view" },
   { href: "/admin/gateways", label: "网关管理", icon: "gateways", permission: "gateway.manage.view" },
@@ -460,7 +494,7 @@ const MERCHANT_NAV: NavItem[] = [
   { href: "/merchant/stats", label: "统计", icon: "stats" },
   { href: "/merchant/orders?direction=payin", label: "代收订单", icon: "orders" },
   { href: "/merchant/orders?direction=payout", label: "代付订单", icon: "orders" },
-  { href: "/merchant/test-orders", label: "真实建单", icon: "receipt" },
+  { href: "/merchant/test-orders", label: "手动建单", icon: "receipt" },
   { href: "/merchant/wallet", label: "钱包", icon: "wallet" },
   { href: "/merchant/bills", label: "账单", icon: "receipt" },
   { href: "/merchant/settlements", label: "结算", icon: "check" },

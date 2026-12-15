@@ -2,7 +2,6 @@ import { drainNotifications } from "../modules/order/transition";
 import { client } from "#database";
 import { logger } from "#library/logger";
 import { acquireJobLock } from "#library/job-lock";
-import { reconcile } from "../modules/order/reconcile";
 import { expiryService } from "../modules/order/expiry";
 import { settlementService } from "../modules/settlement";
 import { notifyService } from "../modules/notify";
@@ -10,7 +9,6 @@ import { statsService } from "../modules/statistics";
 import { cleanupService } from "../modules/system/cleanup";
 
 const jobs = {
-  "order-reconcile": () => reconcile(),
   "order-expire": () => expiryService.expireOverdue(),
   "notify-retry": () => notifyService.retryPending(100),
   settlement: async () => {
@@ -29,7 +27,7 @@ export async function run(job: keyof typeof jobs) {
   const log = logger.child({ job });
   let release;
   try {
-    if (job === "order-expire" || job === "order-reconcile") {
+    if (job === "order-expire") {
       release = await acquireJobLock("boss:" + job);
       if (!release) {
         log.info("已有任务在执行");

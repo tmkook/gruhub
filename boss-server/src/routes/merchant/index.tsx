@@ -163,10 +163,8 @@ merchantRouter.get("/products", async (c) => {
 
 merchantRouter.get("/stats", async (c) => {
   const merchantId = c.get("user").merchant_id as number;
-  const [summary, series] = await Promise.all([
-    analyticsService.summary(merchantId),
-    analyticsService.dailySeries(30, merchantId),
-  ]);
+  const summary = await analyticsService.summary(merchantId);
+  const { series } = summary;
   return c.render(<MerchantStatsPage summary={summary} series={series} />, {
     title: "统计",
     user: c.get("user"),

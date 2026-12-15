@@ -5,7 +5,7 @@ export const DIRECTION = {
 } as const;
 export type Direction = (typeof DIRECTION)[keyof typeof DIRECTION];
 
-/** 订单支付状态（详见 docs/system-standard/system-overview.md 订单生命周期） */
+/** 订单支付状态（详见 OVERVIEW.md 订单生命周期） */
 export const PAY_STATUS = {
   PENDING: "pending",
   PROCESSING: "processing",
@@ -30,6 +30,8 @@ export const NOTIFY_STATUS = {
   PENDING: "pending",
   SUCCESS: "success",
   FAILED: "failed",
+  /** 人工冲正补记支付后，待审核发送商户通知 */
+  HOLD: "hold",
 } as const;
 
 /** 网关排序策略 */
@@ -64,6 +66,7 @@ export type WalletEventType =
 
 /** 订单请求日志类型 */
 export const LOG_TYPE = {
+  CORRECTION: "correction",
   CALLBACK: "callback",
   NOTIFY: "notify",
 } as const;

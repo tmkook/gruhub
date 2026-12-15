@@ -80,7 +80,7 @@ const actions = {
     }),
     test: z.object({}),
   },
-  order: { query: z.object({}), "mark-paid": z.object({}), notify: z.object({}) },
+  order: { notify: z.object({}) },
 } satisfies Record<Resource, Record<string, z.ZodType>>;
 
 export async function execute(kind: Resource, action: string, form: Record<string, string>) {
@@ -105,8 +105,6 @@ export async function execute(kind: Resource, action: string, form: Record<strin
     })
     .parse(result.data);
   if (outcome.ok === false || outcome.kicked === false) throw new Error("核销操作未成功");
-  if (action === "query") return outcome.paid ? "已支付" : "尚未确认支付";
-  if (action === "mark-paid" && !outcome.notified) return "已确认支付，请检查回调状态";
   return "操作成功";
 }
 

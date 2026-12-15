@@ -149,3 +149,54 @@ test('重建旧表后保留在途占额、流水外键和级联删除', () => {
   expect(db.funds.hold('active')).toBeNull();
   expect(db.funds.available(1)).toBe(1000);
 });
+
+test('重连保留历史页之外的待查订单，只核对当前设备的缓存键', () => {
+  for (let i = 0; i < 204; i++) {
+    db.upsertClientOrder({
+      ...owner, orderKey: 'p' + i, amount: 1, ptcode: 'wechat',
+      status: i === 0 ? 'pending' : 'expired',
+      expiresAt: i === 0 ? Date.now()+1000 : 1,
+    });
+  }
+  const snapshot = db.welcomeOrders('dev', 'douyin', ['p1', 'missing']);
+  expect(snapshot.orders).toHaveLength(202);
+  expect(snapshot.orders.map(o => o.order_key)).toContain('p0');
+  expect(snapshot.orders.map(o => o.order_key)).toContain('p1');
+  expect(snapshot.removed).toEqual(['missing']);
+  expect(db.welcomeOrders('other', 'douyin', ['p0']).orders).toHaveLength(0);
+});
+
+test('仅明确未执行时排除忙账号重新预占，普通失败保留占用', async () => {
+  const {WsHub} = await import('../src/ws-hub');
+  const hub = new WsHub(db, 'test');
+  db.upsertAccount({...owner, accountKey:'busy', externalId:'b', nickname:'busy',weight:999,acceptStatus:'ready'});
+  const picked: string[] = [];
+  const ws = {
+    data: {...owner, username:'test'},
+    send(raw: string) {
+      const {type,id,data} = JSON.parse(raw);
+      if(type !== 'order.create.req') return;
+      picked.push(data.account_key);
+      const result = data.order_no === 'unknown' ? {ok:false,error_code:'CREATE_FAILED'}
+        : data.account_key === 'busy' || data.order_no === 'decline'
+          ? {ok:false,error_code:'NOT_STARTED'}
+          : {ok:true,trade_no:'trade',order_key:'key',account_key:data.account_key};
+      queueMicrotask(() => hub.onMessage(ws, JSON.stringify({
+        type:'order.create.ack',data:{...result,order_no:data.order_no,req_id:id},
+      })));
+    },
+  } as unknown as Parameters<typeof hub.onOpen>[0];
+  hub.onOpen(ws);
+  hub.onMessage(ws,JSON.stringify({type:'client.heartbeat',data:{device_ready:true}}));
+  const dispatch = (orderNo: string) => hub.dispatchCreateOrder({
+    orderNo, amount:300, productName:'douyin',ptcode:'wechat',extractSchema:false,
+  });
+  expect((await dispatch('retry')).account_key).toBe('acct');
+  expect(picked).toEqual(['busy','acct']);
+  expect(db.funds.available(1)).toBe(700);
+  await expect(dispatch('decline')).rejects.toThrow('可用额度不足');
+  expect(db.funds.available(1)).toBe(700);
+  await expect(dispatch('unknown')).rejects.toThrow('CREATE_FAILED');
+  expect(picked).toHaveLength(5);
+  expect(db.funds.available(1)).toBe(400);
+});

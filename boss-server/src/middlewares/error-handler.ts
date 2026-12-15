@@ -5,7 +5,7 @@ import { AppError } from "#library/errors";
 
 /**
  * 统一错误响应：HTTP 恒为 200，业务结果看 body.code。
- * 见 docs/hono-best-practices/naming-conventions.md「响应状态约定」。
+ * 见 merchant-docking.md「通用约定」。
  */
 export const errorHandler: ErrorHandler = (err, c) => {
   if (err instanceof AppError) {

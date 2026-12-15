@@ -68,13 +68,8 @@ export class ClientServerAdapter implements PaymentAdapter {
     }
   }
 
-  async query(orderNo: string, remote = false): Promise<QueryResult> {
-    const row = await readOrder(orderNo, remote).catch((err) => {
-      if (!remote && err instanceof ClientServerError && err.status === 404 && err.reservationExpired)
-        return null;
-      throw err;
-    });
-    if (!row) return { status: "pending", reservationExpired: true };
+  async query(orderNo: string): Promise<QueryResult> {
+    const row = await readOrder(orderNo);
     this.check(row);
     return {
       status: row.status === "paid" ? "paid" : "pending",

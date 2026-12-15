@@ -17,7 +17,6 @@ import { AppsPage } from "../../views/admin/apps";
 import { BillsPage } from "../../views/shared/bills";
 import { MerchantDetailPage } from "../../views/admin/merchant-detail";
 import { MerchantsPage } from "../../views/admin/merchants";
-import { StatsPage } from "../../views/admin/stats";
 import {
   appCreateSchema,
   appUpdateSchema,
@@ -565,35 +564,6 @@ merchantsRouter.post(
       ),
       303,
     );
-  },
-);
-
-merchantsRouter.get(
-  "/stats",
-  requirePermission("merchant.stats.view"),
-  async (c) => {
-    const query = c.req.query();
-    const date = query.date?.replaceAll("-", "");
-    const [stats, currencies, merchants] = await Promise.all([
-      portalService.dailyStats({
-        date: date && /^\d{8}$/.test(date) ? Number(date) : undefined,
-        merchant_id: parseId(query.merchant_id), direction: query.direction, currency: query.currency,
-      }),
-      settingsService.getSupportedCurrencies(),
-      merchantsService.options(),
-    ]);
-    return c.render(
-      <StatsPage
-        filters={query}
-        statDate={stats.stat_date}
-        rows={stats.rows}
-        currencies={currencies}
-        merchants={merchants}
-      />,
-      {
-      title: "商户统计",
-      user: c.get("user"),
-    });
   },
 );
 

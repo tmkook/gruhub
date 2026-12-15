@@ -246,7 +246,7 @@
     },
 
     async queryOrder({ tradeNo, amount }) {
-      if (!tradeNo || !Number.isSafeInteger(amount) || amount <= 0) return { paid: false };
+      if (!tradeNo || !Number.isSafeInteger(amount) || amount <= 0) return { ok: false, paid: false };
       const json = await read(
         '/webcast/wallet_api/query_order/?aid=1128&order_id=' +
           encodeURIComponent(tradeNo) +
@@ -254,7 +254,10 @@
       );
       // 该接口以 order_id 为查询条件，返回体不含 order_id，按状态与金额判定。
       const data = json?.data;
-      return { paid: Number(data?.status) === 1 && Number(data?.money) === amount };
+      if (Number(data?.money) !== amount || ![0, 1, '0', '1'].includes(data?.status)) {
+        return { ok: false, paid: false };
+      }
+      return { ok: true, paid: Number(data.status) === 1 };
     },
   };
 })();

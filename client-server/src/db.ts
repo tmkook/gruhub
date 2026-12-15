@@ -841,6 +841,18 @@ export class ClientServerDb {
     return existing;
   }
 
+  welcomeOrders(deviceId: string, product: string, cached: string[]) {
+    const orders = this.sqlite.query<OrderRow, [string, string, string, string, string, number]>(
+      `SELECT * FROM orders WHERE device_id=? AND product_name=? AND (
+        id IN (SELECT id FROM orders WHERE device_id=? AND product_name=? ORDER BY id DESC LIMIT 200)
+        OR order_key IN (SELECT value FROM json_each(?))
+        OR status='pending' OR (status='expired' AND expires_at>=?)
+      ) ORDER BY id DESC`,
+    ).all(deviceId, product, deviceId, product, JSON.stringify(cached), Date.now() - 300000).map(readChannel);
+    const found = new Set(orders.map(o => o.order_key));
+    return { orders, removed: cached.filter(key => !found.has(key)) };
+  }
+
   listOrders(filter?: {
     status?: string;
     deviceId?: string;

@@ -6,6 +6,10 @@ import {
   FilterBar,
   FilterInput,
   FilterSelect,
+  FormDialog,
+  OpenDialogButton,
+  SelectField,
+  TextField,
   ListHeader,
   ListPanel,
   NoticeAlert,
@@ -61,6 +65,7 @@ export function CallbacksPage(props: {
   notice?: string;
   canRetry?: boolean;
 }) {
+  const canCreate = !props.merchantView && props.canRetry;
   const prefix = props.merchantView ? "/merchant" : "/admin";
   const path = `${prefix}/callbacks`;
   const tpl = hrefTemplate(path, {
@@ -133,6 +138,7 @@ export function CallbacksPage(props: {
         />
 
         <TableToolbar
+          right={canCreate && <OpenDialogButton dialogId="manual-notify">新建</OpenDialogButton>}
           left={
             <ColumnFilter
               id="callbacks"
@@ -234,6 +240,20 @@ export function CallbacksPage(props: {
           hrefTemplate={tpl}
         />
       </ListPanel>
+      {canCreate && (
+        <FormDialog id="manual-notify" label="人工回调" action="/admin/callbacks/manual"
+          description="向订单通知地址发送签名通知。所选状态须与订单一致，已通知成功的订单会再次发送。"
+          submitLabel="发送回调">
+          <TextField class="col-span-full" label="平台订单号" name="order_no" id="manual-order-no"
+            value={props.filters.order_no} autocomplete="off" maxlength={64} required />
+          <SelectField class="col-span-full" label="回调状态" name="status" id="manual-status" required
+            options={[
+              { value: "", label: "请选择回调状态" },
+              { value: "paid", label: "支付成功（paid）" },
+              { value: "closed", label: "已关闭（closed）" },
+            ]} />
+        </FormDialog>
+      )}
     </>
   );
 }

@@ -48,10 +48,10 @@ const SETTLEMENT_STATUS_LABEL: Record<string, string> = {
   failed: "结算失败",
 };
 
-const NOTIFY_LABEL: Record<string, string> = { none: "无需通知", pending: "待通知", success: "已通知", failed: "通知失败" };
+const NOTIFY_LABEL: Record<string, string> = { none: "无需通知", pending: "待通知", success: "已通知", failed: "通知失败", hold: "待人工回调" };
 
 export function notificationLabel(order: Order) {
-  if (!(["paid", "closed"].includes(order.pay_status) || (order.pay_status === "reversed" && order.paid_at))) return "无需通知";
+  if (!["paid", "closed"].includes(order.pay_status)) return "无需通知";
   return NOTIFY_LABEL[order.notify_status] ?? order.notify_status;
 }
 

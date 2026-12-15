@@ -10,7 +10,7 @@
     "#env": "./src/env.ts"
   },
   "scripts": {
-    "dev": "bun run css:build && bun --watch src/index.ts",
+    "dev": "bun run css:build && bun --watch src/index.ts --dev-jobs",
     "start": "bun src/index.ts",
     "css:build": "for s in vega nova maia lyra mira luma sera rhea; do bunx @tailwindcss/cli -i ./src/styles/themes/$s.css -o ./public/static/themes/$s.css --minify || exit 1; done",
     "css:watch": "bunx @tailwindcss/cli -i ./src/styles/themes/vega.css -o ./public/static/themes/vega.css --watch",
@@ -18,6 +18,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "seed:system": "bun src/database/seed.ts system",
+    "seed:menus": "bun src/database/seed.ts menus",
     "seed:demo": "bun src/database/seed.ts demo",
     "test": "bun test",
     "test:integration": "bun --no-env-file test/integration.ts",

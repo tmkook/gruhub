@@ -218,3 +218,23 @@ main .table tbody td small {
 .dark .flatpickr-day.inRange {
   background: color-mix(in oklab, var(--primary) 28%, transparent);
 }
+
+/* 历史统计的单月弹窗保留完整日期格，独立于双月范围选择器。 */
+.flatpickr-calendar.stat-calendar {
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.stat-calendar .flatpickr-day {
+  height: 39px;
+  line-height: 37px;
+}
+
+.stat-calendar .flatpickr-weekday {
+  font-size: 14px;
+}
+
+.stat-calendar .flatpickr-day.flatpickr-disabled {
+  color: var(--muted-foreground);
+  opacity: 0.45;
+}

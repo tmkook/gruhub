@@ -74,9 +74,18 @@ const ADMIN_MENU_SEEDS: Array<
     icon: "stats",
     sort_order: 2,
     children: [
-      { label: "系统统计", icon: "stats", href: "/admin/dashboard/system", sort_order: 1 },
+      { label: "系统看板", icon: "stats", href: "/admin/dashboard/system", sort_order: 1 },
       { label: "商户看板", icon: "merchants", href: "/admin/dashboard/merchants", sort_order: 2 },
       { label: "网关看板", icon: "gateways", href: "/admin/dashboard/gateways", sort_order: 3 },
+    ],
+  },
+  {
+    label: "历史统计",
+    icon: "stats",
+    sort_order: 3,
+    children: [
+      { label: "商户统计", icon: "stats", href: "/admin/stats", sort_order: 1 },
+      { label: "网关统计", icon: "gateways", href: "/admin/stats/gateways", sort_order: 2 },
     ],
   },
   {
@@ -88,7 +97,7 @@ const ADMIN_MENU_SEEDS: Array<
       { label: "代付订单", icon: "orders", href: "/admin/orders?direction=payout", sort_order: 2 },
       { label: "结算管理", icon: "check", href: "/admin/settlements", sort_order: 3 },
       { label: "回调管理", icon: "webhook", href: "/admin/callbacks", sort_order: 4 },
-      { label: "测试建单", icon: "receipt", href: "/admin/test-orders", sort_order: 5 },
+      { label: "手动建单", icon: "receipt", href: "/admin/test-orders", sort_order: 5 },
     ],
   },
   {
@@ -99,7 +108,6 @@ const ADMIN_MENU_SEEDS: Array<
       { label: "商户列表", icon: "merchants", href: "/admin/merchants", sort_order: 1 },
       { label: "商户应用", icon: "grid", href: "/admin/apps", sort_order: 2 },
       { label: "商户账单", icon: "receipt", href: "/admin/bills", sort_order: 3 },
-      { label: "商户统计", icon: "stats", href: "/admin/stats", sort_order: 4 },
     ],
   },
   {
@@ -143,13 +151,13 @@ const DEFAULT_SETTINGS = [
     key: "order_expiry_minutes",
     name: "订单超时时间",
     value: "5",
-    remark: "单位：分钟，到期转 expired 停止自动查单",
+    remark: "单位：分钟，到期转 expired，漏单人工核实后冲正",
   },
   {
     key: "order_close_minutes",
     name: "订单关闭时间",
     value: "1440",
-    remark: "单位：分钟（自建单起算），到期核实未付后彻底关闭",
+    remark: "单位：分钟（自建单起算），到期关闭已过期或退单的订单",
   },
   {
     key: "notify_retry_max",
@@ -180,6 +188,9 @@ const DEFAULT_SETTINGS = [
 async function main() {
   const profile = process.argv[2];
   switch (profile) {
+    case "menus":
+      await ensureAdminMenus();
+      break;
     case "system":
       await seedSystem();
       break;
@@ -189,7 +200,7 @@ async function main() {
       await seedDemo();
       break;
     default:
-      throw new Error("种子数据类型应为 system 或 demo");
+      throw new Error("种子数据类型应为 system、menus 或 demo");
   }
   console.log(`seed ${profile} 完成`);
 }
@@ -475,10 +486,16 @@ async function ensureRbac() {
   }
 }
 
-/** 只补缺项，不覆盖已有菜单配置。 */
+/** 补齐缺项，旧版默认的商户统计移入历史统计，保留自定义菜单。 */
 async function ensureAdminMenus() {
   await db.transaction(async (tx) => {
     const existing = await tx.select().from(admin_menu_items);
+    await tx.update(admin_menu_items).set({ label: "系统看板" }).where(and(
+      eq(admin_menu_items.href, "/admin/dashboard/system"), eq(admin_menu_items.label, "系统统计"),
+    ));
+    await tx.update(admin_menu_items).set({ label: "手动建单" }).where(and(
+      eq(admin_menu_items.href, "/admin/test-orders"), eq(admin_menu_items.label, "测试建单"),
+    ));
     for (const node of ADMIN_MENU_SEEDS) {
       if ("href" in node) {
         await tx
@@ -490,8 +507,12 @@ async function ensureAdminMenus() {
       const missing = node.children.filter(
         (child) => !existing.some((item) => item.href === child.href),
       );
-      if (!missing.length) continue;
-      const sibling = existing.find((item) => node.children.some((child) => child.href === item.href));
+      const oldStats = node.label === "历史统计"
+        ? existing.find((item) => item.href === "/admin/stats" &&
+            existing.some((parent) => parent.id === item.parent_id && parent.label === "商户管理"))
+        : undefined;
+      if (!missing.length && !oldStats) continue;
+      const sibling = existing.find((item) => item !== oldStats && node.children.some((child) => child.href === item.href));
       let parentId =
         sibling?.parent_id ?? existing.find((item) => !item.href && item.label === node.label)?.id;
       if (!parentId) {
@@ -505,6 +526,11 @@ async function ensureAdminMenus() {
           .returning({ id: admin_menu_items.id });
         parentId = group!.id;
       }
+      if (oldStats) {
+        await tx.update(admin_menu_items).set({ parent_id: parentId, sort_order: 1 })
+          .where(eq(admin_menu_items.id, oldStats.id));
+      }
+      if (!missing.length) continue;
       await tx
         .insert(admin_menu_items)
         .values(missing.map((item) => ({ ...item, parent_id: parentId })))

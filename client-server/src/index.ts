@@ -1,14 +1,15 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createApp } from './app';
 import { decryptUserToken } from './crypto';
 import { ClientServerDb } from './db';
-import { appUpdateInfo } from './config';
+import { maxReleaseBytes, ReleaseStore, type ReleaseOptions } from './releases';
 import { type WsClientData, WsHub } from './ws-hub';
 
 export function startServer(options?: {
   port?: number;
   dbPath?: string;
   apiKey?: string;
+  releases?: ReleaseOptions;
 }) {
   const port = options?.port ?? Number(process.env.PORT ?? 8787);
   const dbPath =
@@ -17,12 +18,20 @@ export function startServer(options?: {
     join(process.cwd(), 'data', 'client-server.db');
   const apiKey = options?.apiKey ?? process.env.API_KEY ?? 'dev-api-key';
   if (!apiKey) throw new Error('请配置 API_KEY');
+  const config = options?.releases ?? {
+    baseUrl: process.env.RELEASE_BASE_URL ?? '',
+    token: process.env.RELEASE_UPLOAD_TOKEN ?? '',
+    dir: process.env.RELEASE_DIR ?? join(dirname(dbPath), 'releases'),
+  };
+  const releases = config.baseUrl ? new ReleaseStore(config) : undefined;
   const db = new ClientServerDb(dbPath);
   db.markAllDevicesOffline();
-  const hub = new WsHub(db, apiKey, appUpdateInfo);
+  const hub = new WsHub(db, apiKey, releases);
   const app = createApp({ db, hub, apiKey });
+  releases?.register(app, (platform) => hub.notifyUpdate(platform));
   const server = Bun.serve<WsClientData>({
     port,
+    maxRequestBodySize: maxReleaseBytes,
     hostname: port === 0 ? "127.0.0.1" : undefined,
     fetch(req, srv) {
       const url = new URL(req.url);

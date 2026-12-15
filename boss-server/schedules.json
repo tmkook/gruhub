@@ -1,5 +1,4 @@
 {
-  "order-reconcile": "* * * * *",
   "order-expire": "* * * * *",
   "notify-retry": "* * * * *",
   "settlement": "0 * * * *",

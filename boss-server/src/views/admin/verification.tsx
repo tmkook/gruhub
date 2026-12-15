@@ -162,10 +162,8 @@ export function VerificationPage({ kind, page, limit, write, balance, query, res
           add("测试恢复", "test", {}, "确认发起测试建单？");
           break;
         case "order":
-          if (row.status !== "paid") {
-            add("立即查单", "query");
-            add("手动补单", "mark-paid", {}, "确认标记为已支付并触发回调？");
-          } else if (row.notify_url) add("重推回调", "notify", {}, "确认重推支付通知？");
+          if (row.status === "paid" && row.notify_url)
+            add("重推回调", "notify", {}, "确认重推支付通知？");
       }
       add("删除", "delete", {}, "确认永久删除记录及所有关联下级数据？");
     }
