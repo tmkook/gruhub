@@ -35,6 +35,7 @@ Future<void> check(
           textDirection: TextDirection.ltr,
           child: InAppWebView(
             webViewEnvironment: session.environment,
+            onPermissionRequest: WebSession.onPermissionRequest,
             initialSettings: session.settings('', interactive: true),
             initialData: data,
             onLoadStop: loaded,
@@ -44,6 +45,7 @@ Future<void> check(
     } else {
       view = HeadlessInAppWebView(
         webViewEnvironment: session.environment,
+        onPermissionRequest: WebSession.onPermissionRequest,
         initialSettings: session.settings(''),
         initialData: data,
         onLoadStop: loaded,

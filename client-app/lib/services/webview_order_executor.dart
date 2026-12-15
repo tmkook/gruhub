@@ -167,6 +167,7 @@ class WebViewOrderExecutor {
     try {
       headless = HeadlessInAppWebView(
         webViewEnvironment: session.environment,
+        onPermissionRequest: WebSession.onPermissionRequest,
         initialUrlRequest: URLRequest(url: WebUri(targetUrl)),
         initialUserScripts: _screenScripts(account),
         initialSettings: session.settings(account.userAgent, intercept: true),
@@ -323,6 +324,7 @@ class WebViewOrderExecutor {
     try {
       headless = HeadlessInAppWebView(
         webViewEnvironment: session.environment,
+        onPermissionRequest: WebSession.onPermissionRequest,
         initialUrlRequest: URLRequest(url: WebUri(cashdeskUrl)),
         initialSettings: session.settings(userAgent, intercept: true),
         shouldOverrideUrlLoading: (c, action) async {
@@ -403,6 +405,7 @@ class WebViewOrderExecutor {
     try {
       headless = HeadlessInAppWebView(
         webViewEnvironment: session.environment,
+        onPermissionRequest: WebSession.onPermissionRequest,
         initialUrlRequest: URLRequest(
           url: WebUri(trimmed),
           headers: {'Referer': referer},
@@ -461,6 +464,7 @@ class WebViewOrderExecutor {
     try {
       headless = HeadlessInAppWebView(
         webViewEnvironment: session.environment,
+        onPermissionRequest: WebSession.onPermissionRequest,
         initialUrlRequest: URLRequest(url: WebUri(targetUrl)),
         initialSettings: session.settings(acc.userAgent),
         onWebViewCreated: (c) => web = c,

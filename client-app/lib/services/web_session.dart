@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
@@ -37,6 +39,17 @@ class WebSession {
   static const _channel = MethodChannel('com.grupay.client/web_sessions');
   final String id;
   final WebViewEnvironment? environment;
+
+  // flutter_inappwebview_windows 0.6.0 会把空响应当作 Map 解析，导致进程退出。
+  static Future<PermissionResponse> Function(
+    InAppWebViewController,
+    PermissionRequest,
+  )?
+  get onPermissionRequest {
+    if (defaultTargetPlatform != TargetPlatform.windows) return null;
+    return (_, _) async =>
+        PermissionResponse(action: PermissionResponseAction.DENY);
+  }
 
   static const worker = MethodChannel('com.grupay.client/web_worker');
   static final _tails = <String, Future<void>>{};

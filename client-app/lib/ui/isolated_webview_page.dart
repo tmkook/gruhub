@@ -780,6 +780,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                   ? InAppWebView(
                       key: ValueKey(_sessionId),
                       webViewEnvironment: _session!.environment,
+                      onPermissionRequest: WebSession.onPermissionRequest,
                       initialUrlRequest: URLRequest(url: WebUri(_initialUrl)),
                       initialUserScripts: _buildUserScripts(),
                       initialSettings: _session!.settings(
