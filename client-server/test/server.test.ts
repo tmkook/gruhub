@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { decryptUserToken, encryptUserToken, hashPassword, sha256Hex, signOrder } from '../src/crypto';
+import { resolveProduct } from '../src/config';
 import type { ClientServerDb } from '../src/db';
 import { startServer } from '../src/index';
 
@@ -35,6 +36,7 @@ describe('client-server end-to-end', () => {
       ['qrcode', 400],
       ['', 400],
       [null, 400],
+      ['bank', 502],
       ['wechat', 502],
       ['cashier', 502],
       ['alipay', 502],
@@ -118,7 +120,7 @@ describe('client-server end-to-end', () => {
     const source = await Bun.file(new URL('../scripts/douyin.js', import.meta.url)).text();
     expect(loginData.data.scripts).toBe(source);
     expect(loginData.data.script_sha256).toBe(sha256Hex(source));
-    expect(loginData.data.login_url).toBe('https://www.douyin.com/');
+    expect(loginData.data.login_url).toBe(resolveProduct('douyin')!.login_url);
     expect(loginData.data.pay_url).toBe('https://www.douyin.com/pay');
     const token = loginData.data.token;
 
@@ -274,6 +276,13 @@ describe('client-server end-to-end', () => {
         data: Record<string, unknown>;
       };
       if (msg.type === 'order.create.req') {
+        if (msg.data.ptcode === 'bank') {
+          ws.send(JSON.stringify({
+            type: 'order.create.ack',
+            data: { req_id: msg.data.req_id, order_no: msg.data.order_no, ok: false, error_code: 'UNSUPPORTED_PTCODE' },
+          }));
+          return;
+        }
         // Simulate client claiming the pool order (sending both order.upsert and order.create.ack)
         ws.send(
           JSON.stringify({
@@ -316,6 +325,14 @@ describe('client-server end-to-end', () => {
       }
     });
 
+    const rejected = await fetch(`${baseUrl}/api/order`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ order_no: 'UNSUPPORTED_001', amount: 500, ptcode: 'bank' }),
+    });
+    expect(rejected.status).toBe(400);
+    expect(dbRef!.funds.available(uid)).toBe(1000);
+    expect((await rejected.json()).message).toContain('暂不支持');
     const createResp = await fetch(`${baseUrl}/api/order`, {
       method: 'POST',
       headers: {
@@ -419,6 +436,9 @@ describe('client-server end-to-end', () => {
   test('debug page does not disclose credentials; paused devices cannot receive orders', async () => {
     const debug = await (await fetch(`${baseUrl}/debug`)).text();
     expect(debug).not.toContain(apiKey);
+    expect(debug).toContain('<option value="wechat" selected>');
+    expect(debug).toContain('<option value="bank">');
+    expect(debug).toContain('<option value="ecny">');
     const headers = { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' };
     const login = await fetch(`${baseUrl}/api/client/login`, {
       method: 'POST',

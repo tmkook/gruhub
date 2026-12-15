@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { hashPassword } from './crypto';
 
-export const paymentChannels = ['cashier', 'wechat', 'alipay'] as const;
+export const paymentChannels = ['bank', 'wechat', 'alipay', 'cashier', 'card', 'unionpay', 'transfer', 'crypto', 'other', 'wallet', 'ecny'] as const;
 export type PtCode = (typeof paymentChannels)[number];
 export function isPtCode(value: unknown): value is PtCode {
   return paymentChannels.some((code) => code === value);

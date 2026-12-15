@@ -42,6 +42,7 @@ interface PendingReq {
   timer: ReturnType<typeof setTimeout>;
 }
 
+export class UnsupportedPtcodeError extends Error {}
 export class NoAvailableDeviceError extends Error {}
 
 export class WsHub {
@@ -597,6 +598,11 @@ export class WsHub {
         timeoutMs,
       );
 
+      if (ack.ok === false && ack.error_code === 'UNSUPPORTED_PTCODE' && ack.order_no === input.orderNo &&
+          this.db.funds.releaseUnstarted(input.orderNo, accountKey)) {
+        this.syncBalance(ws.data.userId);
+        throw new UnsupportedPtcodeError('当前产品暂不支持该支付方式');
+      }
       if (ack.ok === false && ack.error_code === 'NOT_STARTED' && ack.order_no === input.orderNo &&
           this.db.funds.releaseUnstarted(input.orderNo, accountKey)) {
         this.syncBalance(ws.data.userId);

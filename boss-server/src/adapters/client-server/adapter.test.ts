@@ -55,7 +55,7 @@ test("手填适配器与 JSON 对象，拒绝旧键、错误类型及非法超�
   }
 });
 
-test("网关支持十一种支付方式并按中文名称长度排序，核销适配器仅接受已实现的渠道", () => {
+test("网关支持十一种支付方式并按中文名称长度排序，核销适配器透传网关渠道", () => {
   const form = { name: "local", currency: "CNY", direction: "payin", fee_rate: "0", fee_fixed: "0",
     adapter_uri: "client-server", adapter_config: "{}" };
   expect(gatewayPayTypes).toHaveLength(11);
@@ -63,11 +63,9 @@ test("网关支持十一种支付方式并按中文名称长度排序，核销�
   expect(lengths).toEqual([...lengths].sort((a, b) => a - b));
   for (const pay_type of gatewayPayTypes) {
     expect(gatewayCreateSchema.safeParse({ ...form, pay_type }).success).toBeTrue();
+    expect(() => getAdapter("client-server", pay_type)).not.toThrow();
   }
   expect(gatewayCreateSchema.safeParse({ ...form, pay_type: "wx" }).success).toBeFalse();
-  for (const type of ["bank", "card", "unionpay", "transfer", "crypto", "other", "wallet", "ecny"]) {
-    expect(() => getAdapter("client-server", type)).toThrow(`不支持 ${type}`);
-  }
   for (const icon_url of ["javascript:alert(1)", "//example.com/icon"]) {
     expect(gatewayCreateSchema.safeParse({ ...form, pay_type: "wechat", icon_url }).success).toBeFalse();
   }

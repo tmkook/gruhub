@@ -28,7 +28,7 @@ export class ClientServerAdapter implements PaymentAdapter {
   constructor(payType: string, input: Record<string, unknown>) {
     const channel = ptcode.safeParse(payType);
     if (!channel.success)
-      throw new Error(`核销适配器 client-server 不支持 ${payType}，请选择微信、支付宝或收银台`);
+      throw new Error(`无效的支付方式 ${payType}`);
     const parsed = adapterConfig.safeParse(input);
     if (!parsed.success)
       throw new Error("核销配置无效，仅支持 product（产品名）、scheme（布尔值）、timeout（1000–60000 毫秒）");

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../models/client_models.dart';
 import '../services/local_client_controller.dart';
+import 'order_dialog.dart';
 import 'theme.dart';
 
 enum _OrderFilter { all, pool, paid, expired }
@@ -29,106 +30,18 @@ class _OrdersPageState extends State<OrdersPage> {
   }
 
   Future<void> _showBatchCreateDialog() async {
-    var amountDraft = '10000';
-    var qtyDraft = '3';
-    var channel = PayChannel.wechat;
-    var extractSchema = false;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('批量建单'),
-          content: SizedBox(
-            width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  '批量创建预订单并放入本地码池，收到建单请求时优先匹配。',
-                  style: TextStyle(fontSize: 12.5, color: GruPayColors.muted),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        initialValue: amountDraft,
-                        keyboardType: TextInputType.number,
-                        onChanged: (v) => amountDraft = v,
-                        decoration: const InputDecoration(labelText: '每笔金额（分）'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextFormField(
-                        initialValue: qtyDraft,
-                        keyboardType: TextInputType.number,
-                        onChanged: (v) => qtyDraft = v,
-                        decoration: const InputDecoration(
-                          labelText: '数量（1~50）',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                SegmentedButton<PayChannel>(
-                  segments: PayChannel.values
-                      .map((c) => ButtonSegment(value: c, label: Text(c.label)))
-                      .toList(),
-                  selected: {channel},
-                  onSelectionChanged: (s) => setDialogState(() {
-                    channel = s.first;
-                    if (!channel.usesConfirm) {
-                      extractSchema = false;
-                    }
-                  }),
-                ),
-                const SizedBox(height: 6),
-                CheckboxListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text(
-                    '提取 Schema（weixin:// / alipay://）',
-                    style: TextStyle(fontSize: 13),
-                  ),
-                  value: channel.usesConfirm && extractSchema,
-                  onChanged: channel.usesConfirm
-                      ? (v) => setDialogState(() => extractSchema = v == true)
-                      : null,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            OutlinedButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('开始建单'),
-            ),
-          ],
-        ),
-      ),
-    );
-    final amount = int.tryParse(amountDraft.trim()) ?? 0;
-    final qty = int.tryParse(qtyDraft.trim()) ?? 0;
-    if (ok == true && amount > 0 && qty > 0 && !_batchCreating) {
-      setState(() => _batchCreating = true);
-      try {
-        await widget.controller.batchCreatePoolOrders(
-          amount: amount,
-          channel: channel,
-          quantity: qty,
-          extractSchema: channel.usesConfirm && extractSchema,
-        );
-      } finally {
-        if (mounted) setState(() => _batchCreating = false);
-      }
+    final options = await showOrderDialog(context);
+    if (!mounted || options == null || _batchCreating) return;
+    setState(() => _batchCreating = true);
+    try {
+      await widget.controller.batchCreatePoolOrders(
+        amount: options.amount,
+        channel: options.channel,
+        quantity: options.quantity,
+        extractSchema: options.extractSchema,
+      );
+    } finally {
+      if (mounted) setState(() => _batchCreating = false);
     }
   }
 

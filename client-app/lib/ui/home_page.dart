@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../models/client_models.dart';
 import '../services/local_client_controller.dart';
+import 'order_dialog.dart';
 import 'theme.dart';
 
 class HomePage extends StatelessWidget {
@@ -416,7 +417,19 @@ class HomePage extends StatelessWidget {
                     : AcceptStatus.receiving,
               ),
               isTesting: controller.isAccountTesting(account.id),
-              onTestRecover: () => controller.testRecoverAccount(account.id),
+              onTestRecover: () async {
+                final options = await showOrderDialog(
+                  context,
+                  accountName: account.nickname,
+                );
+                if (!context.mounted || options == null) return;
+                await controller.testRecoverAccount(
+                  account.id,
+                  amount: options.amount,
+                  channel: options.channel,
+                  extractSchema: options.extractSchema,
+                );
+              },
               onDelete: () async {
                 final confirmed = await showDialog<bool>(
                   context: context,

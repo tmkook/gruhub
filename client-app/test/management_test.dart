@@ -83,6 +83,23 @@ void main() {
       isTrue,
     );
     await waitFor(() => ctrl.logs.any((log) => log.action == 'ws.hydrate'));
+    await api('device/${ctrl.deviceId}/send', 'POST', {
+      'type': 'order.create.req',
+      'data': {
+        'req_id': 'invalid-amount',
+        'order_no': 'bad',
+        'amount': '100',
+        'ptcode': 'wechat',
+      },
+    });
+    await waitFor(
+      () => ctrl.logs.any(
+        (log) =>
+            log.action == 'ws.out.order.create.ack' &&
+            log.payload.contains('派单参数无效'),
+      ),
+    );
+    expect(ctrl.orders, isEmpty);
     final previous = prefs.loadSession()!['token'];
     await ctrl.changePassword('test-pass', 'changed');
     expect(prefs.loadSession()!['token'], isNot(previous));

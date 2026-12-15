@@ -175,9 +175,17 @@ enum AccountAbnormalType {
 }
 
 enum PayChannel {
-  cashier('收银台'),
+  bank('网银'),
   wechat('微信'),
-  alipay('支付宝');
+  alipay('支付宝'),
+  cashier('收银台'),
+  card('银行卡'),
+  unionpay('云闪付'),
+  transfer('转账汇款'),
+  crypto('数字货币'),
+  other('其他方式'),
+  wallet('电子钱包'),
+  ecny('数字人民币');
 
   const PayChannel(this.label);
   final String label;

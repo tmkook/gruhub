@@ -1,4 +1,4 @@
-import { fmtAmount } from "../shared/orders";
+import { fmtAmount, fmtPercentBp } from "../shared/orders";
 import {
   ColumnFilter,
   SimpleFilterBar,
@@ -66,7 +66,7 @@ export function MerchantProductsPage(props: { filters?: { q?: string; enabled?: 
                 <th data-column="code">主通道编码</th>
                 <th>主通道名称</th>
                 <th>方向</th>
-                <th data-column="fee" class="text-right">费率（bp）</th>
+                <th data-column="fee" class="text-right">费率</th>
                 <th class="text-right">固定费</th>
                 <th data-column="status">状态</th>
               </tr>
@@ -83,7 +83,7 @@ export function MerchantProductsPage(props: { filters?: { q?: string; enabled?: 
                     <td class="font-medium">{product.name ?? "-"}</td>
                     <td>{product.direction === "payin" ? "代收" : "代付"}</td>
                     <td data-column="fee" class="text-right tabular-nums">
-                      {product.fee_rate}
+                      {fmtPercentBp(product.fee_rate)}
                     </td>
                     <td class="text-right tabular-nums">
                       {fmtAmount(product.fee_fixed)}

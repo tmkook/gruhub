@@ -32,6 +32,21 @@ function fixture(result = {}, responses = []) {
   return { adapter: window.__GRUPAY_ADAPTER__, store, calls };
 }
 
+test('抖音错误在脚本内分类，异常与响应使用相同规则', async () => {
+  const input = { price: 100, ptcode: 'wechat' };
+  for (const [code, abnormalType] of [
+    [20003, 'authExpired'], ['4005436', 'authExpired'], [-666666, 'needsVerify'],
+    [4005177, 'needsVerify'], [4005178, 'needsVerify'], [4005136, 'frequent'], [999, 'risk'],
+  ]) {
+    const { adapter, store } = fixture({ status_code: code });
+    expect(await adapter.createOrder(input)).toMatchObject({ ok: false, code, abnormalType });
+    store.createOrder = async () => { throw { data: { status_code: code } }; };
+    expect(await adapter.createOrder(input)).toMatchObject({ ok: false, code, abnormalType });
+  }
+  const { adapter } = fixture({ status_code: 999, data: { prompts: '操作频繁' } });
+  expect((await adapter.createOrder(input)).abnormalType).toBe('frequent');
+});
+
 test('收银台不确认，嵌套参数按指定渠道取链接', async () => {
   const links = {
     mweb_url: 'https://example.test/wechat',
@@ -53,7 +68,7 @@ test('收银台不确认，嵌套参数按指定渠道取链接', async () => {
   }
   expect(store.selectedCombo.price).toBe(100);
   for (const ptcode of ['bank', 'card', 'unionpay', 'transfer', 'crypto', 'other', 'wallet', 'ecny', 'wx', 'qrcode', 'unknown', 'constructor']) {
-    expect((await adapter.createOrder({ price: 100, ptcode })).ok).toBeFalse();
+    expect(await adapter.createOrder({ price: 100, ptcode })).toMatchObject({ ok: false, code: 'UNSUPPORTED_PTCODE', reason: '抖音暂不支持该支付方式' });
   }
   expect((await adapter.createOrder({ price: 1.5, ptcode: 'wechat' })).ok).toBeFalse();
   expect(calls).toHaveLength(3);

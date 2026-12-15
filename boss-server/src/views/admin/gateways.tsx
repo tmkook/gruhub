@@ -15,6 +15,7 @@ import {
   NoticeAlert,
   OpenDialogButton,
   Pager,
+  RateField,
   RowActions,
   RowCheckbox,
   SelectAllCheckbox,
@@ -344,12 +345,10 @@ function GatewayFormFields(props: {
           label: `${payTypeLabel(value)}（${value}）`,
         }))}
       />
-      <TextField
-        label="成本费率（bp）"
-        name="fee_rate"
-        type="number"
+      <RateField
+        id={`gateway-${row?.id ?? "new"}-fee-rate`}
+        label="成本费率"
         value={row?.fee_rate ?? ""}
-        required
       />
       <TextField label="固定成本（分）" name="fee_fixed" type="number" value={row?.fee_fixed ?? 0} />
       <TextField

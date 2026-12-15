@@ -8,9 +8,18 @@
     alipay: { code: 'alipay', scene: 'ALI_H5', fields: ['alipay_url'], scheme: 'alipays:' },
     cashier: { fields: ['cashdesk_url'] },
   };
+  const supportsPtcode = (ptcode) => typeof ptcode === 'string' && Object.hasOwn(channels, ptcode);
   const storeOf = () => window.__RECHARGE_PC_GLOBAL_STORE__ ?? window.__RECHARGE_WEB_GLOBAL_STORE__;
   const text = (value) => String(value ?? '').trim();
   const fail = (reason) => ({ ok: false, reason });
+  function orderFailure(code, reason) {
+    const status = Number(code);
+    let abnormalType = 'risk';
+    if (status === 20003 || status === 4005436) abnormalType = 'authExpired';
+    else if ([-666666, 4005177, 4005178].includes(status)) abnormalType = 'needsVerify';
+    else if (status === 4005136 || text(reason).includes('频繁')) abnormalType = 'frequent';
+    return { ok: false, code, reason, abnormalType };
+  }
   const cashdeskOrigin = 'https://tp-pay.snssdk.com';
   const isCashdesk = (url) => url.origin === cashdeskOrigin && url.pathname.startsWith('/cashdesk');
   function decode(value) {
@@ -177,7 +186,9 @@
 
     async createOrder({ price, ptcode }) {
       if (!Number.isSafeInteger(price) || price <= 0) return fail('金额必须是正整数分');
-      if (typeof ptcode !== 'string' || !Object.prototype.hasOwnProperty.call(channels, ptcode)) return fail('支付渠道无效');
+      if (!supportsPtcode(ptcode)) {
+        return { ...fail('抖音暂不支持该支付方式'), code: 'UNSUPPORTED_PTCODE' };
+      }
       const channel = channels[ptcode];
       const store = storeOf();
       const info = store?.rechargeExternalData?.DiamondInfo;
@@ -200,19 +211,14 @@
           skipConfirm: channel === channels.cashier,
         });
       } catch (err) {
-        return {
-          ok: false,
-          code: err?.status_code ?? err?.data?.status_code ?? null,
-          reason: err?.data?.prompts || err?.message || '原生建单异常',
-        };
+        return orderFailure(
+          err?.status_code ?? err?.data?.status_code ?? null,
+          err?.data?.prompts || err?.message || '原生建单异常',
+        );
       }
       const code = result?.status_code ?? result?.data?.status_code ?? 0;
       if (code !== 0) {
-        return {
-          ok: false,
-          code,
-          reason: result?.data?.prompts || result?.data?.message || '建单失败 (code=' + code + ')',
-        };
+        return orderFailure(code, result?.data?.prompts || result?.data?.message || '建单失败 (code=' + code + ')');
       }
 
       const orderId = text(result?.order_id) || text(result?.data?.order_id);
@@ -221,7 +227,7 @@
     },
 
     async confirmOrder({ cashdeskUrl, ptcode }) {
-      if (ptcode !== 'wechat' && ptcode !== 'alipay') return fail('此渠道不能确认支付');
+      if (!supportsPtcode(ptcode) || !channels[ptcode].code) return fail('此渠道不能确认支付');
       try {
         const url = new URL(cashdeskUrl);
         if (!isCashdesk(url) || window.location.origin !== cashdeskOrigin) return fail('收银台地址无效');

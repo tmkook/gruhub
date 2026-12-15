@@ -17,37 +17,30 @@ class WebViewOrderExecutor {
     controller.onDeleteWebSession = WebSession.delete;
     controller.onCreateOrderInWebView = createOrder;
     controller.onQueryOrder = queryOrder;
-    controller.onAutoRecoverAccount = autoRecoverAccount;
   }
 
-  static UnmodifiableListView<UserScript> _screenScripts(LocalAccount acc) {
+  static UnmodifiableListView<UserScript> _createScripts(
+    LocalAccount acc,
+    String scriptSource,
+  ) {
     final script = screenSpoofScript(
       acc.screenWidth,
       acc.screenHeight,
       acc.dpr,
     );
-    if (script.isEmpty) {
-      return UnmodifiableListView<UserScript>(const []);
-    }
     return UnmodifiableListView<UserScript>([
+      if (script.isNotEmpty)
+        UserScript(
+          source: script,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      // 与前台一致，充值页跳转后在新文档中重新安装适配器。
       UserScript(
-        source: script,
-        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        source: scriptSource,
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+        forMainFrameOnly: true,
       ),
     ]);
-  }
-
-  static AccountAbnormalType _classifyFailure(int? code, String reason) {
-    if (code == 20003 || code == 4005436) {
-      return AccountAbnormalType.authExpired;
-    }
-    if (code == -666666 || code == 4005177 || code == 4005178) {
-      return AccountAbnormalType.needsVerify;
-    }
-    if (code == 4005136 || reason.contains('频繁')) {
-      return AccountAbnormalType.frequent;
-    }
-    return AccountAbnormalType.risk;
   }
 
   Future<WebViewCreateResult> createOrder({
@@ -169,7 +162,7 @@ class WebViewOrderExecutor {
         webViewEnvironment: session.environment,
         onPermissionRequest: WebSession.onPermissionRequest,
         initialUrlRequest: URLRequest(url: WebUri(targetUrl)),
-        initialUserScripts: _screenScripts(account),
+        initialUserScripts: _createScripts(account, scriptSource),
         initialSettings: session.settings(account.userAgent, intercept: true),
         onWebViewCreated: (c) => web = c,
         shouldOverrideUrlLoading: (c, action) async {
@@ -205,7 +198,11 @@ class WebViewOrderExecutor {
         );
       }
 
-      await web!.evaluateJavascript(source: scriptSource);
+      if (await web!.evaluateJavascript(
+            source: 'Boolean(window.__GRUPAY_ADAPTER__)',
+          ) != true) {
+        await web!.evaluateJavascript(source: scriptSource);
+      }
 
       // 等待页面充值 Store 就绪（最多 8 秒）
       var ready = false;
@@ -246,7 +243,7 @@ class WebViewOrderExecutor {
         localError: true,
       );
     } finally {
-      await headless?.dispose();
+      await WebSession.disposeResource(headless?.dispose);
     }
   }
 
@@ -275,10 +272,14 @@ class WebViewOrderExecutor {
     var schemaUrl = v['schemaUrl']?.toString() ?? '';
     if (v['ok'] != true || tradeNo.isEmpty || payUrl.isEmpty) {
       final reason = v['reason']?.toString() ?? '建单结果缺少订单号或支付链接';
+      if (v['code'] == 'UNSUPPORTED_PTCODE' && tradeNo.isEmpty) {
+        return WebViewCreateResult(ok: false, reason: reason, unsupportedPtcode: true);
+      }
       return WebViewCreateResult(
         ok: false,
         reason: reason,
-        abnormalType: _classifyFailure(int.tryParse('${v['code']}'), reason),
+        abnormalType: AccountAbnormalType.values.asNameMap()[v['abnormalType']] ??
+            AccountAbnormalType.risk,
       );
     }
     if (ptcode.usesConfirm && v['needsConfirm'] == true) {
@@ -377,7 +378,7 @@ class WebViewOrderExecutor {
         localError: true,
       );
     } finally {
-      await headless?.dispose();
+      await WebSession.disposeResource(headless?.dispose);
     }
   }
 
@@ -415,7 +416,8 @@ class WebViewOrderExecutor {
           final raw = action.request.url?.toString() ?? '';
           final scheme = action.request.url?.scheme.toLowerCase() ?? '';
           if (scheme == 'weixin' || scheme == 'alipay' || scheme == 'alipays') {
-            finish(raw);
+            // 先让导航拦截结果返回原生端，再结束任务并释放视图。
+            Timer.run(() => finish(raw));
             return NavigationActionPolicy.CANCEL;
           }
           return NavigationActionPolicy.ALLOW;
@@ -445,7 +447,7 @@ class WebViewOrderExecutor {
     } catch (_) {
       return '';
     } finally {
-      await headless?.dispose();
+      await WebSession.disposeResource(headless?.dispose);
     }
   }
 
@@ -494,25 +496,7 @@ class WebViewOrderExecutor {
       }
       return v['paid'] as bool;
     } finally {
-      await headless?.dispose();
+      await WebSession.disposeResource(headless?.dispose);
     }
-  }
-
-  /// 异常到期自动建单测试恢复（成功后入码池，不修改人工接单状态）
-  Future<void> autoRecoverAccount(LocalAccount account) async {
-    final res = await createOrder(
-      account: account,
-      amount: 100,
-      ptcode: PayChannel.wechat,
-      extractSchema: false,
-    );
-    if (res.skipped) return;
-    controller.recordOrderAttempt(
-      accountId: account.id,
-      amount: 100,
-      channel: PayChannel.wechat,
-      result: res,
-      isTest: true,
-    );
   }
 }

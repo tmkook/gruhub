@@ -52,7 +52,7 @@
    - `user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE`
    - `account_key TEXT REFERENCES accounts(account_key) ON DELETE CASCADE`（允许 `NULL`，非空时关联账号级联删除）
    - `account_nickname TEXT`、`account_uid TEXT`
-   - `amount INTEGER NOT NULL`（分）、`ptcode TEXT NOT NULL`（`cashier` | `wechat` | `alipay`）
+   - `amount INTEGER NOT NULL`（分）、`ptcode TEXT NOT NULL`（网关支付方式代码）
    - `is_test INTEGER`、`extract_schema INTEGER`、`from_pool INTEGER`
    - `pay_url TEXT`、`schema_url TEXT`
    - `status TEXT NOT NULL DEFAULT 'pending'`（`pending` | `paid` | `expired`）
@@ -160,9 +160,9 @@
 
 ## 渠道与脚本契约
 
-HTTP 建单、WS 及支付通知的 ptcode 只使用 cashier、wechat、alipay。省略时默认 wechat，显式传入其他值会被拒绝。历史 SQLite 中的 wx 按 wechat 读取，不改写历史数据。cashier 仅返回收银台，忽略 extract_schema。
+HTTP 建单、WS 及支付通知的 ptcode 使用网关代码 bank、wechat、alipay、cashier、card、unionpay、transfer、crypto、other、wallet、ecny。省略时默认 wechat，显式传入其他值会被拒绝。历史 SQLite 中的 wx 按 wechat 读取，不改写历史数据。cashier 仅返回收银台，忽略 extract_schema。
 
-脚本 createOrder 接收正整数分 price 和 ptcode。cashier 不确认，微信与支付宝按渠道提取链接。wx、qrcode 仅用于站点内部协议。queryOrder 核对订单号、金额与支付状态，异常不确认支付。
+脚本 createOrder 接收正整数分 price 和 ptcode。站点建单失败时由脚本将站点错误码和提示映射为 abnormalType（authExpired、needsVerify、frequent 或 risk），原始错误码保留在 code。产品脚本在站点建单前判断渠道支持情况。不支持时返回 ok=false、code=UNSUPPORTED_PTCODE 和 reason。客户端原样回传错误码，服务端核对请求和订单号后仅释放未绑定占用，返回 HTTP 400，不换账号重派。cashier 不确认，微信与支付宝按渠道提取链接。wx、qrcode 仅用于站点内部协议。queryOrder 核对订单号、金额与支付状态，异常不确认支付。
 
 ## 派单拒绝及恢复
 

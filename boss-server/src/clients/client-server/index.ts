@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { gatewayPayTypes } from "../../adapters/types";
 import { env } from "#env";
 
 const envelope = z.object({
@@ -45,7 +46,7 @@ export function clientServer(key: string | undefined) {
   };
 }
 
-export const ptcode = z.enum(["cashier", "wechat", "alipay"]);
+export const ptcode = z.enum(gatewayPayTypes);
 const order = z.object({
   order_no: z.string().min(1),
   trade_no: z.string().min(1),

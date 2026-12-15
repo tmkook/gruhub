@@ -32,10 +32,10 @@
 
 ## 核销网关契约
 
-- 网关手填 `adapter_uri` 和 JSON 对象 `adapter_config`。支付方式 pay_type 可选 bank、wechat、alipay、cashier、card、unionpay、transfer、crypto、other、wallet、ecny。指定时精确匹配，other 不作为通配符。当前注册的 client-server 仅支持 wechat、alipay、cashier，保存时拒绝其余方式。网关选项按中文名称字数升序排列。路由在创建订单前排除不支持该方式的核销网关，无匹配网关返回 50001，不向核销服务发送无效 ptcode。地址和凭证由部署环境提供。
+- 网关手填 `adapter_uri` 和 JSON 对象 `adapter_config`。支付方式 pay_type 可选 bank、wechat、alipay、cashier、card、unionpay、transfer、crypto、other、wallet、ecny。指定时精确匹配，other 不作为通配符。核销适配器透传网关支付方式，产品脚本判断支持情况。网关选项按中文名称字数升序排列。路由在创建订单前排除支付方式代码无效的核销网关，无匹配网关返回 50001，不向核销服务发送无效 ptcode。地址和凭证由部署环境提供。
 - 抖音默认配置为 `{}`。可选键为 `product`（默认 douyin）、`scheme`（默认 false，收银台不提取）和 `timeout`（建单毫秒数，1000–60000，默认 25000）。只保存与默认值不同的项。
 - 网关配置仅接受上述三个键。登录页和充值页按核销用户绑定的产品由 client-server 下发，不写入网关。核销 HTTP 与设备 WS 的字段名不变。
-- 金额单位为分。平台 gateway_request_no 对应核销 order_no，平台 gateway_no 对应核销 trade_no。核销协议 ptcode 使用 cashier、wechat、alipay。
+- 金额单位为分。平台 gateway_request_no 对应核销 order_no，平台 gateway_no 对应核销 trade_no。核销协议 ptcode 与网关 pay_type 一致。
 - 核销服务向 `APP_URL/api/callback` 投递。平台使用共享密钥校验 `order_no:trade_no` 的 HMAC-SHA256。收到有效支付回调后才向核销服务只读核对交易号、金额和状态。过期与关单任务不发起该请求。
 - 平台向商户独立签名，仅使用该订单所属商户与应用的密钥。接收地址只允许 HTTP(S)，不跟随重定向。
 - 后台通过 Better Auth 登录，无公开注册。员工权限与商户数据范围分开校验。核销流水由 `/admin/verification/ledger` 只读展示，权限为 `verification.ledger.view`。具有设备写权限的管理员可发送自定义 JSON 消息。平台冲正与核销补单彼此独立。

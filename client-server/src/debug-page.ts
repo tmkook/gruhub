@@ -1,3 +1,5 @@
+import { paymentChannels } from './db';
+
 export function renderDebugPage(): string {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -79,9 +81,7 @@ export function renderDebugPage(): string {
       <input id="ordNo" placeholder="平台订单号（留空自动生成）" style="flex:1" />
       <input id="ordAmt" value="100" type="number" style="width:90px" placeholder="金额(分)" />
       <select id="ordPt">
-        <option value="wechat">wechat</option>
-        <option value="alipay">alipay</option>
-        <option value="cashier">cashier</option>
+        ${paymentChannels.map((code) => `<option value="${code}"${code === 'wechat' ? ' selected' : ''}>${code}</option>`).join('')}
       </select>
     </div>
     <div class="row">

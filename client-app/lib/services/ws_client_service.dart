@@ -329,10 +329,10 @@ class WsClientService {
     _heartbeatTimer = null;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    unawaited(_sub?.cancel());
+    _sub?.cancel().ignore();
     _sub = null;
     try {
-      unawaited(_channel?.sink.close());
+      _channel?.sink.close().ignore();
     } catch (_) {}
     _channel = null;
   }
@@ -590,9 +590,10 @@ class WsClientService {
   Future<void> _handleCreateOrderReq(Map<String, dynamic> data) async {
     final reqId = data['req_id']?.toString() ?? '';
     final orderNo = data['order_no']?.toString() ?? '';
-    final amount = (data['amount'] as num?)?.toInt() ?? 0;
+    final connection = _channel;
+    final amount = data['amount'];
     final ptcode = PayChannel.parse(data['ptcode']?.toString());
-    if (ptcode == null || amount <= 0 || orderNo.isEmpty) {
+    if (ptcode == null || amount is! int || amount <= 0 || orderNo.isEmpty) {
       _send('order.create.ack', {
         'req_id': reqId,
         'order_no': orderNo,
@@ -603,11 +604,13 @@ class WsClientService {
     }
     final extractSchema = data['extract_schema'] == true;
 
+    var unsupportedPtcode = false;
     var notStarted = !controller.deviceReady;
     final result = notStarted
         ? null
         : await controller.dispatchOrMatchPool(
             onNotStarted: () => notStarted = true,
+            onUnsupportedPtcode: () => unsupportedPtcode = true,
             accountKey: data['account_key']?.toString(),
             amount: amount,
             channel: ptcode,
@@ -615,13 +618,16 @@ class WsClientService {
             extractSchema: extractSchema,
           );
 
+    if (_channel != connection) return;
     if (result == null) {
       _send('order.create.ack', {
         'req_id': reqId,
         'order_no': orderNo,
         'ok': false,
-        'error_code': notStarted ? 'NOT_STARTED' : 'CREATE_FAILED',
-        'error_message': '码池无匹配订单或 WebView 建单失败',
+        'error_code': unsupportedPtcode
+            ? 'UNSUPPORTED_PTCODE'
+            : notStarted ? 'NOT_STARTED' : 'CREATE_FAILED',
+        'error_message': unsupportedPtcode ? '当前产品暂不支持该支付方式' : '码池无匹配订单或 WebView 建单失败',
       });
       return;
     }

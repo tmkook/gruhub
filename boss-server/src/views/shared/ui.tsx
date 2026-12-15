@@ -1185,6 +1185,7 @@ export function OpenDialogButton(props: {
 /** 表单字段：文本 / 数字 / 密码 */
 export function TextField(props: {
   label: string;
+  hint?: string;
   name: string;
   id?: string;
   type?: string;
@@ -1212,6 +1213,7 @@ export function TextField(props: {
       <input
         class="input"
         id={inputId}
+        aria-describedby={props.hint ? `${inputId}-hint` : undefined}
         name={props.name}
         type={props.type ?? "text"}
         value={props.value}
@@ -1225,7 +1227,24 @@ export function TextField(props: {
         step={props.step}
         readonly={props.readonly}
       />
+      {props.hint && <p id={`${inputId}-hint`} class="text-xs text-muted-foreground">{props.hint}</p>}
     </div>
+  );
+}
+
+export function RateField(props: { id: string; label: string; value: number | string }) {
+  return (
+    <TextField
+      id={props.id}
+      label={`${props.label}（BP）`}
+      name="fee_rate"
+      type="number"
+      min={0}
+      step={1}
+      value={props.value}
+      hint="填写非负整数，不带 %。0.60% 填 60，1% 填 100。"
+      required
+    />
   );
 }
 

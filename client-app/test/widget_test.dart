@@ -60,9 +60,17 @@ void main() {
 
   test('支付渠道严格按协议解析', () {
     expect(PayChannel.values.map((e) => e.name), [
-      'cashier',
+      'bank',
       'wechat',
       'alipay',
+      'cashier',
+      'card',
+      'unionpay',
+      'transfer',
+      'crypto',
+      'other',
+      'wallet',
+      'ecny',
     ]);
     for (final channel in PayChannel.values) {
       expect(PayChannel.parse(channel.name), channel);

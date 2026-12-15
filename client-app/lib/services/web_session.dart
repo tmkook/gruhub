@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+    show TargetPlatform, debugPrint, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart'
+    show ChannelController, InternalChannelController;
 import 'package:path_provider/path_provider.dart';
 
 /// 模拟设备屏幕尺寸注入脚本；尺寸缺省时返回空串表示不做伪装。
@@ -123,17 +125,30 @@ class WebSession {
     return Directory('${dir.path}/webview_partitions/acct_$id');
   }
 
+  // Windows 0.6.0 误用工厂 ID 绑定通道，原生 dispose 按新环境 ID 注册。
+  factory WebSession.windows(String id, WebViewEnvironment environment) {
+    final platform = environment.platform;
+    if (platform is! ChannelController) return WebSession._(id, environment);
+    final controller = platform as ChannelController;
+    final name =
+        'com.pichillilorenzo/flutter_webview_environment_${environment.id}';
+    if (controller.channel?.name != name) {
+      controller.channel?.setMethodCallHandler(null);
+      controller.channel = MethodChannel(name);
+      controller.initMethodCallHandler();
+    }
+    return WebSession._(id, environment);
+  }
+
   static Future<WebSession> open(String id) async {
     if (!_valid.hasMatch(id)) throw ArgumentError('无效浏览器会话标识');
     if (Platform.isWindows) {
       final dir = await _folder(id);
       await dir.create(recursive: true);
-      return WebSession._(
-        id,
-        await WebViewEnvironment.create(
-          settings: WebViewEnvironmentSettings(userDataFolder: dir.path),
-        ),
+      final environment = await WebViewEnvironment.create(
+        settings: WebViewEnvironmentSettings(userDataFolder: dir.path),
       );
+      return WebSession.windows(id, environment);
     }
     await _prepare(id);
     return WebSession._(id, null);
@@ -219,7 +234,21 @@ class WebSession {
     if (ok != true) throw StateError('写入会话 Cookie 失败');
   }
 
-  Future<void> dispose() async => environment?.dispose();
+  // 清理通道失败不能覆盖已完成的建单或查单结果。
+  static Future<void> disposeResource(Future<void> Function()? release) async {
+    if (release == null) return;
+    try {
+      await release();
+    } on MissingPluginException {
+      debugPrint('WebView 释放失败：原生通道不可用');
+    } on PlatformException catch (error) {
+      debugPrint('WebView 释放失败：${error.code}');
+    }
+  }
+
+  late final Future<void> _disposal = disposeResource(environment?.dispose);
+
+  Future<void> dispose() => _disposal;
 }
 
 class _SessionSettings extends InAppWebViewSettings {

@@ -45,6 +45,7 @@ class WebViewCreateResult {
   const WebViewCreateResult({
     required this.ok,
     this.skipped = false,
+    this.unsupportedPtcode = false,
     this.tradeNo = '',
     this.payUrl = '',
     this.schemaUrl = '',
@@ -61,11 +62,13 @@ class WebViewCreateResult {
     'reason': reason,
     'abnormal': abnormalType?.name,
     'local': localError,
+    'unsupportedPtcode': unsupportedPtcode,
   };
 
   factory WebViewCreateResult.fromMap(Map<String, dynamic> v) =>
       WebViewCreateResult(
         skipped: v['skipped'] == true,
+        unsupportedPtcode: v['unsupportedPtcode'] == true,
         ok: v['ok'] == true,
         tradeNo: v['tradeNo'] ?? '',
         payUrl: v['payUrl'] ?? '',
@@ -77,6 +80,7 @@ class WebViewCreateResult {
 
   final bool ok;
   final bool skipped;
+  final bool unsupportedPtcode;
   final String tradeNo;
   final String payUrl;
   final String schemaUrl;
@@ -137,7 +141,7 @@ class LocalClientController extends ChangeNotifier {
     }
   }
 
-  final Set<String> _recoveringAccountIds = {};
+  bool _disposed = false;
   final Set<String> _testingAccountIds = {};
 
   String _deviceName;
@@ -204,9 +208,6 @@ class LocalClientController extends ChangeNotifier {
   Future<void> Function()? onLogout;
   Future<String> Function(String oldPassword, String newPassword)?
   onChangePassword;
-
-  /// 到期自动建单测试恢复回调（由后台 WebView 执行最小金额建单并回写 recordOrderAttempt）
-  Future<void> Function(LocalAccount account)? onAutoRecoverAccount;
 
   /// 应用从后台切回前台时的钩子（供 WS 自动检测重连）
   VoidCallback? onAppResumed;
@@ -734,10 +735,8 @@ class LocalClientController extends ChangeNotifier {
       }
 
       for (final acc in _accounts) {
-        if (acc.accountStatus == AccountHealthStatus.abnormal &&
-            acc.abnormalType.autoRecoverable &&
-            acc.isDueForAutoRecover(now)) {
-          _triggerAutoRecoverIfNeeded(acc);
+        if (onCreateOrderInWebView != null && acc.isDueForAutoRecover(now)) {
+          unawaited(testRecoverAccount(acc.id, automatic: true));
         }
       }
 
@@ -841,19 +840,6 @@ class LocalClientController extends ChangeNotifier {
             .whenComplete(() => _pollingOrderIds.remove(o.id)),
       );
     }
-  }
-
-  void _triggerAutoRecoverIfNeeded(LocalAccount acc) {
-    final handler = onAutoRecoverAccount;
-    if (handler == null || _recoveringAccountIds.contains(acc.id)) {
-      return;
-    }
-    _recoveringAccountIds.add(acc.id);
-    unawaited(
-      handler(acc).whenComplete(() {
-        _recoveringAccountIds.remove(acc.id);
-      }),
-    );
   }
 
   // ---- 审计日志（WS 消息与操作记录） ----
@@ -1405,8 +1391,43 @@ class LocalClientController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 人工点击「测试恢复」：直接后台自动建单（成功入码池并恢复账号与接单状态）
-  Future<bool> testRecoverAccount(String accountId) async {
+  /// 建单结果只属于发起任务的会话，执行失败不推断账号状态。
+  Future<WebViewCreateResult> _runCreate(
+    LocalAccount account,
+    int amount,
+    PayChannel channel,
+    bool extractSchema,
+  ) async {
+    final scope = _cacheScope;
+    WebViewCreateResult result;
+    try {
+      result = await onCreateOrderInWebView!(
+        account: account,
+        amount: amount,
+        ptcode: channel,
+        extractSchema: channel.usesConfirm && extractSchema,
+      );
+    } catch (_) {
+      result = const WebViewCreateResult(
+        ok: false,
+        localError: true,
+        reason: '建单执行异常，请核对站点订单',
+      );
+    }
+    if (_disposed || scope != _cacheScope) {
+      return const WebViewCreateResult(ok: false, skipped: true);
+    }
+    return result;
+  }
+
+  /// 自动恢复保留人工接单开关。
+  Future<bool> testRecoverAccount(String accountId, {
+    bool automatic = false,
+    int amount = 100,
+    PayChannel channel = PayChannel.wechat,
+    bool extractSchema = false,
+  }) async {
+    if (_disposed || amount <= 0) return false;
     if (_dispatchingAccountIds.contains(accountId) ||
         _testingAccountIds.contains(accountId)) {
       return false;
@@ -1415,37 +1436,48 @@ class LocalClientController extends ChangeNotifier {
     if (idx < 0) return false;
     final acc = _accounts[idx];
 
-    final creator = onCreateOrderInWebView;
-    if (creator == null) {
+    if (onCreateOrderInWebView == null) {
       emitNotice('未挂载 WebView 建单执行器', tone: BadgeTone.danger);
       return false;
     }
 
     _testingAccountIds.add(accountId);
     _dispatchingAccountIds.add(accountId);
-    emitNotice('正在对 ${acc.nickname} 自动测试建单…', tone: BadgeTone.info);
+    if (!automatic) {
+      emitNotice('正在对 ${acc.nickname} 自动测试建单…', tone: BadgeTone.info);
+    }
     notifyListeners();
     try {
-      final res = await creator(
-        account: acc,
-        amount: 100,
-        ptcode: PayChannel.wechat,
-        extractSchema: false,
-      );
-      if (res.skipped) return false;
+      final res = await _runCreate(acc, amount, channel, extractSchema);
+      if (res.skipped) {
+        if (automatic || _disposed) return false;
+        emitNotice('测试建单未执行，账号会话已变化或排队超时', tone: BadgeTone.warn);
+        return false;
+      }
+      if (automatic && (res.localError || res.unsupportedPtcode)) {
+        final current = _accounts.indexWhere((a) => a.id == accountId);
+        final now = DateTime.now();
+        if (current >= 0 && _accounts[current].isDueForAutoRecover(now)) {
+          final updated = _accounts[current].copyWith(
+            recoverAt: now.add(Duration(hours: _config.accountRecoverHours.clamp(1, 168))),
+          );
+          _accounts[current] = updated;
+          _syncAccount(updated);
+        }
+      }
       final order = recordOrderAttempt(
         accountId: acc.id,
-        amount: 100,
-        channel: PayChannel.wechat,
+        amount: amount,
+        channel: channel,
         result: res,
         isTest: true,
-        enableAcceptOnSuccess: true,
+        enableAcceptOnSuccess: !automatic,
       );
       return order != null;
     } finally {
       _testingAccountIds.remove(accountId);
       _dispatchingAccountIds.remove(accountId);
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -1540,6 +1572,11 @@ class LocalClientController extends ChangeNotifier {
       );
       notifyListeners();
       return order;
+    }
+
+    if (result.unsupportedPtcode) {
+      emitNotice(result.reason, tone: BadgeTone.warn);
+      return null;
     }
 
     if (result.localError) {
@@ -1638,6 +1675,7 @@ class LocalClientController extends ChangeNotifier {
     String? orderNo,
     bool extractSchema = false,
     VoidCallback? onNotStarted,
+    VoidCallback? onUnsupportedPtcode,
   }) async {
     final reqNo = (orderNo != null && orderNo.trim().isNotEmpty)
         ? orderNo.trim()
@@ -1665,8 +1703,7 @@ class LocalClientController extends ChangeNotifier {
       return DispatchResult(order: matched, fromPool: true);
     }
 
-    final creator = onCreateOrderInWebView;
-    if (creator == null) {
+    if (onCreateOrderInWebView == null) {
       onNotStarted?.call();
       emitNotice('未挂载 WebView 建单执行器', tone: BadgeTone.danger);
       return null;
@@ -1680,13 +1717,9 @@ class LocalClientController extends ChangeNotifier {
     }
 
     try {
-      final res = await creator(
-        account: picked,
-        amount: amount,
-        ptcode: channel,
-        extractSchema: extractSchema,
-      );
+      final res = await _runCreate(picked, amount, channel, extractSchema);
       if (res.skipped) return null;
+      if (res.unsupportedPtcode) onUnsupportedPtcode?.call();
       final created = recordOrderAttempt(
         accountId: picked.id,
         amount: amount,
@@ -1708,8 +1741,7 @@ class LocalClientController extends ChangeNotifier {
     required int quantity,
     bool extractSchema = false,
   }) async {
-    final creator = onCreateOrderInWebView;
-    if (creator == null) {
+    if (onCreateOrderInWebView == null) {
       emitNotice('未挂载 WebView 建单执行器', tone: BadgeTone.danger);
       return 0;
     }
@@ -1726,12 +1758,7 @@ class LocalClientController extends ChangeNotifier {
         break;
       }
       try {
-        final res = await creator(
-          account: picked,
-          amount: amount,
-          ptcode: channel,
-          extractSchema: extractSchema,
-        );
+        final res = await _runCreate(picked, amount, channel, extractSchema);
         if (res.skipped) break;
         final ord = recordOrderAttempt(
           accountId: picked.id,
@@ -1739,6 +1766,7 @@ class LocalClientController extends ChangeNotifier {
           channel: channel,
           result: res,
         );
+        if (res.unsupportedPtcode || res.localError) break;
         if (ord != null) created++;
       } finally {
         _dispatchingAccountIds.remove(picked.id);
@@ -2072,6 +2100,7 @@ class LocalClientController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _tickTimer?.cancel();
     _notifyRetryTimer?.cancel();
     _pollingOrderIds.clear();

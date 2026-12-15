@@ -1,6 +1,6 @@
 import type { Direction, merchant_apps, merchants } from "#database/schema";
 import type { WalletAvailableRow } from "../../modules/wallet";
-import { DirectionTag, fmtAmount, fmtTime } from "../shared/orders";
+import { DirectionTag, fmtAmount, fmtPercentBp, fmtTime } from "../shared/orders";
 import {
   AppSecretBanner,
   EmptyRow,
@@ -9,6 +9,7 @@ import {
   ListHeader,
   NoticeAlert,
   OpenDialogButton,
+  RateField,
   RowActions,
   SelectField,
   StatusBadge,
@@ -305,7 +306,7 @@ export function MerchantDetailPage(props: {
                 <tr>
                   <th>主通道</th>
                   <th>方向</th>
-                  <th class="text-right">费率(bp)</th>
+                  <th class="text-right">费率</th>
                   <th class="text-right">固定费(分)</th>
                   <th>状态</th>
                   <th class="text-right">操作</th>
@@ -323,7 +324,7 @@ export function MerchantDetailPage(props: {
                       <td>
                         <DirectionTag direction={product.direction} />
                       </td>
-                      <td class="text-right tabular-nums">{product.fee_rate}</td>
+                      <td class="text-right tabular-nums">{fmtPercentBp(product.fee_rate)}</td>
                       <td class="text-right tabular-nums">{product.fee_fixed}</td>
                       <td>
                         <StatusBadge enabled={product.enabled} />
@@ -510,14 +511,7 @@ export function MerchantDetailPage(props: {
 function MerchantRateFields(props: { prefix: string; binding?: MerchantProductRow }) {
   return (
     <>
-      <TextField
-        id={`${props.prefix}-fee-rate`}
-        label="费率（bp）"
-        name="fee_rate"
-        type="number"
-        value={String(props.binding?.fee_rate ?? 100)}
-        required
-      />
+      <RateField id={`${props.prefix}-fee-rate`} label="费率" value={props.binding?.fee_rate ?? 100} />
       <TextField
         id={`${props.prefix}-fee-fixed`}
         label="固定费（分）"

@@ -8,6 +8,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../models/client_models.dart';
 import '../services/web_session.dart';
 import '../services/webview_order_executor.dart';
+import 'order_dialog.dart';
 import 'theme.dart';
 
 enum _BrowserAction {
@@ -102,6 +103,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
 
   @override
   void dispose() {
+    _webController = null;
     _urlController.dispose();
     _urlFocusNode.dispose();
     unawaited(_session?.dispose());
@@ -192,6 +194,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
     setState(() => _busyAction = true);
     try {
       final injected = await _ensureAdapterInjected(web);
+      if (!mounted) return;
       if (!injected) {
         _notice('当前站点尚未下发适配脚本，请先在服务端配置脚本', tone: BadgeTone.warn);
         return;
@@ -242,6 +245,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: const Text('自动建单'),
+          scrollable: true,
           content: SizedBox(
             width: 380,
             child: Column(
@@ -258,29 +262,13 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                SegmentedButton<PayChannel>(
-                  segments: PayChannel.values
-                      .map((c) => ButtonSegment(value: c, label: Text(c.label)))
-                      .toList(),
-                  selected: {selectedChannel},
-                  onSelectionChanged: (set) => setDialogState(() {
-                    selectedChannel = set.first;
-                    if (!selectedChannel.usesConfirm) {
+                PayChannelField(
+                  onChanged: (value) => setDialogState(() {
+                    selectedChannel = value;
+                    if (!value.usesConfirm) {
                       extractSchema = false;
                     }
                   }),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  switch (selectedChannel) {
-                    PayChannel.cashier => 'cashier：仅建单不调用 confirm，返回收银台地址',
-                    PayChannel.wechat => 'wechat：确认并拉起微信支付',
-                    PayChannel.alipay => 'alipay：调用 confirm alipay 拉起支付宝',
-                  },
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: GruPayColors.muted,
-                  ),
                 ),
                 const SizedBox(height: 6),
                 CheckboxListTile(
@@ -313,7 +301,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
       ),
     );
     final amountFen = int.tryParse(amountDraft.trim()) ?? 0;
-    if (confirmed != true || amountFen <= 0) return;
+    if (!mounted || confirmed != true || amountFen <= 0) return;
 
     final web = _webController;
     if (web == null) return;
@@ -323,6 +311,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
     });
     try {
       final injected = await _ensureAdapterInjected(web);
+      if (!mounted) return;
       if (!injected) {
         _notice('当前站点尚未下发适配脚本，请先在服务端配置脚本', tone: BadgeTone.warn);
         return;
@@ -337,6 +326,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         scriptSource: widget.script,
         referer: _currentUrl.isNotEmpty ? _currentUrl : widget.initialUrl,
       );
+      if (!mounted) return;
       if (acc != null) {
         await widget.onEvent({
           'action': 'record',
@@ -494,7 +484,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (!mounted || ok != true) return;
 
     var raw = draft.trim();
     if (raw.toLowerCase().startsWith('cookie:')) {
@@ -519,6 +509,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         final value = item.substring(eqIdx + 1).trim();
         if (name.isEmpty) continue;
         await _session!.setCookie(targetUrl, domain, name, value);
+        if (!mounted) return;
         count++;
       }
       if (count == 0) {
@@ -789,6 +780,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                         interactive: true,
                       ),
                       onWebViewCreated: (controller) {
+                        if (!mounted) return;
                         _webController = controller;
                       },
                       shouldOverrideUrlLoading: (controller, action) async {
@@ -810,7 +802,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                       },
                       onCreateWindow: (controller, createAction) async {
                         final target = createAction.request.url;
-                        if (_suppressNavigation) return false;
+                        if (!mounted || _suppressNavigation) return false;
                         if (target != null &&
                             target.scheme == 'https' &&
                             target.host.isNotEmpty &&
@@ -822,6 +814,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                         return false;
                       },
                       onLoadStart: (controller, url) {
+                        if (!mounted) return;
                         final u = url?.toString() ?? '';
                         setState(() {
                           _loading = true;
@@ -835,6 +828,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                         unawaited(_syncHistory());
                       },
                       onLoadStop: (controller, url) {
+                        if (!mounted) return;
                         final u = url?.toString() ?? '';
                         setState(() {
                           _loading = false;
@@ -849,9 +843,11 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                         unawaited(_syncHistory());
                       },
                       onProgressChanged: (controller, progress) {
+                        if (!mounted) return;
                         setState(() => _progress = progress / 100);
                       },
                       onUpdateVisitedHistory: (controller, url, isReload) {
+                        if (!mounted) return;
                         final u = url?.toString() ?? '';
                         if (u.startsWith('https://')) {
                           setState(() {

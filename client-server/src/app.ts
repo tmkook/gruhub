@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { decryptUserToken, encryptUserToken, verifyPassword } from './crypto';
 import { isPtCode, paymentChannels, type ClientServerDb, type UserRow } from './db';
 import { renderDebugPage } from './debug-page';
-import { NoAvailableDeviceError, type WsHub } from './ws-hub';
+import { NoAvailableDeviceError, UnsupportedPtcodeError, type WsHub } from './ws-hub';
 
 const DEFAULT_RESET_PASSWORD = '123456';
 
@@ -508,6 +508,7 @@ export function createApp(opts: {
       return c.json(ok(order));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (err instanceof UnsupportedPtcodeError) return c.json(fail(msg, 400), 400);
       if (err instanceof NoAvailableDeviceError)
         return c.json({ ...fail(msg, 502), accepted: false }, 502);
       return c.json(fail(msg, 502), 502);

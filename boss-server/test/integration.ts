@@ -145,6 +145,7 @@ try {
   for (const label of ["网银", "微信", "支付宝", "收银台", "银行卡", "云闪付", "转账汇款", "数字货币", "其他方式", "电子钱包", "数字人民币"]) {
     assert(options.includes(label));
   }
+  assert(gatewayPage.includes("0.60% 填 60") && gatewayPage.includes("0.00%"));
   const localGateway = (await sql`select id from gateways where name='local'`)[0]!;
   async function saveGateway(timeout: number, scheme: boolean, payType = "wechat") {
     const response = await fetch(origin + "/admin/gateways/" + localGateway.id + "/update", {
@@ -158,16 +159,15 @@ try {
     });
     assert.equal(response.status, 303);
     const location = new URL(response.headers.get("location")!, origin);
-    if (payType !== "wechat") assert(location.searchParams.get("error")?.includes(`不支持 ${payType}`));
-    else assert(location.searchParams.has("notice"));
+    assert(location.searchParams.has("notice"));
     return (await sql`select adapter_config from gateways where id=${localGateway.id}`)[0]!.adapter_config;
   }
   assert.deepEqual(await saveGateway(15000, true), { timeout: 15000, scheme: true });
   const editedPage = await (await fetch(origin + "/admin/gateways", { headers: { cookie } })).text();
   assert(/<img[^>]*src="https:\/\/example\.test\/icon\.png"/.test(editedPage));
-  const unsupported = ["bank", "card", "unionpay", "transfer", "crypto", "other", "wallet", "ecny"];
-  for (const type of unsupported) {
-    assert.deepEqual(await saveGateway(25000, false, type), { timeout: 15000, scheme: true });
+  const additionalTypes = ["bank", "card", "unionpay", "transfer", "crypto", "other", "wallet", "ecny"];
+  for (const type of additionalTypes) {
+    assert.deepEqual(await saveGateway(25000, false, type), {});
   }
   assert.deepEqual(await saveGateway(25000, false), {});
   const merchantLogin = await fetch(origin + "/merchant/login", {
@@ -188,6 +188,16 @@ try {
     ).status,
     200,
   );
+  const [rate] = await sql`select fee_rate from merchant_main_channels where merchant_id=${appRow!.merchant_id} limit 1`;
+  const displayRate = (rate!.fee_rate / 100).toFixed(2) + "%";
+  for (const [path, session] of [
+    ["/admin/merchants/" + appRow!.merchant_id, cookie],
+    ["/merchant/products", merchantCookie],
+  ] as const) {
+    const html = await (await fetch(origin + path, { headers: { cookie: session } })).text();
+    assert(html.includes(displayRate) && !/费率[（(]bp[）)]<\/th>/i.test(html));
+    if (session === cookie) assert(html.includes("0.60% 填 60"));
+  }
   for (const [scope, session] of [["admin", cookie], ["merchant", merchantCookie]] as const) {
     const profile = origin + "/" + scope + "/profile";
     const options = { headers: { cookie: session }, redirect: "manual" as const };
@@ -340,12 +350,10 @@ try {
     });
     return (await res.json()) as { code: number; data: { pay_url: string } };
   }
-  // 绕过表单写入异常网关，指定方式和自动路由都必须在建单前拦截。
-  for (const type of unsupported) {
-    await sql`update gateways set pay_type=${type} where id=${localGateway.id}`;
-    assert.equal((await payin(type)).code, 50001);
-    assert.equal((await payin()).code, 50001);
-  }
+  // 仍需精确匹配，未知代码不能进入核销路由。
+  assert.equal((await payin("bank")).code, 50001);
+  await sql`update gateways set pay_type='invalid' where id=${localGateway.id}`;
+  assert.equal((await payin()).code, 50001);
   assert.equal(creates, 0);
   assert.equal((await sql`select id from orders where merchant_no='M1'`).length, 0);
   await sql`update gateways set pay_type='wechat' where id=${localGateway.id}`;

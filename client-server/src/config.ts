@@ -10,7 +10,7 @@ function script(file: string) {
 /** 产品配置：登录页、充值页与注入脚本 */
 const products = {
   douyin: {
-    login_url: 'https://www.douyin.com/',
+    login_url: 'https://creator.douyin.com',
     pay_url: 'https://www.douyin.com/pay',
     ...script('douyin.js'),
   },
