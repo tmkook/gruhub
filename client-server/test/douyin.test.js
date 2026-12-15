@@ -13,7 +13,7 @@ function fixture(result = {}, responses = []) {
       return result;
     },
   };
-  const window = { location: { origin }, __RECHARGE_PC_GLOBAL_STORE__: store };
+  const window = { location: new URL('https://www.douyin.com/'), __RECHARGE_PC_GLOBAL_STORE__: store };
   runInNewContext(source, {
     window,
     navigator: { userAgent: 'test' },
@@ -29,8 +29,50 @@ function fixture(result = {}, responses = []) {
       return Response.json(response);
     },
   });
-  return { adapter: window.__GRUPAY_ADAPTER__, store, calls };
+  return { adapter: window.__GRUPAY_ADAPTER__, store, calls, window };
 }
+
+test('登录识别、建单、查单只按抖音主域名判断，页面路径和参数可变', async () => {
+  for (const href of ['https://douyin.com', 'https://creator.douyin.com/foo', 'https://m.douyin.com/home?x=1#y']) {
+    const { adapter, window } = fixture({ order_id: 'T', params: 'https://pay.snssdk.com/any?x=1' }, [
+      { data: { user_info: [] } }, { data: { diamond: 25 } },
+      { user: { uid: '7', nickname: 'local' } }, { data: { money: 100, status: 1 } },
+    ]);
+    window.location = new URL(href);
+    expect((await adapter.getUserInfo()).ok).toBeTrue();
+    expect(adapter.isReady()).toBeTrue();
+    expect((await adapter.createOrder({ price: 100, ptcode: 'alipay' })).needsConfirm).toBeTrue();
+    expect((await adapter.queryOrder({ tradeNo: 'T', amount: 100 })).paid).toBeTrue();
+  }
+});
+
+test('拒绝伪造域名或跨站跳转，不调用站点交易接口', async () => {
+  const { adapter, window, calls } = fixture();
+  for (const href of ['https://notdouyin.com/home', 'https://douyin.com.evil.test/', 'http://douyin.com/', 'https://snssdk.com.evil.test/']) {
+    window.location = new URL(href);
+    expect(adapter.isReady()).toBeFalse();
+    expect((await adapter.getUserInfo()).ok).toBeFalse();
+    expect((await adapter.createOrder({ price: 100, ptcode: 'alipay' })).ok).toBeFalse();
+    expect((await adapter.queryOrder({ tradeNo: 'T', amount: 100 })).ok).toBeFalse();
+    expect((await adapter.confirmOrder({ cashdeskUrl: origin + '/?papi_id=x', ptcode: 'alipay' })).ok).toBeFalse();
+  }
+  expect(calls).toHaveLength(0);
+});
+
+test('PC 接口尚未初始化时使用已就绪的移动端，检测阶段不建单', async () => {
+  const { window, adapter, calls, store } = fixture({
+    order_id: 'T', params: { alipay_url: 'https://example.test/pay' },
+  });
+  window.__RECHARGE_PC_GLOBAL_STORE__ = { createOrder: () => { throw Error('未就绪'); } };
+  expect(adapter.isReady()).toBeFalse();
+  window.__RECHARGE_WEB_GLOBAL_STORE__ = store;
+  expect(adapter.isReady()).toBeTrue();
+  expect(calls).toHaveLength(0);
+  expect(await adapter.createOrder({ price: 10000, ptcode: 'alipay' })).toMatchObject({
+    ok: true, orderId: 'T',
+  });
+  expect(calls).toHaveLength(1);
+});
 
 test('抖音错误在脚本内分类，异常与响应使用相同规则', async () => {
   const input = { price: 100, ptcode: 'wechat' };
@@ -81,13 +123,14 @@ test('微信 PC 收银台转换仅在上游边界使用 qrcode 和 wx', async ()
     code: 'CA0000',
     data: { pay_params: { data: JSON.stringify(params) } },
   });
-  const { adapter, calls } = fixture({ order_id: 'T', params: cashdeskUrl }, [
+  const { adapter, calls, window } = fixture({ order_id: 'T', params: cashdeskUrl }, [
     create,
     confirm({ data: origin + '/cashdesk?papi_id=next' }),
     create,
     confirm({ mweb_url: 'weixin://pay/test' }),
   ]);
   expect((await adapter.createOrder({ price: 100, ptcode: 'wechat' })).needsConfirm).toBeTrue();
+  window.location = new URL(cashdeskUrl);
   const result = await adapter.confirmOrder({ cashdeskUrl, ptcode: 'wechat' });
   expect(result).toMatchObject({ ok: true, schemaUrl: 'weixin://pay/test' });
   const biz = (i) => JSON.parse(calls[i].body.get('biz_content'));
@@ -98,12 +141,13 @@ test('微信 PC 收银台转换仅在上游边界使用 qrcode 和 wx', async ()
 });
 
 test('支付宝 H5 直连，拒绝缺失交易号和错误渠道', async () => {
-  const { adapter, calls } = fixture({ params: 'https://example.test/pay' }, [
+  const { adapter, calls, window } = fixture({ params: 'https://example.test/pay' }, [
     { code: 'CA0000', process: 'P', data: { trade_info: { trade_no: 'TRADE' } } },
     { code: 'CA0000', data: { pay_params: { data: { alipay_url: 'alipays://pay/test' } } } },
   ]);
   expect((await adapter.createOrder({ price: 100, ptcode: 'alipay' })).ok).toBeFalse();
-  const cashdeskUrl = origin + '/cashdesk?papi_id=a';
+  const cashdeskUrl = 'https://pay.snssdk.com/new/checkout?x=1&papi_id=a#mobile';
+  window.location = new URL('https://tp-pay.snssdk.com/redirect?from=test');
   expect((await adapter.confirmOrder({ cashdeskUrl, ptcode: 'cashier' })).ok).toBeFalse();
   expect((await adapter.confirmOrder({ cashdeskUrl, ptcode: 'alipay' })).schemaUrl).toBe(
     'alipays://pay/test',

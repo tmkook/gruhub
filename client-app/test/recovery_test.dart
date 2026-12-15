@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' show InAppWebViewController, ContentWorld;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:grupay_client/services/webview_order_executor.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:grupay_client/ui/order_dialog.dart';
 import 'package:grupay_client/models/client_models.dart';
@@ -34,7 +36,64 @@ LocalOrderRecord create(LocalClientController c) => c.recordOrderAttempt(
   ),
 )!;
 
+class _OrderPage extends Fake implements InAppWebViewController {
+  final states = <bool?>[];
+  int injections = 0;
+
+  @override
+  Future<dynamic> evaluateJavascript({
+    required String source,
+    ContentWorld? contentWorld,
+  }) async {
+    if (source == 'site-script') {
+      injections++;
+      return null;
+    }
+    return states.isEmpty ? false : states.removeAt(0);
+  }
+}
+
 void main() {
+  testWidgets('充值页跳转后补装脚本，等待接口就绪', (tester) async {
+    final web = _OrderPage()..states.addAll([false, null, true]);
+    final result = WebViewOrderExecutor.waitForOrderPage(web, 'site-script');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(await result, isNull);
+    expect(web.injections, 1);
+  });
+
+  testWidgets('充值页未就绪保留账号状态，明确的登录失效仍会停用接单', (tester) async {
+    final c = await login(LocalPrefsStore.memory());
+    addTearDown(c.dispose);
+    final id = c.accounts.single.id;
+    c.setAccountAcceptStatus(id, AcceptStatus.receiving);
+    final pending = WebViewOrderExecutor.waitForOrderPage(_OrderPage(), 'site-script');
+    await tester.pump();
+    for (var i = 0; i < 16; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    final failure = (await pending)!;
+    expect(failure.localError, isTrue);
+    void record(WebViewCreateResult result) {
+      c.recordOrderAttempt(
+        accountId: id,
+        amount: 10000,
+        channel: PayChannel.alipay,
+        result: WebViewCreateResult.fromMap(result.toMap()),
+      );
+    }
+    record(failure);
+    expect(c.accounts.single.accountStatus, AccountHealthStatus.normal);
+    expect(c.accounts.single.acceptStatus, AcceptStatus.receiving);
+    expect(c.accounts.single.abnormalType, AccountAbnormalType.none);
+    record(const WebViewCreateResult(ok: false, abnormalType: AccountAbnormalType.authExpired));
+    expect(c.accounts.single.abnormalType, AccountAbnormalType.authExpired);
+    expect(c.accounts.single.accountStatus, AccountHealthStatus.abnormal);
+    expect(c.orders, isEmpty);
+  });
+
   testWidgets('自动恢复执行异常后遵守恢复间隔，不逐秒建单', (tester) async {
     final c = await login(LocalPrefsStore.memory());
     try {

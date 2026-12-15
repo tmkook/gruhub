@@ -198,32 +198,8 @@ class WebViewOrderExecutor {
         );
       }
 
-      if (await web!.evaluateJavascript(
-            source: 'Boolean(window.__GRUPAY_ADAPTER__)',
-          ) != true) {
-        await web!.evaluateJavascript(source: scriptSource);
-      }
-
-      // 等待页面充值 Store 就绪（最多 8 秒）
-      var ready = false;
-      for (var i = 0; i < 16; i++) {
-        final r = await web!.evaluateJavascript(
-          source: 'Boolean(window.__GRUPAY_ADAPTER__ && window.__GRUPAY_ADAPTER__.isReady())',
-        );
-        if (r == true) {
-          ready = true;
-          break;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-      }
-      if (!ready) {
-        // 适配脚本存在但未就绪，通常是登录态失效而不是平台风控。
-        return const WebViewCreateResult(
-          ok: false,
-          reason: '充值页未就绪或未登录，请打开浏览器检查登录态',
-          abnormalType: AccountAbnormalType.authExpired,
-        );
-      }
+      final failure = await waitForOrderPage(web!, scriptSource);
+      if (failure != null) return failure;
 
       suppressNav = true;
       return await createOnPage(
@@ -247,6 +223,34 @@ class WebViewOrderExecutor {
     }
   }
 
+  // 页面跳转会替换 JS 上下文。只重试就绪检查，不重放建单。
+  static Future<WebViewCreateResult?> waitForOrderPage(
+    InAppWebViewController web,
+    String scriptSource,
+  ) async {
+    for (var i = 0; i <= 16; i++) {
+      if (i > 0) await Future<void>.delayed(const Duration(milliseconds: 500));
+      final ready = await web.evaluateJavascript(
+        source: """
+          (() => {
+            const adapter = window.__GRUPAY_ADAPTER__;
+            if (!adapter) return null;
+            return Boolean(adapter.isReady?.() && adapter.createOrder);
+          })()
+        """,
+      );
+      if (ready == true) return null;
+      if (ready == null && i < 16) {
+        await web.evaluateJavascript(source: scriptSource);
+      }
+    }
+    return const WebViewCreateResult(
+      ok: false,
+      localError: true,
+      reason: '充值页建单接口未就绪，请检查充值页是否加载完整',
+    );
+  }
+
   // 手动测试和后台派单共享同一条建单、确认和链接提取路径。
   static Future<WebViewCreateResult> createOnPage(
     InAppWebViewController web, {
@@ -259,19 +263,31 @@ class WebViewOrderExecutor {
     required WebSession session,
   }) async {
     final res = await web.callAsyncJavaScript(
-      functionBody:
-          'return await window.__GRUPAY_ADAPTER__.createOrder({price,ptcode});',
+      functionBody: r'''
+        const adapter = window.__GRUPAY_ADAPTER__;
+        if (!adapter?.isReady?.() || typeof adapter.createOrder !== 'function') {
+          return { ok: false, local: true, reason: '充值页建单接口未就绪' };
+        }
+        return await adapter.createOrder({price, ptcode});
+      ''',
       arguments: {'price': amount, 'ptcode': ptcode.name},
     );
     final v = res?.value;
     if (v is! Map) {
-      return const WebViewCreateResult(ok: false, reason: '未收到有效建单结果');
+      return const WebViewCreateResult(
+        ok: false,
+        localError: true,
+        reason: '未收到有效建单结果，请先核对站点订单',
+      );
     }
     final tradeNo = v['orderId']?.toString().trim() ?? '';
     var payUrl = v['payUrl']?.toString() ?? '';
     var schemaUrl = v['schemaUrl']?.toString() ?? '';
     if (v['ok'] != true || tradeNo.isEmpty || payUrl.isEmpty) {
       final reason = v['reason']?.toString() ?? '建单结果缺少订单号或支付链接';
+      if (v['local'] == true) {
+        return WebViewCreateResult(ok: false, localError: true, reason: reason);
+      }
       if (v['code'] == 'UNSUPPORTED_PTCODE' && tradeNo.isEmpty) {
         return WebViewCreateResult(ok: false, reason: reason, unsupportedPtcode: true);
       }

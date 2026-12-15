@@ -45,7 +45,47 @@ void main() {
     expect(web.loads, 1);
   });
 
-  test('首页主文档失败终止添加，拒绝跨域和其他路径', () async {
+  test('抖音手机首页跳转后可识别，已在 /home 时不再加载根路径', () async {
+    final nav = AccountHomeNavigation();
+    final home = Uri.parse('https://www.douyin.com/');
+    final web = _Browser(WebUri('https://other.example.com/'));
+    final pending = nav.open(web, home);
+    await Future<void>.delayed(Duration.zero);
+    nav.started();
+    web.url = WebUri('https://www.douyin.com/home?from=mobile#top');
+    nav.finish(loaded: true);
+    expect(await pending, isTrue);
+    expect(AccountHomeNavigation.matches(home, web.url), isTrue);
+    expect(await nav.open(web, home), isTrue);
+    web.url = WebUri('https://www.douyin.com/home/');
+    expect(await nav.open(web, home), isTrue);
+    expect(web.loads, 1);
+    for (final url in [
+      'https://douyin.com/',
+      'https://m.douyin.com/home',
+      'https://www.douyin.com/other/path?from=app#top',
+      'https://creator.douyin.com/',
+    ]) {
+      web.url = WebUri(url);
+      expect(AccountHomeNavigation.matches(home, web.url), isTrue);
+      expect(await nav.open(web, home), isTrue);
+      expect(web.loads, 1);
+    }
+    for (final url in [
+      'https://notdouyin.com/home',
+      'https://user@www.douyin.com/home',
+      'https://www.douyin.com.evil.test/home',
+      'http://www.douyin.com/home',
+    ]) {
+      expect(AccountHomeNavigation.matches(home, Uri.parse(url)), isFalse);
+    }
+    expect(
+      AccountHomeNavigation.matches(home.resolve('/custom?x=1#id'), web.url),
+      isTrue,
+    );
+  });
+
+  test('首页主文档失败终止添加，拒绝其他站点', () async {
     final nav = AccountHomeNavigation();
     final web = _Browser(WebUri('https://creator.example.com/'));
     final home = Uri.parse('https://www.example.com/');
@@ -66,7 +106,6 @@ void main() {
       isTrue,
     );
     for (final url in [
-      'https://www.example.com/login',
       'https://creator.example.com/',
       'https://www.example.com.evil.test/',
       'http://www.example.com/',

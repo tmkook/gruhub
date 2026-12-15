@@ -10,6 +10,11 @@
   };
   const supportsPtcode = (ptcode) => typeof ptcode === 'string' && Object.hasOwn(channels, ptcode);
   const storeOf = () => window.__RECHARGE_PC_GLOBAL_STORE__ ?? window.__RECHARGE_WEB_GLOBAL_STORE__;
+  // PC 页面对象可能仍在初始化，不能遮住已经就绪的移动端建单接口。
+  const orderStore = () =>
+    [window.__RECHARGE_PC_GLOBAL_STORE__, window.__RECHARGE_WEB_GLOBAL_STORE__].find(
+      (store) => typeof store?.createOrder === 'function' && store.rechargeExternalData?.DiamondInfo,
+    );
   const text = (value) => String(value ?? '').trim();
   const fail = (reason) => ({ ok: false, reason });
   function orderFailure(code, reason) {
@@ -20,8 +25,11 @@
     else if (status === 4005136 || text(reason).includes('频繁')) abnormalType = 'frequent';
     return { ok: false, code, reason, abnormalType };
   }
-  const cashdeskOrigin = 'https://tp-pay.snssdk.com';
-  const isCashdesk = (url) => url.origin === cashdeskOrigin && url.pathname.startsWith('/cashdesk');
+  const inDomain = (url, domain) =>
+    url.protocol === 'https:' && !url.username && !url.password &&
+    (url.hostname === domain || url.hostname.endsWith('.' + domain));
+  const isDouyin = () => inDomain(new URL(window.location.href), 'douyin.com');
+  const isCashdesk = (url) => inDomain(url, 'snssdk.com');
   function decode(value) {
     if (typeof value !== 'string') return value;
     try {
@@ -161,11 +169,11 @@
 
   window.__GRUPAY_ADAPTER__ = {
     isReady() {
-      const store = storeOf();
-      return typeof store?.createOrder === 'function' && !!store.rechargeExternalData?.DiamondInfo;
+      return isDouyin() && !!orderStore();
     },
 
     async getUserInfo() {
+      if (!isDouyin()) return fail('请在抖音站点识别账号');
       const [user, wallet] = await Promise.all([currentUser(), read('/webcast/wallet/info/?aid=1128')]);
       if (!user || user.is_current_user === false) return fail('未检测到抖音登录态，请先在页面完成登录');
       const externalId = [user.short_id, user.sec_user_id, user.id]
@@ -185,14 +193,15 @@
     },
 
     async createOrder({ price, ptcode }) {
+      if (!isDouyin()) return fail('请在抖音站点建单');
       if (!Number.isSafeInteger(price) || price <= 0) return fail('金额必须是正整数分');
       if (!supportsPtcode(ptcode)) {
         return { ...fail('抖音暂不支持该支付方式'), code: 'UNSUPPORTED_PTCODE' };
       }
       const channel = channels[ptcode];
-      const store = storeOf();
-      const info = store?.rechargeExternalData?.DiamondInfo;
-      if (!info || typeof store.createOrder !== 'function') return fail('充值页面尚未就绪');
+      const store = orderStore();
+      if (!store) return fail('充值页面尚未就绪');
+      const info = store.rechargeExternalData.DiamondInfo;
       const rate = Number(info.custom_diamond_x10_rate || 0);
       const count = rate > 0 ? Math.round((price * rate) / 100) : price;
       store.selectedCombo = {
@@ -230,10 +239,11 @@
       if (!supportsPtcode(ptcode) || !channels[ptcode].code) return fail('此渠道不能确认支付');
       try {
         const url = new URL(cashdeskUrl);
-        if (!isCashdesk(url) || window.location.origin !== cashdeskOrigin) return fail('收银台地址无效');
+        if (!isCashdesk(url) || !isCashdesk(new URL(window.location.href))) return fail('收银台地址无效');
         let papiId = text(url.searchParams.get('papi_id'));
         if (!papiId) return fail('收银台链接缺少 papi_id');
         let previousTrade = '';
+        // PC 需要先转换聚合码，其他路径走 H5，路径不影响页面准入。
         if (url.pathname.includes('cashdesk_pc')) {
           const pc = await checkout('pc', papiId, { code: 'qrcode', scene: 'WX_NATIVE,PC' });
           const qr = payment(pc.params, channels.cashier);
@@ -252,7 +262,7 @@
     },
 
     async queryOrder({ tradeNo, amount }) {
-      if (!tradeNo || !Number.isSafeInteger(amount) || amount <= 0) return { ok: false, paid: false };
+      if (!isDouyin() || !tradeNo || !Number.isSafeInteger(amount) || amount <= 0) return { ok: false, paid: false };
       const json = await read(
         '/webcast/wallet_api/query_order/?aid=1128&order_id=' +
           encodeURIComponent(tradeNo) +

@@ -40,6 +40,12 @@ class AccountHomeNavigation {
   bool _started = false;
   bool _failed = false;
 
+  static String homeDomain(Uri home) {
+    final host = home.host.toLowerCase();
+    if (host.endsWith('.douyin.com')) return 'douyin.com';
+    return host;
+  }
+
   static bool matches(Uri home, Uri? current) {
     if (current == null ||
         current.scheme != 'https' ||
@@ -47,11 +53,9 @@ class AccountHomeNavigation {
         current.userInfo.isNotEmpty) {
       return false;
     }
-    String path(Uri uri) => uri.path.isEmpty ? '/' : uri.path;
-    return current.origin == home.origin &&
-        path(current) == path(home) &&
-        (!home.hasQuery || home.query == current.query) &&
-        (!home.hasFragment || home.fragment == current.fragment);
+    final domain = homeDomain(home);
+    final host = current.host.toLowerCase();
+    return host == domain || host.endsWith('.$domain');
   }
 
   Future<bool> open(InAppWebViewController web, Uri home) async {

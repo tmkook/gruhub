@@ -202,23 +202,25 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         return;
       }
       final home = _validateHttpsUrl(widget.homeUrl);
-      final loaded = await _homeNavigation
-          .open(web, home)
-          .timeout(
-            const Duration(seconds: 20),
-            onTimeout: () {
+      var loaded = false;
+      try {
+        loaded = await _homeNavigation
+            .open(web, home)
+            .timeout(const Duration(seconds: 20), onTimeout: () {
               _homeNavigation.finish(loaded: false);
-              throw TimeoutException('首页加载超时');
-            },
-          );
-      if (!mounted) return;
-      if (!loaded) {
-        _notice('账号识别首页加载失败，请重试', tone: BadgeTone.warn);
-        return;
+              return false;
+            });
+      } catch (_) {
+        loaded = false;
       }
+      if (!mounted) return;
       final current = await web.getUrl().timeout(const Duration(seconds: 5));
+      // 只按主域名识别账号首页：不限制路径与参数，跳转 /home 等任意页面都视为有效。
       if (!AccountHomeNavigation.matches(home, current)) {
-        _notice('未进入账号识别首页，请完成登录或验证后重试', tone: BadgeTone.warn);
+        _notice(
+          loaded ? '未进入账号识别首页，请完成登录或验证后重试' : '账号识别首页加载失败，请重试',
+          tone: BadgeTone.warn,
+        );
         return;
       }
       if (!mounted) return;
@@ -231,12 +233,11 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
       }
       final result = await web
           .callAsyncJavaScript(
-            arguments: {'homeUrl': home.toString()},
+            arguments: {'homeDomain': AccountHomeNavigation.homeDomain(home)},
             functionBody: r'''
-          const home = new URL(homeUrl);
-          if (location.origin !== home.origin || location.pathname !== home.pathname ||
-              (home.search && home.search !== location.search) ||
-              (home.hash && home.hash !== location.hash)) {
+          const page = new URL(location.href);
+          if (page.protocol !== 'https:' || page.username || page.password ||
+              (page.hostname !== homeDomain && !page.hostname.endsWith('.' + homeDomain))) {
             return { ok: false, reason: '页面已跳转，请重新添加账号' };
           }
           if (!window.__GRUPAY_ADAPTER__ || typeof window.__GRUPAY_ADAPTER__.getUserInfo !== 'function') {
