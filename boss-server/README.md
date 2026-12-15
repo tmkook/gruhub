@@ -44,7 +44,7 @@ cp -n .env.example .env
 
 升级核销资金功能先备份 SQLite，依次升级客户端、核销服务、平台。存量库用 `bun run seed:system` 补齐权限，按需授予 verification.ledger.view。只同步历史统计与人工回调菜单可用 `bun run seed:menus`。
 
-部署时随服务保留根目录的 [商户对接文档](merchant-docking.md)、[商户操作手册](merchant-guide.md) 和[后台操作手册](manager-guide.md)。登录后在右上角账号菜单下载，后台操作手册仅员工可见。反向代理仅转发应用请求，不开放项目目录。
+部署时随服务保留根目录的 [商户对接文档](MERCHANT_API.md)、[商户操作手册](MERCHANT.md) 和[后台操作手册](ADMIN.md)。登录后在右上角账号菜单下载，后台操作手册仅员工可见。反向代理仅转发应用请求，不开放项目目录。
 
 ## 验证
 

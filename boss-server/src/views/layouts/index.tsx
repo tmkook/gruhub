@@ -299,9 +299,9 @@ function Shell(props: {
                   <div class="my-1 border-t"></div>
                   <div class="px-2 py-1 text-xs text-muted-foreground">资料下载</div>
                   {[
-                    ["merchant-docking.md", "商户对接文档"],
-                    ["merchant-guide.md", "商户操作手册"],
-                    ...(props.profilePath === "/admin/profile" ? [["manager-guide.md", "后台操作手册"]] : []),
+                    ["MERCHANT_API.md", "商户对接文档"],
+                    ["MERCHANT.md", "商户操作手册"],
+                    ...(props.profilePath === "/admin/profile" ? [["ADMIN.md", "后台操作手册"]] : []),
                   ].map(([file, label]) => (
                     <a
                       href={`${props.profilePath}/docs/${file}`}

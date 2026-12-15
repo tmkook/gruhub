@@ -6,7 +6,7 @@
  */
 export class AppError extends Error {
   constructor(
-    /** 业务错误码，见 merchant-docking.md 错误码表 */
+    /** 业务错误码，见 MERCHANT_API.md 错误码表 */
     public readonly code: number,
     /** 机器可读的错误标识，如 PARAM_ERROR */
     public readonly message: string,

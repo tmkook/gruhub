@@ -15,7 +15,7 @@ import {
 } from "#database/schema";
 import { hmacSha256Hex } from "#library/signature";
 
-/** 需要通知商户的订单状态（见 merchant-docking.md 4.1） */
+/** 需要通知商户的订单状态（见 MERCHANT_API.md 4.1） */
 const NOTIFIABLE_STATUS = ["paid", "closed"] as const;
 
 /** 通知超时：5 秒（商户未及时响应视为失败并重试） */

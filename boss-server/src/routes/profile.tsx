@@ -12,8 +12,8 @@ import QRCode from "qrcode";
 export function profileRouter(scope: "admin" | "merchant") {
   const prefix = "/" + scope;
   const router = new Hono<AuthContext>();
-  const documents = ["merchant-docking.md", "merchant-guide.md"];
-  if (scope === "admin") documents.push("manager-guide.md");
+  const documents = ["MERCHANT_API.md", "MERCHANT.md"];
+  if (scope === "admin") documents.push("ADMIN.md");
   for (const name of documents) {
     router.get("/profile/docs/" + name, async (c) => {
       const file = Bun.file(new URL("../../" + name, import.meta.url));

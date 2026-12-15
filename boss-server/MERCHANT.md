@@ -81,7 +81,7 @@
 
 ### 商户对接 API
 
-对接文档见 [merchant-docking.md](./merchant-docking.md)。
+对接文档见 [MERCHANT_API.md](./MERCHANT_API.md)。
 
 ---
 

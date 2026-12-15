@@ -156,9 +156,9 @@ try {
     const profile = origin + "/" + scope + "/profile";
     const options = { headers: { cookie: session }, redirect: "manual" as const };
     const page = await (await fetch(profile, options)).text();
-    for (const name of ["merchant-docking.md", "merchant-guide.md", "manager-guide.md", "AGENTS.md"]) {
+    for (const name of ["MERCHANT_API.md", "MERCHANT.md", "ADMIN.md", "AGENTS.md"]) {
       const path = "/docs/" + name;
-      const allowed = name !== "AGENTS.md" && (scope === "admin" || name !== "manager-guide.md");
+      const allowed = name !== "AGENTS.md" && (scope === "admin" || name !== "ADMIN.md");
       assert.equal(page.includes("/profile" + path), allowed);
       const res = await fetch(profile + path, options);
       assert.equal(res.status, allowed ? 200 : 404);
@@ -169,12 +169,12 @@ try {
     }
   }
   for (const session of ["", merchantCookie]) {
-    const res = await fetch(origin + "/admin/profile/docs/manager-guide.md", {
+    const res = await fetch(origin + "/admin/profile/docs/ADMIN.md", {
       headers: { cookie: session }, redirect: "manual",
     });
     assert.notEqual(res.status, 200);
   }
-  assert.notEqual((await fetch(origin + "/merchant/profile/docs/merchant-guide.md", { redirect: "manual" })).status, 200);
+  assert.notEqual((await fetch(origin + "/merchant/profile/docs/MERCHANT.md", { redirect: "manual" })).status, 200);
 
   assert.notEqual(
     (

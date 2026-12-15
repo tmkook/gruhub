@@ -1,13 +1,20 @@
 import { logger } from "#library/logger";
 import type { ErrorHandler, NotFoundHandler } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
 import { AppError } from "#library/errors";
 
 /**
  * 统一错误响应：HTTP 恒为 200，业务结果看 body.code。
- * 见 merchant-docking.md「通用约定」。
+ * 见 MERCHANT_API.md「通用约定」。
  */
 export const errorHandler: ErrorHandler = (err, c) => {
+  if (err instanceof HTTPException) {
+    const response = err.getResponse();
+    if (!response.headers.has("Content-Type")) response.headers.set("Content-Type", "text/plain; charset=utf-8");
+    return response;
+  }
+
   if (err instanceof AppError) {
     return c.json(
       {
@@ -36,5 +43,9 @@ export const errorHandler: ErrorHandler = (err, c) => {
   return c.json({ code: 50002, message: "INTERNAL_ERROR", data: null }, 200);
 };
 
-export const notFoundHandler: NotFoundHandler = (c) =>
-  c.json({ code: 40101, message: "NOT_FOUND", data: null }, 404);
+export const notFoundHandler: NotFoundHandler = (c) => {
+  if (c.req.path === "/api" || c.req.path.startsWith("/api/")) {
+    return c.json({ code: 40101, message: "NOT_FOUND", data: null }, 404);
+  }
+  throw new HTTPException(404, { message: "Not Found" });
+};

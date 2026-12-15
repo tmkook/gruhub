@@ -16,7 +16,7 @@
 | client-server | [README](client-server/README.md) | [AGENTS](client-server/AGENTS.md) | [OVERVIEW](client-server/OVERVIEW.md) |
 | client-app | [README](client-app/README.md) | [AGENTS](client-app/AGENTS.md) | [OVERVIEW](client-app/OVERVIEW.md) |
 
-[商户对接文档](boss-server/merchant-docking.md)、[商户操作手册](boss-server/merchant-guide.md)、[后台操作手册](boss-server/manager-guide.md) 直接提供给登录用户下载。不要写入内部凭证。
+[商户对接文档](boss-server/MERCHANT_API.md)、[商户操作手册](boss-server/MERCHANT.md)、[后台操作手册](boss-server/ADMIN.md) 直接提供给登录用户下载。不要写入内部凭证。
 
 ## 工作原则
 

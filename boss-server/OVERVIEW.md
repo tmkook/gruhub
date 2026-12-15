@@ -1,6 +1,6 @@
 # 支付平台系统标准
 
-[构建与运维](README.md) · [开发约定](AGENTS.md) · [商户接口契约](merchant-docking.md)
+[构建与运维](README.md) · [开发约定](AGENTS.md) · [商户接口契约](MERCHANT_API.md)
 
 平台负责商户应用、产品路由、平台订单、商户钱包、结算、统计和通知。业务数据存放在独立 PostgreSQL 库。核销设备和资金由 [client-server](../client-server/OVERVIEW.md) 管理。客户端不直接访问平台数据库。
 
@@ -25,9 +25,10 @@
 
 ## HTTP 边界与权限
 
+- 页面路径不存在时返回 HTTP 404，使用普通文本响应。商户 API 未匹配路径仍返回 JSON 404。
 - 商户使用 `POST /api/payin`、`POST /api/payout`、`GET /api/order`，按应用密钥验签。当前核销适配器只支持人民币代收。
 - 管理后台与商户后台的手动建单默认 100 分，提交后原页展示网关响应。订单正常结算，通知统一发送至平台测试地址。
-- 登录后从账号菜单下载 Markdown 附件。商户与员工分别使用 `/merchant/profile/docs/` 和 `/admin/profile/docs/` 前缀。双方均可下载 [商户对接文档](merchant-docking.md) 和[商户操作手册](merchant-guide.md)，仅员工可下载[后台操作手册](manager-guide.md)。文件名固定，禁止读取内部规范、配置或任意路径。
+- 登录后从账号菜单下载 Markdown 附件。商户与员工分别使用 `/merchant/profile/docs/` 和 `/admin/profile/docs/` 前缀。双方均可下载 [商户对接文档](MERCHANT_API.md) 和[商户操作手册](MERCHANT.md)，仅员工可下载[后台操作手册](ADMIN.md)。文件名固定，禁止读取内部规范、配置或任意路径。
 
 ## 核销网关契约
 
