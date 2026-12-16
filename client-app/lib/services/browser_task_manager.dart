@@ -29,6 +29,11 @@ class BrowserTabHandle {
   /// 标签页发生用户操作或页面导航时刷新活跃时间
   VoidCallback? onTouch;
 
+  /// 后台建单/查单是否已接管页面导航（避免与自动打开入口页重复 loadUrl）
+  bool autoOpenEntry = true;
+
+  bool get isEnsuringPage => _ensuringPage != null;
+
   /// 同标签页并发请求共享一次页面加载（避免重复 loadUrl）
   Future<bool> ensurePage(
     InAppWebViewController web,
@@ -218,6 +223,7 @@ class BrowserTaskManager extends ChangeNotifier {
     LocalAccount? account,
     bool activate = true,
     bool switchShellTab = false,
+    bool autoOpenEntry = true,
   }) {
     var existing = tabBySessionId(sessionId);
     if (existing != null) {
@@ -238,7 +244,9 @@ class BrowserTaskManager extends ChangeNotifier {
       deviceProfile: deviceProfile,
       fingerprint: fingerprint,
       account: account,
+      autoOpenEntry: autoOpenEntry,
     );
+    tab.handle.autoOpenEntry = autoOpenEntry;
     _tabs.add(tab);
     if (activate || _activeSessionId == null) {
       _activeSessionId = sessionId;
@@ -359,6 +367,7 @@ class BrowserTaskManager extends ChangeNotifier {
       fingerprint: fp,
       account: account,
       activate: false,
+      autoOpenEntry: false,
     );
 
     tab.beginCreate();
@@ -470,6 +479,7 @@ class BrowserTaskManager extends ChangeNotifier {
       fingerprint: fp,
       account: account,
       activate: false,
+      autoOpenEntry: false,
     );
 
     tab.beginQuery();

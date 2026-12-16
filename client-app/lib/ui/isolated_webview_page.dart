@@ -134,10 +134,16 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
   /// 空白页只用于注入脚本，页面入口全部由脚本 config 提供。
   Future<void> _openEntryPage() async {
     final web = _webController;
+    final handle = widget.tabHandle;
     if (web == null) return;
+    if (handle != null && (!handle.autoOpenEntry || handle.isEnsuringPage)) {
+      return;
+    }
+    if (_currentUrl.startsWith('https://')) return;
     try {
       final config = await AdapterNavigation.config(web, widget.script);
       if (!mounted) return;
+      if (handle != null && handle.isEnsuringPage) return;
       final entry = AdapterNavigation.pageUrl(
         config,
         widget.account == null ? 'login' : 'pay',
