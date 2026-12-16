@@ -340,7 +340,8 @@ class WebSession {
   );
   static Future<Directory> _folder(String id) async {
     final dir = await getApplicationSupportDirectory();
-    return Directory('${dir.path}/webview_partitions/acct_$id');
+    final sep = Platform.pathSeparator;
+    return Directory('${dir.path}${sep}webview_partitions${sep}acct_$id');
   }
 
   // Windows 0.6.0 误用工厂 ID 绑定通道，原生 dispose 按新环境 ID 注册。
@@ -364,6 +365,12 @@ class WebSession {
   }) async {
     if (!_valid.hasMatch(id)) throw ArgumentError('无效浏览器会话标识');
     if (Platform.isWindows) {
+      final availableVersion = await WebViewEnvironment.getAvailableVersion();
+      if (availableVersion == null || availableVersion.trim().isEmpty) {
+        throw UnsupportedError(
+          '未检测到 Microsoft Edge WebView2 运行时，请先安装 WebView2 Runtime 后重试',
+        );
+      }
       final dir = await _folder(id);
       await dir.create(recursive: true);
       final args = <String>[
@@ -372,12 +379,21 @@ class WebSession {
           '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
         if (fingerprint?.proxy.toBrowserArg() case final proxyArg?) proxyArg,
       ];
-      final environment = await WebViewEnvironment.create(
-        settings: WebViewEnvironmentSettings(
-          userDataFolder: dir.path,
-          additionalBrowserArguments: args.join(' '),
-        ),
-      );
+      WebViewEnvironment environment;
+      try {
+        environment = await WebViewEnvironment.create(
+          settings: WebViewEnvironmentSettings(
+            userDataFolder: dir.path,
+            additionalBrowserArguments: args.join(' '),
+          ),
+        );
+      } catch (e) {
+        // Win10 旧版 WebView2 或同目录残留进程参数冲突时，降级为纯 userDataFolder 创建
+        debugPrint('WebViewEnvironment 附加参数创建失败，降级重试：$e');
+        environment = await WebViewEnvironment.create(
+          settings: WebViewEnvironmentSettings(userDataFolder: dir.path),
+        );
+      }
       return WebSession.windows(id, environment);
     }
     await _prepare(id);
