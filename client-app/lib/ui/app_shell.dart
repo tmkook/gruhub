@@ -65,7 +65,9 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
-  Future<void> _openNewSessionWithPicker({DeviceProfile? initialProfile}) async {
+  Future<void> _openNewSessionWithPicker({
+    DeviceProfile? initialProfile,
+  }) async {
     final ctrl = widget.controller;
     final picked = await showDeviceFingerprintPicker(
       context,
@@ -73,10 +75,7 @@ class _AppShellState extends State<AppShell> {
       initialProfile: initialProfile,
     );
     if (!mounted || picked == null) return;
-    await _openBrowser(
-      profile: picked.device,
-      fingerprint: picked.fingerprint,
-    );
+    await _openBrowser(profile: picked.device, fingerprint: picked.fingerprint);
   }
 
   Future<void> _openBrowser({
@@ -293,7 +292,6 @@ class _AppShellState extends State<AppShell> {
                       controller: widget.controller,
                       taskManager: _taskManager,
                       onNewSession: _openNewSessionWithPicker,
-                      onOpenAccount: (id) => _openBrowser(accountId: id),
                     ),
                     SettingsPage(controller: widget.controller),
                   ],
@@ -462,9 +460,7 @@ class _SidebarNavButton extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 decoration: BoxDecoration(
-                  color: selected
-                      ? GruPayColors.primary
-                      : GruPayColors.border,
+                  color: selected ? GruPayColors.primary : GruPayColors.border,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(

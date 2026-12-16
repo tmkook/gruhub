@@ -147,6 +147,14 @@ void _quitApp() {
     _trayIcon?.dispose();
     _trayMenu?.dispose();
   } catch (_) {}
+  final window = _mainWindow ?? WindowManager.instance.getCurrent();
+  if (Platform.isWindows && window != null) {
+    try {
+      window.close();
+      Timer(const Duration(seconds: 2), () => exit(0));
+      return;
+    } catch (_) {}
+  }
   exit(0);
 }
 

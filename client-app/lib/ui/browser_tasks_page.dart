@@ -14,13 +14,11 @@ class BrowserTasksPage extends StatelessWidget {
     required this.controller,
     required this.taskManager,
     required this.onNewSession,
-    required this.onOpenAccount,
   });
 
   final LocalClientController controller;
   final BrowserTaskManager taskManager;
   final VoidCallback onNewSession;
-  final void Function(String accountId) onOpenAccount;
 
   Future<bool> _handleTabEvent(
     BrowserTaskTab tab,
@@ -292,40 +290,6 @@ class BrowserTasksPage extends StatelessWidget {
                                       icon: const Icon(Icons.add, size: 18),
                                       label: const Text('选择模拟设备启动新会话'),
                                     ),
-                                    if (controller.accounts.isNotEmpty) ...[
-                                      const SizedBox(height: 20),
-                                      const Text(
-                                        '或快速打开已有账号',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: GruPayColors.muted,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 8,
-                                        alignment: WrapAlignment.center,
-                                        children: [
-                                          for (final acc in controller.accounts)
-                                            ActionChip(
-                                              avatar: const Icon(
-                                                Icons.public,
-                                                size: 15,
-                                                color: GruPayColors.primary,
-                                              ),
-                                              label: Text(
-                                                '${acc.nickname} · ${acc.deviceName}',
-                                                style: const TextStyle(
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                              onPressed: () =>
-                                                  onOpenAccount(acc.id),
-                                            ),
-                                        ],
-                                      ),
-                                    ],
                                   ],
                                 ),
                               ),

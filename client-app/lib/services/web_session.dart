@@ -373,26 +373,31 @@ class WebSession {
       }
       final dir = await _folder(id);
       await dir.create(recursive: true);
-      final args = <String>[
-        '--disable-blink-features=AutomationControlled',
-        if (fingerprint?.blockWebRtc == true)
-          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-        if (fingerprint?.proxy.toBrowserArg() case final proxyArg?) proxyArg,
-      ];
+      final proxyArg = fingerprint?.proxy.toBrowserArg();
       WebViewEnvironment environment;
-      try {
-        environment = await WebViewEnvironment.create(
-          settings: WebViewEnvironmentSettings(
-            userDataFolder: dir.path,
-            additionalBrowserArguments: args.join(' '),
-          ),
-        );
-      } catch (e) {
-        // Win10 旧版 WebView2 或同目录残留进程参数冲突时，降级为纯 userDataFolder 创建
-        debugPrint('WebViewEnvironment 附加参数创建失败，降级重试：$e');
+      if (proxyArg != null) {
+        try {
+          environment = await WebViewEnvironment.create(
+            settings: WebViewEnvironmentSettings(
+              userDataFolder: dir.path,
+              additionalBrowserArguments: proxyArg,
+            ),
+          );
+        } catch (e) {
+          debugPrint('WebViewEnvironment 代理参数创建失败，降级重试：$e');
+          environment = await WebViewEnvironment.create(
+            settings: WebViewEnvironmentSettings(userDataFolder: dir.path),
+          );
+        }
+      } else {
+        // 默认不传 additionalBrowserArguments，规避 flutter_inappwebview_windows 0.6.0
+        // 在 Win10 上解析附加参数或同目录进程参数不一致导致的原生崩溃
         environment = await WebViewEnvironment.create(
           settings: WebViewEnvironmentSettings(userDataFolder: dir.path),
         );
+      }
+      if (environment.id.trim().isEmpty) {
+        throw StateError('WebView2 环境初始化返回空标识，请确认已安装 WebView2 Runtime');
       }
       return WebSession.windows(id, environment);
     }
