@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/client_models.dart';
+import 'browser_fingerprint.dart';
 import 'keep_alive_service.dart';
 import 'local_prefs_store.dart';
 import 'site_script_manager.dart';
@@ -113,6 +114,7 @@ class LocalClientController extends ChangeNotifier {
   final List<LocalOrderRecord> _orders = [];
   final List<LocalLogEntry> _logs = [];
   final List<DeviceProfile> _devices;
+  final Map<String, BrowserFingerprint> _fingerprints = {};
   final _browsing = <String>{};
   final _dispatchingAccountIds = <String>{};
   final _clock = ValueNotifier<DateTime>(DateTime.now());
@@ -167,6 +169,7 @@ class LocalClientController extends ChangeNotifier {
   String _updateUrl = '';
   String _updateNotes = '';
   bool _reconnecting = false;
+  bool _prepulling = false;
   int _pollTickCounter = 0;
   final Set<String> _pollingOrderIds = {};
   Timer? _tickTimer;
@@ -197,6 +200,7 @@ class LocalClientController extends ChangeNotifier {
     required int amount,
     required PayChannel ptcode,
     required bool extractSchema,
+    DateTime? deadline,
   })?
   onCreateOrderInWebView;
 
@@ -418,6 +422,9 @@ class LocalClientController extends ChangeNotifier {
           ..clear()
           ..addAll(loadedDevices.map(_withDefaultSpoof));
       }
+      _fingerprints
+        ..clear()
+        ..addAll(_prefs.loadFingerprints());
 
       _lastStatsDate = _prefs.loadLastStatsDate() ?? '';
       final savedUpdate = _prefs.loadAppUpdate();
@@ -790,17 +797,25 @@ class LocalClientController extends ChangeNotifier {
     });
   }
 
-  /// 迟付窗口结束后，仍需一次明确的最终查询。
+  /// 自动查单持续窗口：订单创建后 10 分钟内每 20 秒查一次，不设额外迟付补查
+  static const Duration orderQueryWindow = Duration(minutes: 10);
+
+  /// 判断该订单当前是否正在执行查单请求
+  bool isOrderQueryRunning(String orderId) =>
+      _pollingOrderIds.contains(orderId);
+
+  /// 判断该订单是否处于自动查单任务窗口内（未支付、有交易号且创建时间在 10 分钟内）
+  bool hasAutoQueryTask(LocalOrderRecord order, {DateTime? now}) =>
+      order.status != OrderRecordStatus.paid &&
+      order.tradeNo.trim().isNotEmpty &&
+      (now ?? DateTime.now()).isBefore(order.createdAt.add(orderQueryWindow));
+
+  /// 按 20 秒一次轮询 10 分钟窗口内的未支付订单。
   void _pollPendingOrders() {
+    final now = DateTime.now();
     _verifyPendingOrders(
       _orders
-          .where(
-            (o) =>
-                o.tradeNo.trim().isNotEmpty &&
-                (o.status == OrderRecordStatus.pending ||
-                    (o.status == OrderRecordStatus.expired &&
-                        !_verifiedExpired.contains(o.id))),
-          )
+          .where((o) => hasAutoQueryTask(o, now: now))
           .toList(growable: false),
     );
   }
@@ -809,12 +824,11 @@ class LocalClientController extends ChangeNotifier {
   void _verifyPendingOrders(List<LocalOrderRecord> targets) {
     final handler = onQueryOrder;
     if (handler == null) return;
+    var startedAny = false;
     for (final o in targets) {
       if (!_pollingOrderIds.add(o.id)) continue;
+      startedAny = true;
       final scope = _cacheScope;
-      final finalCheck = !DateTime.now().isBefore(
-        o.expiresAt.add(const Duration(minutes: 5)),
-      );
       unawaited(
         Future.sync(() => handler(o))
             .then((paid) {
@@ -827,8 +841,6 @@ class LocalClientController extends ChangeNotifier {
               }
               if (paid) {
                 markOrderPaid(o.id);
-              } else if (finalCheck && _verifiedExpired.add(o.id)) {
-                _cacheLists();
               }
             })
             .catchError((Object error) {
@@ -842,9 +854,14 @@ class LocalClientController extends ChangeNotifier {
                 );
               }
             })
-            .whenComplete(() => _pollingOrderIds.remove(o.id)),
+            .whenComplete(() {
+              if (_pollingOrderIds.remove(o.id)) {
+                notifyListeners();
+              }
+            }),
       );
     }
+    if (startedAny) notifyListeners();
   }
 
   // ---- 审计日志（WS 消息与操作记录） ----
@@ -1237,6 +1254,35 @@ class LocalClientController extends ChangeNotifier {
 
   String webSessionId(String accountId) => _webKey('account', accountId);
 
+  BrowserFingerprint? savedFingerprint(String sessionId) =>
+      _fingerprints[sessionId];
+
+  /// 读取会话已绑定的固定指纹；若未创建则基于模板立即生成并持久化。
+  BrowserFingerprint ensureFingerprint(
+    String sessionId, {
+    DeviceProfile? fallbackDevice,
+  }) {
+    final existing = _fingerprints[sessionId];
+    if (existing != null) return existing;
+    final base = fallbackDevice ?? _devices.first;
+    final generated = FingerprintGenerator.generate(base);
+    _fingerprints[sessionId] = generated;
+    unawaited(_prefs.saveFingerprints(_fingerprints));
+    return generated;
+  }
+
+  void saveFingerprint(String sessionId, BrowserFingerprint fingerprint) {
+    _fingerprints[sessionId] = fingerprint;
+    unawaited(_prefs.saveFingerprints(_fingerprints));
+    notifyListeners();
+  }
+
+  void removeFingerprint(String sessionId) {
+    if (_fingerprints.remove(sessionId) != null) {
+      unawaited(_prefs.saveFingerprints(_fingerprints));
+    }
+  }
+
   Future<String> draftAccountId(String profileId) async {
     final key = _webKey('draft', profileId);
     final saved = _prefs.draftAccount(key);
@@ -1250,6 +1296,7 @@ class LocalClientController extends ChangeNotifier {
     String? accountId,
     String? newAccountId,
     DeviceProfile? device,
+    BrowserFingerprint? fingerprint,
     required String externalId,
     required String nickname,
     required int balance,
@@ -1271,7 +1318,7 @@ class LocalClientController extends ChangeNotifier {
       }
     }
 
-    final d = device ?? _devices.first;
+    final d = fingerprint?.toDeviceProfile() ?? device ?? _devices.first;
     final duplicate = _accounts.any(
       (a) =>
           a.product == _activeProductKey &&
@@ -1287,6 +1334,11 @@ class LocalClientController extends ChangeNotifier {
     final id = (newAccountId != null && newAccountId.trim().isNotEmpty)
         ? newAccountId.trim()
         : _uuid.v4();
+    final sessionId = webSessionId(id);
+    if (fingerprint != null) {
+      _fingerprints[sessionId] = fingerprint;
+      unawaited(_prefs.saveFingerprints(_fingerprints));
+    }
     final account = LocalAccount(
       id: id,
       externalId: externalId,
@@ -1301,7 +1353,9 @@ class LocalClientController extends ChangeNotifier {
       platform: d.platform,
       maxTouchPoints: d.maxTouchPoints,
       avatarUrl: avatarUrl ?? '',
-      userAgent: (userAgent != null && userAgent.trim().isNotEmpty)
+      userAgent: (fingerprint != null && fingerprint.userAgent.isNotEmpty)
+          ? fingerprint.userAgent
+          : (userAgent != null && userAgent.trim().isNotEmpty)
           ? userAgent.trim()
           : d.userAgent,
       balance: balance,
@@ -1402,13 +1456,58 @@ class LocalClientController extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool updateAccountDevice({
+    required String accountId,
+    required DeviceProfile device,
+    BrowserFingerprint? fingerprint,
+  }) {
+    final idx = _accounts.indexWhere((a) => a.id == accountId);
+    if (idx < 0) return false;
+    final current = _accounts[idx];
+    final effective = fingerprint?.toDeviceProfile() ?? device;
+    final duplicate = _accounts.any(
+      (a) =>
+          a.id != accountId &&
+          a.product == current.product &&
+          a.externalId.isNotEmpty &&
+          a.externalId == current.externalId &&
+          a.deviceId == effective.id,
+    );
+    if (duplicate) {
+      emitNotice(
+        '${effective.name} 已存在相同账号（${current.externalId}）',
+        tone: BadgeTone.danger,
+      );
+      return false;
+    }
+    if (fingerprint != null) {
+      _fingerprints[webSessionId(accountId)] = fingerprint;
+      unawaited(_prefs.saveFingerprints(_fingerprints));
+    }
+    final updated = current.copyWith(
+      deviceId: effective.id,
+      deviceName: effective.name,
+      screenWidth: effective.screenWidth,
+      screenHeight: effective.screenHeight,
+      dpr: effective.dpr,
+      platform: effective.platform,
+      maxTouchPoints: effective.maxTouchPoints,
+      userAgent: effective.userAgent,
+    );
+    _accounts[idx] = updated;
+    _syncAccount(updated);
+    notifyListeners();
+    return true;
+  }
+
   /// 建单结果只属于发起任务的会话，执行失败不推断账号状态。
   Future<WebViewCreateResult> _runCreate(
     LocalAccount account,
     int amount,
     PayChannel channel,
-    bool extractSchema,
-  ) async {
+    bool extractSchema, {
+    DateTime? deadline,
+  }) async {
     final scope = _cacheScope;
     WebViewCreateResult result;
     try {
@@ -1417,6 +1516,7 @@ class LocalClientController extends ChangeNotifier {
         amount: amount,
         ptcode: channel,
         extractSchema: channel.usesConfirm && extractSchema,
+        deadline: deadline,
       );
     } catch (_) {
       result = const WebViewCreateResult(
@@ -1432,7 +1532,8 @@ class LocalClientController extends ChangeNotifier {
   }
 
   /// 自动恢复保留人工接单开关。
-  Future<bool> testRecoverAccount(String accountId, {
+  Future<bool> testRecoverAccount(
+    String accountId, {
     bool automatic = false,
     int amount = 100,
     PayChannel channel = PayChannel.wechat,
@@ -1470,7 +1571,9 @@ class LocalClientController extends ChangeNotifier {
         final now = DateTime.now();
         if (current >= 0 && _accounts[current].isDueForAutoRecover(now)) {
           final updated = _accounts[current].copyWith(
-            recoverAt: now.add(Duration(hours: _config.accountRecoverHours.clamp(1, 168))),
+            recoverAt: now.add(
+              Duration(hours: _config.accountRecoverHours.clamp(1, 168)),
+            ),
           );
           _accounts[current] = updated;
           _syncAccount(updated);
@@ -1685,8 +1788,11 @@ class LocalClientController extends ChangeNotifier {
     required PayChannel channel,
     String? orderNo,
     bool extractSchema = false,
+    DateTime? deadline,
+    bool Function()? isTimedOut,
     VoidCallback? onNotStarted,
     VoidCallback? onUnsupportedPtcode,
+    VoidCallback? onLocalError,
   }) async {
     final reqNo = (orderNo != null && orderNo.trim().isNotEmpty)
         ? orderNo.trim()
@@ -1728,18 +1834,37 @@ class LocalClientController extends ChangeNotifier {
     }
 
     try {
-      final res = await _runCreate(picked, amount, channel, extractSchema);
+      final res = await _runCreate(
+        picked,
+        amount,
+        channel,
+        extractSchema,
+        deadline: deadline,
+      );
       if (res.skipped || res.notStarted) onNotStarted?.call();
+      if (res.localError) onLocalError?.call();
       if (res.skipped) return null;
       if (res.unsupportedPtcode) onUnsupportedPtcode?.call();
+      final timedOut = isTimedOut?.call() == true;
       final created = recordOrderAttempt(
         accountId: picked.id,
         amount: amount,
         channel: channel,
         result: res,
-        orderNo: reqNo,
+        orderNo: timedOut ? '' : reqNo,
       );
-      if (created == null) return null;
+      if (created == null || timedOut) {
+        if (created != null && timedOut) {
+          addLog(
+            category: LogCategory.order,
+            action: 'order.timeout_to_pool',
+            message:
+                '超时建单延迟完成，已自动入码池 ¥${formatAmount(amount)} [${channel.name}] 交易号:${created.tradeNo.isEmpty ? created.id : created.tradeNo}',
+            notify: false,
+          );
+        }
+        return null;
+      }
       return DispatchResult(order: created, fromPool: false);
     } finally {
       _dispatchingAccountIds.remove(picked.id);
@@ -1789,6 +1914,83 @@ class LocalClientController extends ChangeNotifier {
       emitNotice('已批量创建 $created 笔真实订单放入码池', tone: BadgeTone.success);
     }
     return created;
+  }
+
+  /// 响应服务端按 env 开关下发的预拉分配任务，在设备就绪时批量补齐码池。
+  Future<int> handlePoolPrepull(List<Map<String, dynamic>> targets) async {
+    if (_disposed ||
+        !_loggedIn ||
+        !_deviceReady ||
+        onCreateOrderInWebView == null ||
+        _prepulling ||
+        versionBlocked ||
+        targets.isEmpty) {
+      return 0;
+    }
+    _prepulling = true;
+    var created = 0;
+    try {
+      final now = DateTime.now();
+      for (final t in targets) {
+        final amount = (t['amount'] as num?)?.toInt() ?? 0;
+        final channel = PayChannel.parse(t['ptcode']?.toString());
+        if (amount <= 0 || channel == null) continue;
+
+        final int missing;
+        if (t['add_count'] != null) {
+          missing = ((t['add_count'] as num?)?.toInt() ?? 0).clamp(0, 30);
+        } else {
+          final targetCount = ((t['target_count'] as num?)?.toInt() ?? 1).clamp(
+            1,
+            30,
+          );
+          final existing = _orders
+              .where(
+                (o) =>
+                    o.product == _activeProductKey &&
+                    o.isPoolAvailable(now) &&
+                    o.amount == amount &&
+                    o.channel == channel,
+              )
+              .length;
+          missing = targetCount - existing;
+        }
+        if (missing <= 0) continue;
+
+        for (var i = 0; i < missing; i++) {
+          if (_disposed || !_loggedIn || !_deviceReady) {
+            return created;
+          }
+          final picked = _reserveAccount(amount: amount);
+          if (picked == null) return created;
+          try {
+            final res = await _runCreate(picked, amount, channel, false);
+            if (res.skipped) break;
+            final ord = recordOrderAttempt(
+              accountId: picked.id,
+              amount: amount,
+              channel: channel,
+              result: res,
+            );
+            if (res.unsupportedPtcode || res.localError) break;
+            if (ord != null) created++;
+          } finally {
+            _dispatchingAccountIds.remove(picked.id);
+          }
+        }
+      }
+      if (created > 0) {
+        addLog(
+          category: LogCategory.order,
+          action: 'pool.prepull',
+          message: '自动预拉码池成功创建 $created 笔订单',
+          notify: false,
+        );
+      }
+      return created;
+    } finally {
+      _prepulling = false;
+    }
   }
 
   /// 选中账号即预留，避免并发建单请求在等待期间重复命中同一账号。
@@ -1945,6 +2147,8 @@ class LocalClientController extends ChangeNotifier {
       emitNotice('未挂载查单执行器，无法查询支付状态', tone: BadgeTone.warn);
       return;
     }
+    final added = _pollingOrderIds.add(orderId);
+    if (added) notifyListeners();
     emitNotice('正在查单…', tone: BadgeTone.info);
     final bool paid;
     try {
@@ -1952,6 +2156,10 @@ class LocalClientController extends ChangeNotifier {
     } catch (error) {
       emitNotice('查单未确认：$error', tone: BadgeTone.warn);
       return;
+    } finally {
+      if (added && _pollingOrderIds.remove(orderId)) {
+        notifyListeners();
+      }
     }
     if (paid) {
       markOrderPaid(orderId);
@@ -2022,6 +2230,7 @@ class LocalClientController extends ChangeNotifier {
     final id = webSessionId(accountId);
     _browsing.remove(accountId);
     WebSession.closeBrowser(id);
+    removeFingerprint(id);
     _accounts.removeWhere((a) => a.id == accountId);
     unawaited(_clearWebSession(id));
     final ids = _prefs.confirmedSessions(_sessionScope)..remove(id);

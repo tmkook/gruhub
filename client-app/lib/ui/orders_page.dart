@@ -45,6 +45,14 @@ class _OrdersPageState extends State<OrdersPage> {
     }
   }
 
+  String _queryTaskLabel(LocalOrderRecord order) {
+    if (order.status == OrderRecordStatus.paid) return '已支付';
+    final active =
+        widget.controller.isOrderQueryRunning(order.id) ||
+        widget.controller.hasAutoQueryTask(order);
+    return active ? '进行中（每 20 秒，持续 10 分钟）' : '已过期';
+  }
+
   Future<void> _showOrderDetailDialog(LocalOrderRecord order) async {
     final accountLabel = order.accountUid.isNotEmpty
         ? '${order.accountNickname} (${order.accountUid})'
@@ -109,6 +117,8 @@ class _OrdersPageState extends State<OrdersPage> {
                   onCopy: () => copyText('Schema 链接', order.schemaUrl),
                 ),
               ],
+              const Divider(height: 16, color: GruPayColors.border),
+              _DetailRow(label: '查单任务', value: _queryTaskLabel(order)),
             ],
           ),
         ),
@@ -283,8 +293,14 @@ class _OrdersPageState extends State<OrdersPage> {
             _OrderCard(
               order: order,
               now: now,
+              isQueryRunning: widget.controller.isOrderQueryRunning(order.id),
+              hasAutoQueryTask: widget.controller.hasAutoQueryTask(
+                order,
+                now: now,
+              ),
               onDetail: () => _showOrderDetailDialog(order),
-              onQuery: order.status != OrderRecordStatus.paid &&
+              onQuery:
+                  order.status != OrderRecordStatus.paid &&
                       order.tradeNo.trim().isNotEmpty
                   ? () => widget.controller.queryOrderStatus(order.id)
                   : null,
@@ -306,6 +322,8 @@ class _OrderCard extends StatelessWidget {
   const _OrderCard({
     required this.order,
     required this.now,
+    required this.isQueryRunning,
+    required this.hasAutoQueryTask,
     required this.onDetail,
     required this.onQuery,
     required this.onNotify,
@@ -313,6 +331,8 @@ class _OrderCard extends StatelessWidget {
 
   final LocalOrderRecord order;
   final DateTime now;
+  final bool isQueryRunning;
+  final bool hasAutoQueryTask;
   final VoidCallback onDetail;
   final VoidCallback? onQuery;
   final VoidCallback? onNotify;
@@ -406,18 +426,39 @@ class _OrderCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          // 第二行：订单号 ｜ 右侧时间
+          // 第二行：订单号 + 查单状态 ｜ 右侧时间
           Row(
             children: [
               Expanded(
-                child: Text(
-                  '订单号：${order.orderNo.isNotEmpty ? order.orderNo : "未分配"}',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: GruPayColors.muted,
-                    fontFamily: 'monospace',
-                  ),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '订单号：${order.orderNo.isNotEmpty ? order.orderNo : "未分配"}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: GruPayColors.muted,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ),
+                    if (!isPaid) ...[
+                      const SizedBox(width: 10),
+                      Text(
+                        '查单：${(isQueryRunning || hasAutoQueryTask) ? "进行中" : "已过期"}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: (isQueryRunning || hasAutoQueryTask)
+                              ? GruPayColors.primary
+                              : GruPayColors.muted,
+                          fontWeight: (isQueryRunning || hasAutoQueryTask)
+                              ? FontWeight.w500
+                              : FontWeight.normal,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               const SizedBox(width: 8),

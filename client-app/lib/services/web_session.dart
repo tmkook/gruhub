@@ -10,7 +10,14 @@ import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_pla
     show ChannelController, InternalChannelController;
 import 'package:path_provider/path_provider.dart';
 
+import 'browser_fingerprint.dart';
+
+/// 专业指纹注入脚本（Client Hints / WebGL / Canvas / Audio / WebRTC / iframe 防逃逸）
+String fingerprintSpoofScript(BrowserFingerprint fingerprint) =>
+    FingerprintScriptBuilder.build(fingerprint);
+
 /// 模拟设备注入脚本（屏幕尺寸、平台与触点数量）；
+/// 通过原型链覆盖并伪装 Function.prototype.toString 为 [native code]，避免在实例上留自有属性痕迹；
 /// 全部缺省时返回空串表示不做伪装。
 String deviceSpoofScript({
   int screenWidth = 0,
@@ -24,43 +31,123 @@ String deviceSpoofScript({
       '''
         const w = $screenWidth, h = $screenHeight, dpr = $dpr;
         if (window.screen) {
-          define(window.screen, 'width', w);
-          define(window.screen, 'height', h);
-          define(window.screen, 'availWidth', w);
-          define(window.screen, 'availHeight', h);
+          defineProto(window.screen, 'width', w);
+          defineProto(window.screen, 'height', h);
+          defineProto(window.screen, 'availWidth', w);
+          defineProto(window.screen, 'availHeight', h);
         }
-        define(window, 'outerWidth', w);
-        define(window, 'outerHeight', h);
-        define(window, 'innerWidth', w);
-        define(window, 'innerHeight', h);
-        define(window, 'devicePixelRatio', dpr);''',
+        defineOwn(window, 'outerWidth', w);
+        defineOwn(window, 'outerHeight', h);
+        defineOwn(window, 'innerWidth', w);
+        defineOwn(window, 'innerHeight', h);
+        defineOwn(window, 'devicePixelRatio', dpr);''',
     if (platform.isNotEmpty)
-      'define(navigator, \'platform\', ${jsonEncode(platform)});',
+      'defineProto(navigator, \'platform\', ${jsonEncode(platform)});',
     if (maxTouchPoints > 0)
-      "define(navigator, 'maxTouchPoints', $maxTouchPoints);",
+      "defineProto(navigator, 'maxTouchPoints', $maxTouchPoints);",
   ];
   if (parts.isEmpty) return '';
   return '''
       (() => {
-        const define = (obj, prop, val) => {
-          try { Object.defineProperty(obj, prop, { get: () => val, configurable: true }); } catch {}
+        const nativeStrings = new WeakMap();
+        const origToString = Function.prototype.toString;
+        const maskedToString = function toString() {
+          return nativeStrings.has(this) ? nativeStrings.get(this) : origToString.call(this);
+        };
+        nativeStrings.set(maskedToString, 'function toString() { [native code] }');
+        try {
+          Object.defineProperty(Function.prototype, 'toString', {
+            value: maskedToString,
+            writable: true,
+            configurable: true,
+          });
+        } catch {}
+        const makeGetter = (prop, val) => {
+          const fn = function() { return val; };
+          try { Object.defineProperty(fn, 'name', { value: 'get ' + prop, configurable: true }); } catch {}
+          nativeStrings.set(fn, 'function get ' + prop + '() { [native code] }');
+          return fn;
+        };
+        const defineProto = (obj, prop, val) => {
+          if (!obj) return;
+          const proto = Object.getPrototypeOf(obj) || obj;
+          const target = Object.prototype.hasOwnProperty.call(proto, prop) ? proto : obj;
+          const desc = Object.getOwnPropertyDescriptor(target, prop);
+          if (desc && desc.configurable === false) return;
+          try {
+            Object.defineProperty(target, prop, {
+              get: makeGetter(prop, val),
+              enumerable: desc ? desc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
+        };
+        const defineOwn = (obj, prop, val) => {
+          if (!obj) return;
+          const desc = Object.getOwnPropertyDescriptor(obj, prop);
+          if (desc && desc.configurable === false) return;
+          try {
+            Object.defineProperty(obj, prop, {
+              get: makeGetter(prop, val),
+              enumerable: desc ? desc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
         };
         ${parts.join('\n        ')}
       })();
     ''';
 }
 
-/// 后台/无头视图伪装成可见且有焦点，避免站点用 visibilityState 与 hasFocus 判定自动化。
+/// 后台/无头视图伪装成可见且有焦点，挂在 Document.prototype 上避免在 document 实例留自有属性。
 const visibilitySpoofScript = '''
   (() => {
-    const define = (obj, prop, value) => {
-      try { Object.defineProperty(obj, prop, { get: () => value, configurable: true }); } catch {}
+    const nativeStrings = new WeakMap();
+    const origToString = Function.prototype.toString;
+    const maskedToString = function toString() {
+      return nativeStrings.has(this) ? nativeStrings.get(this) : origToString.call(this);
     };
-    define(document, 'hidden', false);
-    define(document, 'visibilityState', 'visible');
-    define(document, 'webkitHidden', false);
-    define(document, 'webkitVisibilityState', 'visible');
-    try { document.hasFocus = () => true; } catch {}
+    nativeStrings.set(maskedToString, 'function toString() { [native code] }');
+    try {
+      Object.defineProperty(Function.prototype, 'toString', {
+        value: maskedToString,
+        writable: true,
+        configurable: true,
+      });
+    } catch {}
+    const docProto = Object.getPrototypeOf(document) || document;
+    const defineDocGetter = (prop, value) => {
+      const target = Object.prototype.hasOwnProperty.call(docProto, prop) ? docProto : document;
+      const desc = Object.getOwnPropertyDescriptor(target, prop);
+      if (desc && desc.configurable === false) return;
+      const fn = function() { return value; };
+      try { Object.defineProperty(fn, 'name', { value: 'get ' + prop, configurable: true }); } catch {}
+      nativeStrings.set(fn, 'function get ' + prop + '() { [native code] }');
+      try {
+        Object.defineProperty(target, prop, {
+          get: fn,
+          enumerable: desc ? desc.enumerable : true,
+          configurable: true,
+        });
+      } catch {}
+    };
+    defineDocGetter('hidden', false);
+    defineDocGetter('visibilityState', 'visible');
+    defineDocGetter('webkitHidden', false);
+    defineDocGetter('webkitVisibilityState', 'visible');
+    const hasFocusFn = function hasFocus() { return true; };
+    nativeStrings.set(hasFocusFn, 'function hasFocus() { [native code] }');
+    try {
+      const desc = Object.getOwnPropertyDescriptor(docProto, 'hasFocus');
+      if (!desc || desc.configurable !== false) {
+        Object.defineProperty(docProto, 'hasFocus', {
+          value: hasFocusFn,
+          writable: true,
+          enumerable: desc ? desc.enumerable : true,
+          configurable: true,
+        });
+      }
+    } catch {}
     const notify = () => {
       try { document.dispatchEvent(new Event('visibilitychange')); } catch {}
       try { window.dispatchEvent(new Event('focus')); } catch {}
@@ -271,13 +358,25 @@ class WebSession {
     return WebSession._(id, environment);
   }
 
-  static Future<WebSession> open(String id) async {
+  static Future<WebSession> open(
+    String id, {
+    BrowserFingerprint? fingerprint,
+  }) async {
     if (!_valid.hasMatch(id)) throw ArgumentError('无效浏览器会话标识');
     if (Platform.isWindows) {
       final dir = await _folder(id);
       await dir.create(recursive: true);
+      final args = <String>[
+        '--disable-blink-features=AutomationControlled',
+        if (fingerprint?.blockWebRtc == true)
+          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+        if (fingerprint?.proxy.toBrowserArg() case final proxyArg?) proxyArg,
+      ];
       final environment = await WebViewEnvironment.create(
-        settings: WebViewEnvironmentSettings(userDataFolder: dir.path),
+        settings: WebViewEnvironmentSettings(
+          userDataFolder: dir.path,
+          additionalBrowserArguments: args.join(' '),
+        ),
       );
       return WebSession.windows(id, environment);
     }

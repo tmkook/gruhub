@@ -42,8 +42,13 @@ export interface DeviceRow {
   ready_account_count: number;
   free_slots: number;
   pool_count: number;
+  fail_count: number;
   last_seen_at: number | null;
   created_at: number;
+}
+
+export interface DeviceListRow extends DeviceRow {
+  username: string;
 }
 
 export interface AccountRow {
@@ -65,6 +70,7 @@ export interface AccountRow {
   user_agent: string;
   recharge_target: string;
   weight: number;
+  fail_count: number;
   balance: number;
   daily_limit: number;
   total_limit: number;
@@ -83,6 +89,11 @@ export interface AccountRow {
   recover_at: number | null;
   last_order_at: number | null;
   created_at: number;
+}
+
+export interface AccountListRow extends AccountRow {
+  username: string;
+  device_name: string;
 }
 
 export interface OrderRow {
@@ -379,6 +390,41 @@ export class ClientServerDb {
     this.sqlite.run('UPDATE devices SET online = 0;');
   }
 
+  /** 建单失败时增加失败计数，用于后续派单降权（可区分账号级与设备级故障）。 */
+  recordDispatchFailure(
+    deviceId: string,
+    accountKey: string,
+    opts?: { deviceFailure?: boolean },
+  ): void {
+    const deviceFailure = opts?.deviceFailure ?? true;
+    this.sqlite
+      .transaction(() => {
+        if (deviceFailure) {
+          this.sqlite
+            .query('UPDATE devices SET fail_count = fail_count + 1 WHERE device_id = ?')
+            .run(deviceId);
+        }
+        this.sqlite
+          .query('UPDATE accounts SET fail_count = fail_count + 1 WHERE account_key = ?')
+          .run(accountKey);
+      })
+      .immediate();
+  }
+
+  /** 建单成功后清零设备与账号失败计数。 */
+  clearDispatchFailure(deviceId: string, accountKey: string): void {
+    this.sqlite
+      .transaction(() => {
+        this.sqlite
+          .query('UPDATE devices SET fail_count = 0 WHERE device_id = ? AND fail_count > 0')
+          .run(deviceId);
+        this.sqlite
+          .query('UPDATE accounts SET fail_count = 0 WHERE account_key = ? AND fail_count > 0')
+          .run(accountKey);
+      })
+      .immediate();
+  }
+
   getDeviceByDeviceId(deviceId: string): DeviceRow | null {
     return (
       this.sqlite
@@ -399,31 +445,32 @@ export class ClientServerDb {
     online?: number;
     limit?: number;
     offset?: number;
-  }): { items: DeviceRow[]; total: number } {
+  }): { items: DeviceListRow[]; total: number } {
     const clauses: string[] = [];
     const params: (string | number)[] = [];
     if (typeof filter?.userId === 'number' && Number.isFinite(filter.userId)) {
-      clauses.push('user_id = ?');
+      clauses.push('d.user_id = ?');
       params.push(filter.userId);
     }
     if (filter?.productName) {
-      clauses.push('product_name = ?');
+      clauses.push('d.product_name = ?');
       params.push(filter.productName);
     }
     if (filter?.online === 0 || filter?.online === 1) {
-      clauses.push('online = ?');
+      clauses.push('d.online = ?');
       params.push(filter.online);
     }
+    const from = 'FROM devices d JOIN users u ON u.id = d.user_id';
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const total =
       this.sqlite
-        .query<{ c: number }, (string | number)[]>(`SELECT COUNT(*) AS c FROM devices ${where}`)
+        .query<{ c: number }, (string | number)[]>(`SELECT COUNT(*) AS c ${from} ${where}`)
         .get(...params)?.c ?? 0;
     const limit = Math.min(Math.max(filter?.limit ?? 100, 1), 500);
     const offset = Math.max(filter?.offset ?? 0, 0);
     const items = this.sqlite
-      .query<DeviceRow, (string | number)[]>(
-        `SELECT * FROM devices ${where} ORDER BY online DESC, last_seen_at DESC, id DESC LIMIT ? OFFSET ?`,
+      .query<DeviceListRow, (string | number)[]>(
+        `SELECT d.*, u.username ${from} ${where} ORDER BY d.online DESC, d.last_seen_at DESC, d.id DESC LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset);
     return { items, total };
@@ -600,39 +647,42 @@ export class ClientServerDb {
     keyword?: string;
     limit?: number;
     offset?: number;
-  }): { items: AccountRow[]; total: number } {
+  }): { items: AccountListRow[]; total: number } {
     const clauses: string[] = [];
     const params: (string | number)[] = [];
     if (filter?.deviceId) {
-      clauses.push('device_id = ?');
+      clauses.push('a.device_id = ?');
       params.push(filter.deviceId);
     }
     if (filter?.productName) {
-      clauses.push('product_name = ?');
+      clauses.push('a.product_name = ?');
       params.push(filter.productName);
     }
     if (filter?.acceptStatus) {
-      clauses.push('accept_status = ?');
+      clauses.push('a.accept_status = ?');
       params.push(filter.acceptStatus);
     }
     if (filter?.accountStatus) {
-      clauses.push('account_status = ?');
+      clauses.push('a.account_status = ?');
       params.push(filter.accountStatus);
     }
     if (filter?.keyword) {
-      clauses.push('(nickname LIKE ? OR external_id LIKE ?)');
-      params.push(`%${filter.keyword}%`, `%${filter.keyword}%`);
+      clauses.push('(a.nickname LIKE ? OR a.external_id LIKE ? OR u.username LIKE ? OR d.name LIKE ?)');
+      const pattern = `%${filter.keyword}%`;
+      params.push(pattern, pattern, pattern, pattern);
     }
+    const from =
+      'FROM accounts a JOIN users u ON u.id = a.user_id JOIN devices d ON d.device_id = a.device_id';
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const total =
       this.sqlite
-        .query<{ c: number }, (string | number)[]>(`SELECT COUNT(*) AS c FROM accounts ${where}`)
+        .query<{ c: number }, (string | number)[]>(`SELECT COUNT(*) AS c ${from} ${where}`)
         .get(...params)?.c ?? 0;
     const limit = Math.min(Math.max(filter?.limit ?? 100, 1), 500);
     const offset = Math.max(filter?.offset ?? 0, 0);
     const items = this.sqlite
-      .query<AccountRow, (string | number)[]>(
-        `SELECT * FROM accounts ${where} ORDER BY weight DESC, created_at DESC LIMIT ? OFFSET ?`,
+      .query<AccountListRow, (string | number)[]>(
+        `SELECT a.*, u.username, d.name AS device_name ${from} ${where} ORDER BY a.weight DESC, a.created_at DESC LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset);
     return { items, total };
@@ -935,5 +985,162 @@ export class ClientServerDb {
       )
       .all(...params, limit, offset);
     return { items: items.map(readChannel), total };
+  }
+
+  /**
+   * 汇总某产品各在线设备的派单排序指标：
+   * - hasMatchingPool：是否存在与当前金额/支付方式精准匹配的可用码池单
+   * - maxWeight：可用账号最高权重
+   * - readyAccountCount：当前可用账号数（ready + normal 且未在本轮排除）
+   * - minAccountFailCount：可用账号最小失败次数（避免单号失败误伤同设备其他健康号）
+   */
+  getDeviceDispatchMetrics(
+    productName: string,
+    opts?: { amount?: number; ptcode?: PtCode; excludedAccounts?: string[] },
+  ): Map<
+    string,
+    {
+      hasMatchingPool: boolean;
+      maxWeight: number;
+      readyAccountCount: number;
+      minAccountFailCount: number;
+    }
+  > {
+    const now = Date.now();
+    const excludedJson = JSON.stringify(opts?.excludedAccounts ?? []);
+    const hasSpec = typeof opts?.amount === 'number' && opts.amount > 0 && !!opts.ptcode;
+    const rows = this.sqlite
+      .query<
+        {
+          device_id: string;
+          has_pool: number;
+          max_weight: number;
+          ready_count: number;
+          min_fail: number;
+        },
+        (string | number)[]
+      >(
+        `SELECT
+           a.device_id,
+           MAX(
+             CASE WHEN ? = 1 AND EXISTS(
+               SELECT 1 FROM orders o
+               WHERE o.account_key = a.account_key
+                 AND o.order_no = ''
+                 AND o.status = 'pending'
+                 AND (o.pay_url != '' OR o.schema_url != '')
+                 AND o.expires_at > ?
+                 AND o.amount = ?
+                 AND (CASE o.ptcode WHEN 'wx' THEN 'wechat' ELSE o.ptcode END) = ?
+             ) THEN 1 ELSE 0 END
+           ) AS has_pool,
+           MAX(a.weight) AS max_weight,
+           COUNT(*) AS ready_count,
+           MIN(a.fail_count) AS min_fail
+         FROM accounts a
+         JOIN users u ON u.id = a.user_id
+         WHERE a.product_name = ?
+           AND u.status = 'active'
+           AND a.accept_status = 'ready'
+           AND a.account_status = 'normal'
+           AND a.account_key NOT IN (SELECT value FROM json_each(?))
+         GROUP BY a.device_id`,
+      )
+      .all(
+        hasSpec ? 1 : 0,
+        now,
+        hasSpec ? opts!.amount! : 0,
+        hasSpec ? opts!.ptcode! : '',
+        productName,
+        excludedJson,
+      );
+
+    const map = new Map<
+      string,
+      {
+        hasMatchingPool: boolean;
+        maxWeight: number;
+        readyAccountCount: number;
+        minAccountFailCount: number;
+      }
+    >();
+    for (const r of rows) {
+      map.set(r.device_id, {
+        hasMatchingPool: r.has_pool === 1,
+        maxWeight: r.max_weight ?? 0,
+        readyAccountCount: r.ready_count ?? 0,
+        minAccountFailCount: r.min_fail ?? 0,
+      });
+    }
+    return map;
+  }
+
+  /** 仅当每分钟正式订单超过 30 笔时才统计近期金额与支付方式，供服务端下发批量预拉。 */
+  queryPoolPrepullTargets(
+    productName: string,
+    limit = 5,
+    rateWindowMs = 60 * 1000,
+    minOrdersPerMinute = 30,
+    statsWindowMs = 10 * 60 * 1000,
+  ): Array<{ amount: number; ptcode: PtCode; order_count: number; target_count: number }> {
+    const now = Date.now();
+    const recentCount =
+      this.sqlite
+        .query<{ c: number }, [string, number]>(
+          `SELECT COUNT(*) AS c FROM orders
+           WHERE product_name = ? AND order_no != '' AND created_at >= ?`,
+        )
+        .get(productName, now - rateWindowMs)?.c ?? 0;
+    if (recentCount <= minOrdersPerMinute) {
+      return [];
+    }
+
+    const since = now - statsWindowMs;
+    const rows = this.sqlite
+      .query<{ amount: number; ptcode: string; order_count: number }, [string, number, number]>(
+        `SELECT amount, CASE ptcode WHEN 'wx' THEN 'wechat' ELSE ptcode END AS ptcode, COUNT(*) AS order_count
+         FROM orders
+         WHERE product_name = ? AND order_no != '' AND created_at >= ? AND amount > 0
+         GROUP BY amount, CASE ptcode WHEN 'wx' THEN 'wechat' ELSE ptcode END
+         ORDER BY order_count DESC, MAX(created_at) DESC
+         LIMIT ?`,
+      )
+      .all(productName, since, Math.min(Math.max(limit, 1), 10));
+
+    const targets: Array<{
+      amount: number;
+      ptcode: PtCode;
+      order_count: number;
+      target_count: number;
+    }> = [];
+    for (const row of rows) {
+      if (!isPtCode(row.ptcode)) continue;
+      targets.push({
+        amount: row.amount,
+        ptcode: row.ptcode,
+        order_count: row.order_count,
+        target_count: Math.min(10, Math.max(1, Math.ceil(row.order_count / 3))),
+      });
+    }
+    return targets;
+  }
+
+  /** 统计当前全网各「金额+支付方式」可用码池余量。 */
+  countAvailablePoolBySpec(productName: string): Map<string, number> {
+    const rows = this.sqlite
+      .query<{ amount: number; ptcode: string; c: number }, [string, number]>(
+        `SELECT amount, CASE ptcode WHEN 'wx' THEN 'wechat' ELSE ptcode END AS ptcode, COUNT(*) AS c
+         FROM orders
+         WHERE product_name = ? AND order_no = '' AND status = 'pending'
+           AND (pay_url != '' OR schema_url != '') AND expires_at > ?
+         GROUP BY amount, CASE ptcode WHEN 'wx' THEN 'wechat' ELSE ptcode END`,
+      )
+      .all(productName, Date.now());
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      if (!isPtCode(row.ptcode)) continue;
+      counts.set(`${row.amount}:${row.ptcode}`, row.c);
+    }
+    return counts;
   }
 }

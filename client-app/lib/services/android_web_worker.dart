@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/client_models.dart';
 import '../ui/isolated_webview_page.dart';
 import '../ui/theme.dart';
+import 'browser_fingerprint.dart';
 import 'web_session.dart';
 import 'webview_order_executor.dart';
 
@@ -44,11 +45,24 @@ Future<void> runWebWorker({
         ),
       );
       await WidgetsBinding.instance.endOfFrame;
+      final rawDevices = job['devices'];
+      final deviceProfiles = rawDevices is List
+          ? rawDevices
+                .whereType<Map>()
+                .map((m) => DeviceProfile.fromJson(Map<String, dynamic>.from(m)))
+                .toList(growable: false)
+          : DeviceProfile.defaults;
+      final rawFp = job['fingerprint'];
+      final fp = rawFp is Map
+          ? BrowserFingerprint.fromJson(Map<String, dynamic>.from(rawFp))
+          : null;
       final route = MaterialPageRoute<bool>(
         builder: (_) => IsolatedWebViewPage(
           id: job['id'],
           script: job['script'],
           deviceProfile: DeviceProfile.fromJson(job['device']),
+          fingerprint: fp,
+          deviceProfiles: deviceProfiles,
           account: job['account'] == null
               ? null
               : LocalAccount.fromSyncMap(job['account']),

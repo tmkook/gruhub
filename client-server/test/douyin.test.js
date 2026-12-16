@@ -106,21 +106,43 @@ test('PC 接口尚未初始化时使用已就绪的移动端，检测阶段不�
 test('抖音错误在脚本内分类，异常与响应使用相同规则', async () => {
   const input = { price: 100, ptcode: 'wechat' };
   for (const [code, abnormalType] of [
-    [20003, 'authExpired'], ['4005436', 'authExpired'], [-666666, 'needsVerify'],
+    [20003, 'authExpired'], ['4005436', 'frequent'], [-666666, 'needsVerify'],
     [4005177, 'needsVerify'], [4005178, 'needsVerify'], [4005136, 'frequent'], [999, 'risk'],
   ]) {
     const { adapter, store } = fixture({ status_code: code });
-    expect(await adapter.createOrder(input)).toMatchObject({ ok: false, code, abnormalType });
+    const resp = await adapter.createOrder(input);
+    expect(resp).toMatchObject({ ok: false, code, abnormalType });
+    expect(resp.reason).toContain(`code=${code}`);
     store.createOrder = async () => { throw { data: { status_code: code } }; };
-    expect(await adapter.createOrder(input)).toMatchObject({ ok: false, code, abnormalType });
+    const thrown = await adapter.createOrder(input);
+    expect(thrown).toMatchObject({ ok: false, code, abnormalType });
+    expect(thrown.reason).toContain(`code=${code}`);
   }
+  const { adapter: freq436 } = fixture({ status_code: 4005436 });
+  const r436 = await freq436.createOrder(input);
+  expect(r436.abnormalType).toBe('frequent');
+  expect(r436.reason).toBe('操作频繁，充值功能暂时受限 (code=4005436)');
+
+  const { adapter: promptExtra } = fixture({
+    status_code: 4005436,
+    extra: { prompt: { Prompt: '你的账号由于操作频繁，导致充值功能暂时受限' } },
+  });
+  const rExtra = await promptExtra.createOrder(input);
+  expect(rExtra.abnormalType).toBe('frequent');
+  expect(rExtra.reason).toBe('你的账号由于操作频繁，导致充值功能暂时受限 (code=4005436)');
+
   const { adapter } = fixture({ status_code: 999, data: { prompts: '操作频繁' } });
-  expect((await adapter.createOrder(input)).abnormalType).toBe('frequent');
+  const freq = await adapter.createOrder(input);
+  expect(freq.abnormalType).toBe('frequent');
+  expect(freq.reason).toBe('操作频繁 (code=999)');
 });
 
-test('站点抛异常且无错误码时先确认登录态，登录失效记未登录而不是风控', async () => {
+test('站点抛异常且无错误码时先确认登录态，仅明确未登录时记登录失效', async () => {
   const input = { price: 100, ptcode: 'wechat' };
-  const expired = fixture({}, [{ status_code: 0, data: {} }]);
+  const expired = fixture({}, [
+    { status_code: 0, data: { user_info: [] } },
+    { status_code: 0, data: {} },
+  ]);
   expired.store.createOrder = async () => {
     throw {};
   };
@@ -130,16 +152,47 @@ test('站点抛异常且无错误码时先确认登录态，登录失效记未�
     abnormalType: 'authExpired',
   });
 
-  const alive = fixture({}, [{ status_code: 0, user: { uid: '7' } }]);
-  alive.store.createOrder = async () => {
+  const expiredByCode = fixture({}, [{ status_code: 20003 }]);
+  expiredByCode.store.createOrder = async () => {
     throw {};
   };
-  const unknown = await alive.adapter.createOrder(input);
+  expect((await expiredByCode.adapter.createOrder(input)).abnormalType).toBe('authExpired');
+
+  const aliveByCache = fixture({}, [
+    { status_code: 0, data: { user_info: [{ is_current_user: true, short_id: '7' }] } },
+  ]);
+  aliveByCache.store.createOrder = async () => {
+    throw {};
+  };
+  const unknown = await aliveByCache.adapter.createOrder(input);
   expect(unknown.ok).toBeFalse();
   expect(unknown.abnormalType).toBeUndefined();
   expect(unknown.reason).toContain('未返回原因');
 
-  const loginMessage = fixture({}, [{ status_code: 0, user: { uid: '7' } }]);
+  // 探测接口失败或被风控拦截时不能误判登录失效。
+  const probeFailed = fixture({}, []);
+  probeFailed.store.createOrder = async () => {
+    throw new Error('网络超时');
+  };
+  expect(await probeFailed.adapter.createOrder(input)).toMatchObject({
+    ok: false,
+    reason: '网络超时',
+    abnormalType: 'risk',
+  });
+
+  const probeRisk = fixture({}, [{ status_code: 99999 }, { status_code: 10001 }]);
+  probeRisk.store.createOrder = async () => {
+    throw { data: { prompts: '当前登录环境异常，请稍后再试' } };
+  };
+  expect(await probeRisk.adapter.createOrder(input)).toMatchObject({
+    ok: false,
+    reason: '当前登录环境异常，请稍后再试',
+    abnormalType: 'risk',
+  });
+
+  const loginMessage = fixture({}, [
+    { status_code: 0, data: { user_info: [{ is_current_user: true }] } },
+  ]);
   loginMessage.store.createOrder = async () => {
     throw new Error('用户未登录');
   };
@@ -163,7 +216,7 @@ test('收银台按渠道取链接，PC 收银台要求确认以返回二维码�
   ]) {
     const order = await adapter.createOrder({ price: 100, ptcode });
     expect(order).toMatchObject({ ok: true, orderId: 'T', payUrl, needsConfirm });
-    expect(calls.at(-1).skipConfirm).toBe(ptcode === 'cashier');
+    expect(calls.at(-1).skipConfirm).toBeTrue();
   }
   expect(store.selectedCombo.price).toBe(100);
   for (const ptcode of ['bank', 'card', 'unionpay', 'transfer', 'crypto', 'other', 'wallet', 'ecny', 'wx', 'qrcode', 'unknown', 'constructor']) {

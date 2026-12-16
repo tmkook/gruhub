@@ -178,7 +178,7 @@ describe('client-server end-to-end', () => {
     expect(welcome.scripts).toBe(product.scripts);
     expect(welcome.script_sha256).toBe(product.script_sha256);
 
-    // 4. Heartbeat updates in-memory ping_ms (not stored in SQLite)
+    // 4. Heartbeat updates device capacity and readiness (no ping_ms)
     const pongPromise = waitMsg('server.pong');
     ws.send(
       JSON.stringify({
@@ -186,7 +186,6 @@ describe('client-server end-to-end', () => {
         type: 'client.heartbeat',
         ts: Date.now(),
         data: {
-          ping_ms: 42,
           device_ready: true,
           capacity: { account_count: 1, ready_account_count: 1, free_slots: 2, pool_available_count: 1 },
         },
@@ -198,11 +197,13 @@ describe('client-server end-to-end', () => {
       headers: { authorization: `Bearer ${apiKey}` },
     });
     const devJson = (await devResp.json()) as {
-      data: Array<{ device_id: string; product_name: string; ping_ms: number }>;
+      data: Array<{ device_id: string; product_name: string; online: number; ready: number }>;
     };
     const dev = devJson.data.find((d) => d.device_id === 'DEV_TEST_01');
     expect(dev?.product_name).toBe('douyin');
-    expect(dev?.ping_ms).toBe(42);
+    expect(dev?.online).toBe(1);
+    expect(dev?.ready).toBe(1);
+    expect(dev).not.toHaveProperty('ping_ms');
 
     // 5. Account sync: client -> server (account.upsert) -> HTTP PUT -> server -> client (account.sync)
     ws.send(

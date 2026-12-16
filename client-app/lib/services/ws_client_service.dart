@@ -548,6 +548,18 @@ class WsClientService {
         unawaited(_handleCreateOrderReq(data));
         break;
 
+      case 'pool.prepull':
+        final prod = data['product_name']?.toString().trim() ?? '';
+        if (prod.isNotEmpty && prod != controller.productName) break;
+        final rawTargets = data['targets'];
+        if (rawTargets is List) {
+          final targets = rawTargets.whereType<Map<String, dynamic>>().toList(
+            growable: false,
+          );
+          unawaited(controller.handlePoolPrepull(targets));
+        }
+        break;
+
       case 'order.paid.ack':
         final orderNo = data['order_no']?.toString() ?? '';
         // 空单号会误匹配到尚未绑定单号的测试单/池单。
@@ -627,31 +639,68 @@ class WsClientService {
       return;
     }
     final extractSchema = data['extract_schema'] == true;
+    final timeoutMs = ((data['timeout_ms'] as num?)?.toInt() ?? 10000).clamp(
+      1000,
+      10000,
+    );
+    final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs));
 
     var unsupportedPtcode = false;
+    var localError = false;
     var notStarted = !controller.deviceReady;
+    var timedOut = false;
+    var replied = false;
+
+    Timer? timeoutTimer;
+    if (!notStarted) {
+      timeoutTimer = Timer(Duration(milliseconds: timeoutMs), () {
+        if (replied) return;
+        timedOut = true;
+        replied = true;
+        if (_channel != connection) return;
+        _send('order.create.ack', {
+          'req_id': reqId,
+          'order_no': orderNo,
+          'ok': false,
+          'error_code': 'TIMEOUT',
+          'local_error': true,
+          'error_message': '单账号建单超过 ${(timeoutMs / 1000).ceil()} 秒超时',
+        });
+      });
+    }
+
     final result = notStarted
         ? null
         : await controller.dispatchOrMatchPool(
+            deadline: deadline,
+            isTimedOut: () => timedOut,
             onNotStarted: () => notStarted = true,
             onUnsupportedPtcode: () => unsupportedPtcode = true,
+            onLocalError: () => localError = true,
             accountKey: data['account_key']?.toString(),
             amount: amount,
             channel: ptcode,
             orderNo: orderNo,
             extractSchema: extractSchema,
           );
+    timeoutTimer?.cancel();
 
-    if (_channel != connection) return;
+    if (replied || timedOut || _channel != connection) return;
+    replied = true;
     if (result == null) {
       _send('order.create.ack', {
         'req_id': reqId,
         'order_no': orderNo,
         'ok': false,
+        'local_error': localError,
         'error_code': unsupportedPtcode
             ? 'UNSUPPORTED_PTCODE'
-            : notStarted ? 'NOT_STARTED' : 'CREATE_FAILED',
-        'error_message': unsupportedPtcode ? '当前产品暂不支持该支付方式' : '码池无匹配订单或 WebView 建单失败',
+            : notStarted
+                ? 'NOT_STARTED'
+                : 'CREATE_FAILED',
+        'error_message': unsupportedPtcode
+            ? '当前产品暂不支持该支付方式'
+            : '码池无匹配订单或 WebView 建单失败',
       });
       return;
     }

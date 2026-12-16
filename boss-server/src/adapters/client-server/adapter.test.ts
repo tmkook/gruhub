@@ -46,11 +46,11 @@ test("手填适配器与 JSON 对象，拒绝旧键、错误类型及非法超�
   const raw = parse('{"product":"douyin","scheme":true,"timeout":1500}').adapter_config;
   expect(getAdapter("client-server", "wechat", raw).config).toEqual({ scheme: true, timeout: 1500 });
   expect(getAdapter("client-server", "cashier", raw).config).toEqual({ timeout: 1500 });
-  expect(adapterConfig.parse({})).toEqual({ product: "douyin", scheme: false, timeout: 25000 });
+  expect(adapterConfig.parse({})).toEqual({ product: "douyin", scheme: false, timeout: 60000 });
   for (const key of ["product_name", "timeout_ms", "extract_schema", "gatewayPayType", "ptcode"]) {
     expect(() => getAdapter("client-server", "wechat", { [key]: "invalid" })).toThrow();
   }
-  for (const timeout of [999, 60001, 1500.5, "25000"]) {
+  for (const timeout of [999, 60001, 1500.5, "60000"]) {
     expect(() => getAdapter("client-server", "wechat", { timeout })).toThrow();
   }
 });

@@ -9,6 +9,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'services/local_client_controller.dart';
 import 'services/android_web_worker.dart';
+import 'services/browser_task_manager.dart';
 import 'services/webview_order_executor.dart';
 import 'services/ws_client_service.dart';
 import 'ui/app_shell.dart';
@@ -160,6 +161,7 @@ class GruPayApp extends StatefulWidget {
 
 class _GruPayAppState extends State<GruPayApp> with WidgetsBindingObserver {
   late final LocalClientController _controller;
+  late final BrowserTaskManager _taskManager;
   late final bool _ownsController;
   WsClientService? _wsService;
 
@@ -169,8 +171,9 @@ class _GruPayAppState extends State<GruPayApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? LocalClientController();
+    _taskManager = BrowserTaskManager(_controller);
     if (_ownsController) {
-      WebViewOrderExecutor(_controller).attach();
+      WebViewOrderExecutor(_controller, taskManager: _taskManager).attach();
       _wsService = WsClientService(_controller)..attach();
       if (_isDesktop) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -185,6 +188,7 @@ class _GruPayAppState extends State<GruPayApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _wsService?.dispose();
+    _taskManager.dispose();
     if (_ownsController) {
       _controller.dispose();
     }
@@ -208,7 +212,7 @@ class _GruPayAppState extends State<GruPayApp> with WidgetsBindingObserver {
           debugShowCheckedModeBanner: false,
           theme: buildGruPayTheme(),
           home: _controller.loggedIn
-              ? AppShell(controller: _controller)
+              ? AppShell(controller: _controller, taskManager: _taskManager)
               : LoginPage(controller: _controller),
         );
       },

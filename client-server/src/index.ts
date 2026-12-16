@@ -10,6 +10,7 @@ export function startServer(options?: {
   dbPath?: string;
   apiKey?: string;
   releases?: ReleaseOptions;
+  poolPrepullEnabled?: boolean;
 }) {
   const port = options?.port ?? Number(process.env.PORT ?? 8787);
   const dbPath =
@@ -18,6 +19,9 @@ export function startServer(options?: {
     join(process.cwd(), 'data', 'client-server.db');
   const apiKey = options?.apiKey ?? process.env.API_KEY ?? 'dev-api-key';
   if (!apiKey) throw new Error('请配置 API_KEY');
+  const poolPrepullEnabled =
+    options?.poolPrepullEnabled ??
+    ['1', 'true'].includes((process.env.POOL_PREPULL_ENABLED ?? '').trim().toLowerCase());
   const config = options?.releases ?? {
     baseUrl: process.env.RELEASE_BASE_URL ?? '',
     token: process.env.RELEASE_UPLOAD_TOKEN ?? '',
@@ -26,11 +30,12 @@ export function startServer(options?: {
   const releases = config.baseUrl ? new ReleaseStore(config) : undefined;
   const db = new ClientServerDb(dbPath);
   db.markAllDevicesOffline();
-  const hub = new WsHub(db, apiKey, releases);
+  const hub = new WsHub(db, apiKey, releases, poolPrepullEnabled);
   const app = createApp({ db, hub, apiKey });
   releases?.register(app, (platform) => hub.notifyUpdate(platform));
   const server = Bun.serve<WsClientData>({
     port,
+    idleTimeout: 70,
     maxRequestBodySize: maxReleaseBytes,
     hostname: port === 0 ? "127.0.0.1" : process.env.HOST || undefined,
     fetch(req, srv) {
@@ -93,7 +98,14 @@ export function startServer(options?: {
     },
   });
 
-  return { server, db, hub, apiKey };
+  const prepullTimer = poolPrepullEnabled
+    ? setInterval(() => {
+        hub.pushPoolPrepull();
+      }, 60_000)
+    : undefined;
+  prepullTimer?.unref?.();
+
+  return { server, db, hub, apiKey, prepullTimer };
 }
 
 if (import.meta.main) {

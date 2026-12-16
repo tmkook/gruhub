@@ -5,6 +5,7 @@ import '../models/client_models.dart';
 import '../services/keep_alive_service.dart';
 import '../services/local_client_controller.dart';
 import 'device_profiles_page.dart';
+import 'logs_page.dart';
 import 'theme.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -346,6 +347,21 @@ class SettingsPage extends StatelessWidget {
           ],
         ),
         _SettingsGroup(
+          title: '系统与日志',
+          children: [
+            _InfoTile(
+              icon: Icons.article_outlined,
+              label: '运行日志',
+              value: '${controller.logs.length} 条',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => _LogsDetailPage(controller: controller),
+                ),
+              ),
+            ),
+          ],
+        ),
+        _SettingsGroup(
           title: '版本与更新',
           children: [
             _InfoTile(
@@ -418,6 +434,37 @@ class SettingsPage extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _LogsDetailPage extends StatelessWidget {
+  const _LogsDetailPage({required this.controller});
+
+  final LocalClientController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) => Scaffold(
+        appBar: AppBar(
+          backgroundColor: GruPayColors.surface,
+          surfaceTintColor: Colors.transparent,
+          title: const Text(
+            '运行日志',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+          ),
+          bottom: const PreferredSize(
+            preferredSize: Size.fromHeight(1),
+            child: Divider(height: 1, color: GruPayColors.border),
+          ),
+        ),
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+          child: LogsPage(controller: controller),
+        ),
+      ),
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/client_models.dart';
+import '../services/browser_fingerprint.dart';
 import '../services/local_client_controller.dart';
 import 'theme.dart';
 
@@ -249,10 +250,18 @@ class DeviceProfilesPage extends StatelessWidget {
                                     tone: BadgeTone.info,
                                     showDot: false,
                                   ),
+                                  if (FingerprintGenerator.isRecommendedForHost(p)) ...[
+                                    const SizedBox(width: 6),
+                                    const PillBadge(
+                                      text: '当前平台推荐',
+                                      tone: BadgeTone.success,
+                                      showDot: false,
+                                    ),
+                                  ],
                                   if (p.builtin) ...[
                                     const SizedBox(width: 6),
                                     const PillBadge(
-                                      text: '默认',
+                                      text: '模板',
                                       tone: BadgeTone.neutral,
                                       showDot: false,
                                     ),

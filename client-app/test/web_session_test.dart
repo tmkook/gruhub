@@ -253,7 +253,7 @@ void main() {
   test('设备伪装按 UA 注入屏幕尺寸、平台与触点', () {
     expect(deviceSpoofScript(), '');
     final mac = deviceSpoofScript(platform: 'MacIntel');
-    expect(mac, contains('define(navigator, \'platform\', "MacIntel");'));
+    expect(mac, contains('defineProto(navigator, \'platform\', "MacIntel");'));
     expect(mac, isNot(contains('maxTouchPoints')));
     final android = deviceSpoofScript(
       screenWidth: 412,
@@ -263,9 +263,12 @@ void main() {
       maxTouchPoints: 5,
     );
     expect(android, contains('const w = 412, h = 915, dpr = 2.625;'));
-    expect(android, contains("define(window.screen, 'width', w);"));
-    expect(android, contains('define(navigator, \'platform\', "Linux armv8l");'));
-    expect(android, contains("define(navigator, 'maxTouchPoints', 5);"));
+    expect(android, contains("defineProto(window.screen, 'width', w);"));
+    expect(
+      android,
+      contains('defineProto(navigator, \'platform\', "Linux armv8l");'),
+    );
+    expect(android, contains("defineProto(navigator, 'maxTouchPoints', 5);"));
   });
 
   test('内置设备的平台与触点同 UA 一致，配置可持久化', () {

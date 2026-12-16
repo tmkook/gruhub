@@ -27,20 +27,34 @@
     );
   const text = (value) => String(value ?? '').trim();
   const fail = (reason) => ({ ok: false, reason });
+  const AUTH_EXPIRED_CODES = new Set([8, 20003]);
+  const FREQUENT_CODES = new Set([4005136, 4005436]);
+  const AUTH_EXPIRED_RE = /未登录|请先?登录|重新登录|登录已?(?:过期|失效)/;
   function orderFailure(code, reason) {
-    const status = Number(code);
+    const status = code == null ? NaN : Number(code);
+    const msg = text(reason);
     let abnormalType = 'risk';
-    if (status === 20003 || status === 4005436) abnormalType = 'authExpired';
+    if (AUTH_EXPIRED_CODES.has(status)) abnormalType = 'authExpired';
     else if ([-666666, 4005177, 4005178].includes(status)) abnormalType = 'needsVerify';
-    else if (text(reason).includes('登录')) abnormalType = 'authExpired';
-    else if (status === 4005136 || text(reason).includes('频繁')) abnormalType = 'frequent';
-    return { ok: false, code, reason, abnormalType };
+    else if (AUTH_EXPIRED_RE.test(msg)) abnormalType = 'authExpired';
+    else if (FREQUENT_CODES.has(status) || msg.includes('频繁')) abnormalType = 'frequent';
+    const resolvedReason =
+      msg ||
+      (status === 4005436
+        ? '操作频繁，充值功能暂时受限 (code=4005436)'
+        : code != null
+          ? `原生建单异常 (code=${code})`
+          : '建单异常');
+    return { ok: false, code, reason: resolvedReason, abnormalType };
   }
   const inDomain = (url, domain) =>
     url.protocol === 'https:' && !url.username && !url.password &&
     (url.hostname === domain || url.hostname.endsWith('.' + domain));
   const isDouyin = () => inDomain(new URL(window.location.href), 'douyin.com');
   const isCashdesk = (url) => inDomain(url, 'snssdk.com');
+  const isPcCashdesk = (url) => url.pathname.includes('cashdesk_pc');
+  const isWechatUrl = (url) => inDomain(url, 'tenpay.com') || inDomain(url, 'weixin.qq.com');
+  const isAlipayUrl = (url) => inDomain(url, 'alipay.com') || inDomain(url, 'alipaydev.com');
   const pathOf = (url) => url.pathname || '/';
   // 页面入口强匹配：同源同路径，忽略 query 与 fragment。
   const isPage = (target) => {
@@ -83,12 +97,14 @@
       const schema =
         url.protocol === channel.scheme || (channel === channels.alipay && url.protocol === 'alipay:');
       if (!schema && url.protocol !== 'https:') continue;
+      if (channel === channels.wechat && isAlipayUrl(url)) continue;
+      if (channel === channels.alipay && isWechatUrl(url)) continue;
       const payUrl = value.trim();
       return {
         ok: true,
         payUrl,
         schemaUrl: schema ? payUrl : '',
-        needsConfirm: isCashdesk(url) && (channel !== channels.cashier || url.pathname.includes('cashdesk_pc')),
+        needsConfirm: isCashdesk(url) && (channel !== channels.cashier || isPcCashdesk(url)),
       };
     }
     return fail('未返回对应渠道的有效支付链接');
@@ -119,14 +135,43 @@
     return null;
   }
 
+  const USER_CACHE_PATH =
+    '/webcast/wallet_diamond_api/recharge_external_user_info_cache/list/?aid=1128&source=8&guide_source=pc_official_website';
+  const SELF_PROFILE_PATH = '/aweme/v1/web/user/profile/self/?device_platform=webapp&aid=6383';
+
+  async function safeRequest(path) {
+    try {
+      return await request(path);
+    } catch {
+      return null;
+    }
+  }
+
+  // 仅在接口明确返回未登录错误码，或正常响应(status_code===0)且无当前用户时判定登录失效；
+  // 探测请求超时、HTTP 异常或风控拦截一律不误判为登录失效。
+  async function isAuthExpired() {
+    const cache = await safeRequest(USER_CACHE_PATH);
+    if (cache) {
+      const code = Number(cache.status_code);
+      if (AUTH_EXPIRED_CODES.has(code)) return true;
+      if (code === 0) {
+        const users = cache.data?.user_info;
+        if (Array.isArray(users) && users.some((user) => user?.is_current_user)) return false;
+      }
+    }
+    const self = await safeRequest(SELF_PROFILE_PATH);
+    if (!self) return false;
+    const selfCode = Number(self.status_code);
+    if (AUTH_EXPIRED_CODES.has(selfCode)) return true;
+    return selfCode === 0 && !self.user?.uid;
+  }
+
   async function currentUser() {
-    const result = await read(
-      '/webcast/wallet_diamond_api/recharge_external_user_info_cache/list/?aid=1128&source=8&guide_source=pc_official_website',
-    );
+    const result = await read(USER_CACHE_PATH);
     const users = result?.data?.user_info;
     const current = Array.isArray(users) && users.find((user) => user?.is_current_user);
     if (current) return current;
-    const fallback = await read('/aweme/v1/web/user/profile/self/?device_platform=webapp&aid=6383');
+    const fallback = await read(SELF_PROFILE_PATH);
     const user = fallback?.user;
     return user?.uid
       ? {
@@ -152,17 +197,28 @@
       user_agent: ua,
     });
 
-  async function checkout(scene, papiId, channel, previousTrade = '') {
+  async function fetchCashdeskJson(fullUrl, options) {
+    if (typeof window.nativeFetch === 'function') {
+      const resp = await window.nativeFetch(fullUrl, { ...options, timeoutMs: 8000 });
+      if (!resp.ok) throw new Error('请求异常 HTTP ' + resp.status);
+      return await resp.json();
+    }
+    return await request(new URL(fullUrl).pathname, options);
+  }
+
+  async function checkout(cashdeskOrigin, scene, papiId, channel, previousTrade = '') {
     const ua = scene === 'pc' ? navigator.userAgent : H5_UA;
     const risk_info = riskOf(ua, scene);
     async function post(action, biz, extra = {}) {
-      const json = await request('/gateway-cashier/tp.cashier.trade_' + action, {
+      const fullUrl = cashdeskOrigin + '/gateway-cashier/tp.cashier.trade_' + action;
+      const json = await fetchCashdeskJson(fullUrl, {
         method: 'POST',
         credentials: 'omit',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           Accept: 'application/json, text/plain, */*',
           'x-tt-env': 'prod',
+          'User-Agent': ua,
           devinfo: JSON.stringify({ req_ip: '', ua, version: '3.1.1' }),
         },
         body: new URLSearchParams({
@@ -192,6 +248,113 @@
     return { tradeNo, params: confirmed.data?.pay_params?.data };
   }
 
+  const SCHEMA_RE = /(weixin:\/\/wap\/pay[^\s"'<>]+|alipays?:\/\/[^\s"'<>]+)/i;
+  async function extractSchemaUrl(payUrl) {
+    const trimmed = text(payUrl);
+    if (!trimmed) return '';
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('weixin://') || lower.startsWith('alipay://') || lower.startsWith('alipays://')) {
+      return trimmed;
+    }
+    if (typeof window.nativeFetch !== 'function') return '';
+    try {
+      const resp = await window.nativeFetch(trimmed, {
+        method: 'GET',
+        headers: { Referer: config.pay, 'User-Agent': H5_UA },
+        followRedirects: true,
+        timeoutMs: 6000,
+      });
+      const redirect = text(resp?.redirectUrl);
+      if (/^(weixin|alipays?):\/\//i.test(redirect)) return redirect;
+      const body = typeof resp?.text === 'function' ? await resp.text() : text(resp?.bodyText);
+      const match = body.match(SCHEMA_RE);
+      return match ? match[1] : '';
+    } catch {
+      return '';
+    }
+  }
+
+  // 第一步（公共）：仅调用站点原生下单（始终跳过页面自带确认），返回 { ok, orderId, rawParams }。
+  async function createRawOrder(price) {
+    const store = orderStore();
+    if (!store) return fail('充值页面尚未就绪');
+    const info = store.rechargeExternalData.DiamondInfo;
+    const rate = Number(info.custom_diamond_x10_rate || 0);
+    const count = rate > 0 ? Math.round((price * rate) / 100) : price;
+    store.selectedCombo = {
+      id: 666666,
+      price,
+      exchange_price: count,
+      diamond_count_x10: count,
+      diamond_count: count / 10,
+      is_customized_diamond: true,
+    };
+
+    let result;
+    try {
+      // 始终跳过页面自带确认（H5 页面默认渠道可能是支付宝，会忽略外部 ptcode），统一由 confirmOrder 按 ptcode 确认。
+      result = await store.createOrder({ isOversea: false, skipConfirm: true });
+    } catch (err) {
+      const code = err?.status_code ?? err?.data?.status_code ?? err?.extra?.error_code ?? null;
+      const reason = text(
+        err?.data?.prompts ||
+          err?.extra?.prompt?.Prompt ||
+          err?.data?.message ||
+          err?.prompts ||
+          err?.message ||
+          err?.extra?.description,
+      );
+      if (code == null) {
+        // 站点抛异常但没带错误码时先确认登录态，仅在明确未登录时标记 authExpired。
+        if (await isAuthExpired()) {
+          return { ...fail('站点登录已失效，请重新登录'), abnormalType: 'authExpired' };
+        }
+        return reason
+          ? orderFailure(null, reason)
+          : fail('建单异常：站点未返回原因，请核对站点订单后再试');
+      }
+      return orderFailure(code, reason ? `${reason} (code=${code})` : '');
+    }
+    const code = result?.status_code ?? result?.data?.status_code ?? 0;
+    if (code !== 0) {
+      const msg = text(
+        result?.data?.prompts ||
+          result?.extra?.prompt?.Prompt ||
+          result?.data?.message ||
+          result?.prompts ||
+          result?.message ||
+          result?.extra?.description,
+      );
+      return orderFailure(code, msg ? `${msg} (code=${code})` : '');
+    }
+
+    const orderId = text(result?.order_id) || text(result?.data?.order_id);
+    if (!orderId) return fail('建单结果缺少订单号');
+    return { ok: true, orderId, rawParams: result?.params ?? result?.data?.params };
+  }
+
+  // H5 端收银台确认：直接按指定渠道走 H5 confirm 并校验返回链接。
+  async function confirmH5(url, channel, previousTrade = '', fallbackOrigin = '') {
+    if (!channel.code) return fail('收银台链接不是 PC 聚合码，无法返回二维码内容');
+    const papiId = text(url.searchParams.get('papi_id'));
+    if (!papiId) return fail(previousTrade ? '聚合码缺少 papi_id' : '收银台链接缺少 papi_id');
+    const origin = isCashdesk(url) ? url.origin : fallbackOrigin;
+    const result = await checkout(origin, 'h5', papiId, channel, previousTrade);
+    const link = payment(result.params, channel);
+    return link.needsConfirm ? fail('确认后仍为收银台地址') : link;
+  }
+
+  // PC 端收银台确认：先转聚合码（cashier 直接返回聚合码 H5 收银台），微信/支付宝继续走 confirmH5。
+  async function confirmPc(url, channel) {
+    const papiId = text(url.searchParams.get('papi_id'));
+    if (!papiId) return fail('收银台链接缺少 papi_id');
+    const pc = await checkout(url.origin, 'pc', papiId, { code: 'qrcode', scene: 'WX_NATIVE,PC' });
+    const qr = payment(pc.params, channels.cashier);
+    if (!qr.ok) return fail('未返回有效聚合码链接');
+    if (!channel.code) return qr;
+    return await confirmH5(new URL(qr.payUrl), channel, pc.tradeNo, url.origin);
+  }
+
   window.__GRUPAY_ADAPTER__ = {
     config,
 
@@ -219,56 +382,28 @@
       };
     },
 
-    async createOrder({ price, ptcode }) {
+    async createOrder({ price, ptcode, extractSchema = false }) {
       if (!isPage(config.pay)) return { ...wrongPage('请先打开充值页面', config.pay), local: true };
       if (!Number.isSafeInteger(price) || price <= 0) return fail('金额必须是正整数分');
       if (!supportsPtcode(ptcode)) {
         return { ...fail('抖音暂不支持该支付方式'), code: 'UNSUPPORTED_PTCODE' };
       }
       const channel = channels[ptcode];
-      const store = orderStore();
-      if (!store) return fail('充值页面尚未就绪');
-      const info = store.rechargeExternalData.DiamondInfo;
-      const rate = Number(info.custom_diamond_x10_rate || 0);
-      const count = rate > 0 ? Math.round((price * rate) / 100) : price;
-      store.selectedCombo = {
-        id: 666666,
-        price,
-        exchange_price: count,
-        diamond_count_x10: count,
-        diamond_count: count / 10,
-        is_customized_diamond: true,
-      };
-
-      let result;
-      try {
-        result = await store.createOrder({
-          isOversea: false,
-          skipConfirm: channel === channels.cashier,
-        });
-      } catch (err) {
-        const code = err?.status_code ?? err?.data?.status_code ?? null;
-        const reason = text(err?.data?.prompts || err?.message);
-        if (code == null) {
-          // 站点抛异常但没带错误码时先确认登录态，避免把登录失效误记为风控。
-          const self = await read('/aweme/v1/web/user/profile/self/?device_platform=webapp&aid=6383');
-          if (!self?.user?.uid) {
-            return { ...fail('站点登录已失效，请重新登录'), abnormalType: 'authExpired' };
-          }
-          return reason
-            ? orderFailure(null, reason)
-            : fail('建单异常：站点未返回原因，请核对站点订单后再试');
-        }
-        return orderFailure(code, reason || '原生建单异常');
+      const raw = await createRawOrder(price);
+      if (!raw.ok) return raw;
+      let link = payment(raw.rawParams, channel);
+      if (!link.ok) return { orderId: raw.orderId, ...link };
+      // 客户端注入 window.nativeFetch 后，收银台确认（PC / H5 分流）与 Schema 提取在脚本内一步完成。
+      if (link.needsConfirm && typeof window.nativeFetch === 'function') {
+        const confirmed = await this.confirmOrder({ cashdeskUrl: link.payUrl, ptcode });
+        if (!confirmed.ok) return { orderId: raw.orderId, ...confirmed };
+        link = confirmed;
       }
-      const code = result?.status_code ?? result?.data?.status_code ?? 0;
-      if (code !== 0) {
-        return orderFailure(code, result?.data?.prompts || result?.data?.message || '建单失败 (code=' + code + ')');
+      if (extractSchema && channel.scheme && !link.schemaUrl && typeof window.nativeFetch === 'function') {
+        const schemaUrl = await extractSchemaUrl(link.payUrl);
+        if (schemaUrl) link = { ...link, schemaUrl };
       }
-
-      const orderId = text(result?.order_id) || text(result?.data?.order_id);
-      if (!orderId) return fail('建单结果缺少订单号');
-      return { orderId, ...payment(result?.params ?? result?.data?.params, channel) };
+      return { orderId: raw.orderId, ...link };
     },
 
     async confirmOrder({ cashdeskUrl, ptcode }) {
@@ -278,25 +413,13 @@
       }
       try {
         const url = new URL(cashdeskUrl);
-        if (!isCashdesk(url) || !isCashdesk(new URL(window.location.href))) return fail('收银台地址无效');
-        let papiId = text(url.searchParams.get('papi_id'));
-        if (!papiId) return fail('收银台链接缺少 papi_id');
-        let previousTrade = '';
-        // PC 需要先转换聚合码，其他路径走 H5，路径不影响页面准入。
-        if (url.pathname.includes('cashdesk_pc')) {
-          const pc = await checkout('pc', papiId, { code: 'qrcode', scene: 'WX_NATIVE,PC' });
-          const qr = payment(pc.params, channels.cashier);
-          if (!qr.ok) return fail('未返回有效聚合码链接');
-          // 收银台在 PC 上返回二维码编码内容，付款人扫码后自行选择渠道。
-          if (!channel.code) return qr;
-          papiId = text(new URL(qr.payUrl).searchParams.get('papi_id'));
-          if (!papiId) return fail('聚合码缺少 papi_id');
-          previousTrade = pc.tradeNo;
+        const hasNative = typeof window.nativeFetch === 'function';
+        if (!isCashdesk(url) || (!hasNative && !isCashdesk(new URL(window.location.href)))) {
+          return fail('收银台地址无效');
         }
-        if (!channel.code) return fail('收银台链接不是 PC 聚合码，无法返回二维码内容');
-        const result = await checkout('h5', papiId, channel, previousTrade);
-        const link = payment(result.params, channel);
-        return link.needsConfirm ? fail('确认后仍为收银台地址') : link;
+        return isPcCashdesk(url)
+          ? await confirmPc(url, channel)
+          : await confirmH5(url, channel);
       } catch (error) {
         return fail(error.message || '收银台确认异常');
       }

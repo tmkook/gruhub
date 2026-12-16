@@ -4,56 +4,70 @@ import 'dart:collection';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/client_models.dart';
+import 'browser_fingerprint.dart';
+import 'browser_task_manager.dart';
 import 'local_client_controller.dart';
+import 'native_fetch_bridge.dart';
 import 'web_session.dart';
 
-/// 后台真实无头 WebView 执行器（负责 WS 建单、20 秒/手动查单、异常到期自动测试恢复）
+/// 统一浏览器建单与查单执行器：
+/// - 主路径（Windows / macOS / 现代 Android）直接复用「任务」页中的常驻真实浏览器标签页（无 HeadlessInAppWebView）；
+/// - 仅在极老 Android（WebSession.legacy 独立进程模式）下保留进程隔离回退路径。
 class WebViewOrderExecutor {
-  WebViewOrderExecutor(this.controller);
+  WebViewOrderExecutor(this.controller, {this.taskManager});
 
   final LocalClientController controller;
+  final BrowserTaskManager? taskManager;
 
   void attach() {
-    controller.onDeleteWebSession = WebSession.delete;
+    controller.onDeleteWebSession = (id) async {
+      taskManager?.closeTab(id);
+      await WebSession.delete(id);
+    };
     controller.onCreateOrderInWebView = createOrder;
     controller.onQueryOrder = queryOrder;
   }
 
-  static List<UserScript> _spoofScripts(LocalAccount acc) {
-    final spoof = deviceSpoofScript(
-      screenWidth: acc.screenWidth,
-      screenHeight: acc.screenHeight,
-      dpr: acc.dpr,
-      platform: acc.platform,
-      maxTouchPoints: acc.maxTouchPoints,
-    );
+  static List<UserScript> _spoofScripts(
+    LocalAccount acc, {
+    BrowserFingerprint? fingerprint,
+  }) {
+    final spoof = fingerprint != null
+        ? fingerprintSpoofScript(fingerprint)
+        : deviceSpoofScript(
+            screenWidth: acc.screenWidth,
+            screenHeight: acc.screenHeight,
+            dpr: acc.dpr,
+            platform: acc.platform,
+            maxTouchPoints: acc.maxTouchPoints,
+          );
     return [
       if (spoof.isNotEmpty)
         UserScript(
           source: spoof,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          forMainFrameOnly: false,
         ),
       UserScript(
         source: visibilitySpoofScript,
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        forMainFrameOnly: false,
       ),
     ];
   }
 
-  static final List<UserScript> _visibleScripts = [
-    UserScript(
-      source: visibilitySpoofScript,
-      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-    ),
-  ];
-
   static UnmodifiableListView<UserScript> _createScripts(
     LocalAccount acc,
-    String scriptSource,
-  ) {
+    String scriptSource, {
+    BrowserFingerprint? fingerprint,
+  }) {
     return UnmodifiableListView<UserScript>([
-      ..._spoofScripts(acc),
-      // 与前台一致，充值页跳转后在新文档中重新安装适配器。
+      ..._spoofScripts(acc, fingerprint: fingerprint),
+      UserScript(
+        source: NativeFetchBridge.injectionScript,
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        forMainFrameOnly: true,
+      ),
       UserScript(
         source: scriptSource,
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
@@ -67,23 +81,39 @@ class WebViewOrderExecutor {
     required int amount,
     required PayChannel ptcode,
     required bool extractSchema,
+    DateTime? deadline,
   }) async {
-    final result = await _execute(account, {
+    final manager = taskManager;
+    if (manager != null && !await WebSession.legacy) {
+      return manager.createOrder(
+        account: account,
+        amount: amount,
+        ptcode: ptcode,
+        extractSchema: extractSchema,
+        deadline: deadline,
+      );
+    }
+    final result = await _executeLegacy(account, {
       'action': 'create',
       'amount': amount,
       'ptcode': ptcode.name,
       'extract': extractSchema,
+      if (deadline != null) 'deadlineMs': deadline.millisecondsSinceEpoch,
     });
     return WebViewCreateResult.fromMap(result);
   }
 
   Future<bool> queryOrder(LocalOrderRecord order) async {
     if (order.tradeNo.trim().isEmpty) throw StateError('缺少交易号');
+    final manager = taskManager;
+    if (manager != null && !await WebSession.legacy) {
+      return manager.queryOrder(order);
+    }
     final acc = controller.accounts
         .where((a) => a.id == order.accountId)
         .firstOrNull;
     if (acc == null) throw StateError('查单账号不可用');
-    final result = await _execute(acc, {
+    final result = await _executeLegacy(acc, {
       'action': 'query',
       'tradeNo': order.tradeNo,
       'amount': order.amount,
@@ -94,22 +124,32 @@ class WebViewOrderExecutor {
     return result['paid'] as bool;
   }
 
-  Future<Map<String, dynamic>> _execute(
+  Future<Map<String, dynamic>> _executeLegacy(
     LocalAccount account,
     Map<String, dynamic> request,
   ) {
     final id = controller.webSessionId(account.id);
     final started = DateTime.now();
+    final deadlineMs = (request['deadlineMs'] as num?)?.toInt();
+    final fallbackDevice = controller.devices
+        .where((d) => d.id == account.deviceId)
+        .firstOrNull;
+    final fp = controller.ensureFingerprint(id, fallbackDevice: fallbackDevice);
+
     Future<Map<String, dynamic>> run(bool legacy) async {
+      final expired = deadlineMs != null
+          ? DateTime.now().millisecondsSinceEpoch >= deadlineMs
+          : DateTime.now().difference(started).inSeconds >= 8;
       if (controller.webSessionId(account.id) != id ||
           !controller.accounts.any((a) => a.id == account.id) ||
-          DateTime.now().difference(started).inSeconds >= 10) {
-        return {'skipped': true};
+          expired) {
+        return {'skipped': true, 'notStarted': true};
       }
       final job = {
         ...request,
         'id': id,
         'account': account.toSyncMap(),
+        'fingerprint': fp.toJson(),
         'script': controller.scriptManager.activeSource,
       };
       if (legacy) return WebSession.isolated(job);
@@ -127,30 +167,38 @@ class WebViewOrderExecutor {
     });
   }
 
+  /// 仅用于 Android legacy 独立进程 worker 回退执行
   static Future<Map<String, dynamic>> execute(Map<String, dynamic> job) async {
     final account = LocalAccount.fromSyncMap(job['account']);
     final script = job['script'] as String;
     if (script.trim().isEmpty) throw StateError('未加载产品脚本');
-    final session = await WebSession.open(job['id']);
+    final rawFp = job['fingerprint'];
+    final fp = rawFp is Map
+        ? BrowserFingerprint.fromJson(Map<String, dynamic>.from(rawFp))
+        : null;
+    final session = await WebSession.open(job['id'], fingerprint: fp);
     try {
       if (job['action'] == 'query') {
         return {
-          'paid': await _query(
+          'paid': await _queryLegacy(
             session,
             account,
             script,
             job['tradeNo'],
             job['amount'],
+            fingerprint: fp,
           ),
         };
       }
-      final result = await _create(
+      final result = await _createLegacy(
         session,
         account,
         script,
         job['amount'],
         PayChannel.values.byName(job['ptcode']),
         job['extract'],
+        deadlineMs: (job['deadlineMs'] as num?)?.toInt(),
+        fingerprint: fp,
       );
       return result.toMap();
     } finally {
@@ -158,7 +206,6 @@ class WebViewOrderExecutor {
     }
   }
 
-  /// 充值页入口由脚本 config 提供，客户端不内置产品页面知识。
   static Future<Uri?> _payUrl(
     InAppWebViewController web,
     String scriptSource,
@@ -167,14 +214,192 @@ class WebViewOrderExecutor {
     'pay',
   );
 
-  static Future<WebViewCreateResult> _create(
+  /// 确保当前页面已注入 window.nativeFetch 与最新版本的产品适配脚本（支持热更新即时生效）
+  static Future<void> ensureRuntimeInjected(
+    InAppWebViewController web,
+    String scriptSource, {
+    String? scriptDigest,
+  }) async {
+    final hasNative = await web.evaluateJavascript(
+      source: "typeof window.nativeFetch === 'function'",
+    );
+    if (hasNative != true) {
+      await web.evaluateJavascript(source: NativeFetchBridge.injectionScript);
+    }
+    if (scriptSource.trim().isEmpty) return;
+    final digest = (scriptDigest != null && scriptDigest.isNotEmpty)
+        ? scriptDigest
+        : '${scriptSource.length}:${scriptSource.hashCode}';
+    final currentDigest = await web.evaluateJavascript(
+      source: 'window.__GRUPAY_ADAPTER__ ? (window.__GRUPAY_SCRIPT_DIGEST__ || "") : null',
+    );
+    if (currentDigest != digest) {
+      await web.evaluateJavascript(source: scriptSource);
+      await web.callAsyncJavaScript(
+        functionBody: 'window.__GRUPAY_SCRIPT_DIGEST__ = digest;',
+        arguments: {'digest': digest},
+      );
+    }
+  }
+
+  // 页面跳转会替换 JS 上下文。只重试就绪检查，不重放建单。
+  static Future<WebViewCreateResult?> waitForOrderPage(
+    InAppWebViewController web,
+    String scriptSource, {
+    String? scriptDigest,
+  }) async {
+    for (var i = 0; i <= 10; i++) {
+      if (i > 0) await Future<void>.delayed(const Duration(milliseconds: 400));
+      await ensureRuntimeInjected(
+        web,
+        scriptSource,
+        scriptDigest: scriptDigest,
+      );
+      final ready = await web.evaluateJavascript(
+        source: """
+          (() => {
+            const adapter = window.__GRUPAY_ADAPTER__;
+            if (!adapter) return null;
+            return Boolean(adapter.isReady?.() && adapter.createOrder);
+          })()
+        """,
+      );
+      if (ready == true) return null;
+    }
+    return const WebViewCreateResult(
+      ok: false,
+      localError: true,
+      notStarted: true,
+      reason: '充值页建单接口未就绪，请检查充值页是否加载完整',
+    );
+  }
+
+  // 手动测试和自动派单共享同一条建单路径（收银台确认与 Schema 提取均由产品脚本通过 window.nativeFetch 完成）。
+  static Future<WebViewCreateResult> createOnPage(
+    InAppWebViewController web, {
+    required int amount,
+    required PayChannel ptcode,
+    required bool extractSchema,
+  }) async {
+    final hasNative = await web.evaluateJavascript(
+      source: "typeof window.nativeFetch === 'function'",
+    );
+    if (hasNative != true) {
+      await web.evaluateJavascript(source: NativeFetchBridge.injectionScript);
+    }
+
+    final res = await web.callAsyncJavaScript(
+      functionBody: r'''
+        const adapter = window.__GRUPAY_ADAPTER__;
+        if (!adapter?.isReady?.() || typeof adapter.createOrder !== 'function') {
+          return { ok: false, local: true, reason: '充值页建单接口未就绪' };
+        }
+        return await adapter.createOrder({price, ptcode, extractSchema});
+      ''',
+      arguments: {
+        'price': amount,
+        'ptcode': ptcode.name,
+        'extractSchema': extractSchema,
+      },
+    );
+    final v = res?.value;
+    if (v is! Map) {
+      return const WebViewCreateResult(
+        ok: false,
+        localError: true,
+        reason: '未收到有效建单结果，请先核对站点订单',
+      );
+    }
+    final tradeNo = v['orderId']?.toString().trim() ?? '';
+    var payUrl = v['payUrl']?.toString() ?? '';
+    var schemaUrl = v['schemaUrl']?.toString() ?? '';
+    if (v['ok'] != true || tradeNo.isEmpty || payUrl.isEmpty) {
+      final reason = v['reason']?.toString() ?? '建单结果缺少订单号或支付链接';
+      if (v['local'] == true) {
+        return WebViewCreateResult(
+          ok: false,
+          localError: true,
+          notStarted: true,
+          reason: reason,
+        );
+      }
+      if (v['code'] == 'UNSUPPORTED_PTCODE' && tradeNo.isEmpty) {
+        return WebViewCreateResult(
+          ok: false,
+          reason: reason,
+          unsupportedPtcode: true,
+        );
+      }
+      return WebViewCreateResult(
+        ok: false,
+        reason: reason,
+        abnormalType:
+            AccountAbnormalType.values.asNameMap()[v['abnormalType']] ??
+            AccountAbnormalType.risk,
+      );
+    }
+
+    // 兜底：若脚本返回 needsConfirm: true（例如脚本未在 createOrder 内自动确认），
+    // 在当前页直接调用 adapter.confirmOrder，绝不静默返回未确认的收银台地址。
+    if (v['needsConfirm'] == true) {
+      final confirmRes = await web.callAsyncJavaScript(
+        functionBody: r'''
+          const adapter = window.__GRUPAY_ADAPTER__;
+          if (!adapter || typeof adapter.confirmOrder !== 'function') {
+            return { ok: false, reason: '产品脚本未提供 confirmOrder 接口' };
+          }
+          return await adapter.confirmOrder({ cashdeskUrl, ptcode });
+        ''',
+        arguments: {'cashdeskUrl': payUrl, 'ptcode': ptcode.name},
+      );
+      final cv = confirmRes?.value;
+      final confirmedUrl = cv is Map ? (cv['payUrl']?.toString() ?? '') : '';
+      if (cv is! Map ||
+          cv['ok'] != true ||
+          confirmedUrl.isEmpty ||
+          cv['needsConfirm'] == true) {
+        final rawReason = cv is Map ? (cv['reason']?.toString() ?? '') : '';
+        final reason = rawReason.isNotEmpty
+            ? '收银台确认失败：$rawReason（若刚更新脚本请先重启服务端）'
+            : '收银台未完成确认，请确认服务端已重启并更新产品脚本';
+        return WebViewCreateResult(ok: false, localError: true, reason: reason);
+      }
+      payUrl = confirmedUrl;
+      final confirmedSchema = cv['schemaUrl']?.toString() ?? '';
+      if (confirmedSchema.isNotEmpty) {
+        schemaUrl = confirmedSchema;
+      }
+    }
+
+    return WebViewCreateResult(
+      ok: true,
+      tradeNo: tradeNo,
+      payUrl: payUrl,
+      schemaUrl: schemaUrl,
+    );
+  }
+
+  static Future<WebViewCreateResult> _createLegacy(
     WebSession session,
     LocalAccount account,
     String scriptSource,
     int amount,
     PayChannel ptcode,
-    bool extractSchema,
-  ) async {
+    bool extractSchema, {
+    int? deadlineMs,
+    BrowserFingerprint? fingerprint,
+  }) async {
+    bool isExpired() =>
+        deadlineMs != null &&
+        DateTime.now().millisecondsSinceEpoch >= deadlineMs;
+    const preCreateTimeout = WebViewCreateResult(
+      ok: false,
+      reason: '单账号建单前已超时，未发起站点下单',
+      localError: true,
+      notStarted: true,
+    );
+    if (isExpired()) return preCreateTimeout;
+
     HeadlessInAppWebView? headless;
     InAppWebViewController? web;
     final opened = Completer<void>();
@@ -183,13 +408,27 @@ class WebViewOrderExecutor {
     String? loadError;
 
     try {
+      final ua = (fingerprint != null && fingerprint.userAgent.isNotEmpty)
+          ? fingerprint.userAgent
+          : account.userAgent;
       headless = HeadlessInAppWebView(
         webViewEnvironment: session.environment,
         onPermissionRequest: WebSession.onPermissionRequest,
         initialUrlRequest: URLRequest(url: WebUri('about:blank')),
-        initialUserScripts: _createScripts(account, scriptSource),
-        initialSettings: session.settings(account.userAgent, intercept: true),
-        onWebViewCreated: (c) => web = c,
+        initialUserScripts: _createScripts(
+          account,
+          scriptSource,
+          fingerprint: fingerprint,
+        ),
+        initialSettings: session.settings(ua, intercept: true),
+        onWebViewCreated: (c) {
+          web = c;
+          NativeFetchBridge.attach(
+            c,
+            userAgentProvider: () => ua,
+            proxyProvider: () => fingerprint?.proxy,
+          );
+        },
         shouldOverrideUrlLoading: (c, action) async {
           final uri = action.request.url;
           if (uri == null) return NavigationActionPolicy.CANCEL;
@@ -209,18 +448,19 @@ class WebViewOrderExecutor {
       );
 
       await headless.run();
-      // 空白页只用于注入脚本并读取产品页面入口。
-      await opened.future.timeout(const Duration(seconds: 15), onTimeout: () {});
+      await opened.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+      if (isExpired()) return preCreateTimeout;
       if (web == null) {
         return const WebViewCreateResult(
           ok: false,
-          reason: '无头浏览器初始化失败',
+          reason: '浏览器初始化失败',
           localError: true,
           notStarted: true,
         );
       }
 
       final payPage = await _payUrl(web!, scriptSource);
+      if (isExpired()) return preCreateTimeout;
       if (payPage == null) {
         return const WebViewCreateResult(
           ok: false,
@@ -232,10 +472,14 @@ class WebViewOrderExecutor {
       loadError = null;
       final loaded = await navigation
           .open(web!, payPage)
-          .timeout(const Duration(seconds: 20), onTimeout: () {
-            navigation.finish(loaded: false);
-            return false;
-          });
+          .timeout(
+            const Duration(seconds: 8),
+            onTimeout: () {
+              navigation.finish(loaded: false);
+              return false;
+            },
+          );
+      if (isExpired()) return preCreateTimeout;
       if (!loaded) {
         return WebViewCreateResult(
           ok: false,
@@ -246,6 +490,7 @@ class WebViewOrderExecutor {
       }
 
       final failure = await waitForOrderPage(web!, scriptSource);
+      if (isExpired()) return preCreateTimeout;
       if (failure != null) return failure;
 
       suppressNav = true;
@@ -254,295 +499,50 @@ class WebViewOrderExecutor {
         amount: amount,
         ptcode: ptcode,
         extractSchema: extractSchema,
-        userAgent: account.userAgent,
-        referer: payPage.toString(),
-        scriptSource: scriptSource,
-        session: session,
-      );
-    } catch (e) {
-      return WebViewCreateResult(
-        ok: false,
-        reason: '无头建单异常：$e',
-        localError: true,
-      );
-    } finally {
-      await WebSession.disposeResource(headless?.dispose);
-    }
-  }
-
-  // 页面跳转会替换 JS 上下文。只重试就绪检查，不重放建单。
-  static Future<WebViewCreateResult?> waitForOrderPage(
-    InAppWebViewController web,
-    String scriptSource,
-  ) async {
-    for (var i = 0; i <= 16; i++) {
-      if (i > 0) await Future<void>.delayed(const Duration(milliseconds: 500));
-      final ready = await web.evaluateJavascript(
-        source: """
-          (() => {
-            const adapter = window.__GRUPAY_ADAPTER__;
-            if (!adapter) return null;
-            return Boolean(adapter.isReady?.() && adapter.createOrder);
-          })()
-        """,
-      );
-      if (ready == true) return null;
-      if (ready == null && i < 16) {
-        await web.evaluateJavascript(source: scriptSource);
-      }
-    }
-    return const WebViewCreateResult(
-      ok: false,
-      localError: true,
-      notStarted: true,
-      reason: '充值页建单接口未就绪，请检查充值页是否加载完整',
-    );
-  }
-
-  // 手动测试和后台派单共享同一条建单、确认和链接提取路径。
-  static Future<WebViewCreateResult> createOnPage(
-    InAppWebViewController web, {
-    required int amount,
-    required PayChannel ptcode,
-    required bool extractSchema,
-    required String userAgent,
-    required String referer,
-    required String scriptSource,
-    required WebSession session,
-  }) async {
-    final res = await web.callAsyncJavaScript(
-      functionBody: r'''
-        const adapter = window.__GRUPAY_ADAPTER__;
-        if (!adapter?.isReady?.() || typeof adapter.createOrder !== 'function') {
-          return { ok: false, local: true, reason: '充值页建单接口未就绪' };
-        }
-        return await adapter.createOrder({price, ptcode});
-      ''',
-      arguments: {'price': amount, 'ptcode': ptcode.name},
-    );
-    final v = res?.value;
-    if (v is! Map) {
-      return const WebViewCreateResult(
-        ok: false,
-        localError: true,
-        reason: '未收到有效建单结果，请先核对站点订单',
-      );
-    }
-    final tradeNo = v['orderId']?.toString().trim() ?? '';
-    var payUrl = v['payUrl']?.toString() ?? '';
-    var schemaUrl = v['schemaUrl']?.toString() ?? '';
-    if (v['ok'] != true || tradeNo.isEmpty || payUrl.isEmpty) {
-      final reason = v['reason']?.toString() ?? '建单结果缺少订单号或支付链接';
-      if (v['local'] == true) {
-        // 脚本页面守卫：站点侧未发起建单，可安全改派。
-        return WebViewCreateResult(
+      ).timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => const WebViewCreateResult(
           ok: false,
+          reason: '站点建单执行超过 15 秒超时',
           localError: true,
-          notStarted: true,
-          reason: reason,
-        );
-      }
-      if (v['code'] == 'UNSUPPORTED_PTCODE' && tradeNo.isEmpty) {
-        return WebViewCreateResult(ok: false, reason: reason, unsupportedPtcode: true);
-      }
-      return WebViewCreateResult(
-        ok: false,
-        reason: reason,
-        abnormalType: AccountAbnormalType.values.asNameMap()[v['abnormalType']] ??
-            AccountAbnormalType.risk,
-      );
-    }
-    // 是否需要在收银台确认由脚本按渠道判断；收银台在 PC 上确认后返回二维码编码内容。
-    if (v['needsConfirm'] == true) {
-      final result = await _confirmOnCashdeskOrigin(
-        cashdeskUrl: payUrl,
-        ptcode: ptcode,
-        scriptSource: scriptSource,
-        userAgent: userAgent,
-        session: session,
-      );
-      if (!result.ok) return result;
-      payUrl = result.payUrl;
-      schemaUrl = result.schemaUrl;
-    }
-    if (ptcode.usesConfirm && extractSchema && schemaUrl.isEmpty) {
-      schemaUrl = await _extractSchemaFromPayUrl(
-        payUrl,
-        referer: referer,
-        userAgent: userAgent,
-        session: session,
-      );
-    }
-    return WebViewCreateResult(
-      ok: true,
-      tradeNo: tradeNo,
-      payUrl: payUrl,
-      schemaUrl: schemaUrl,
-    );
-  }
-
-  /// 当收银台位于独立域名时，在收银台同源无头 WebView 中执行脚本的 confirmOrder
-  static Future<WebViewCreateResult> _confirmOnCashdeskOrigin({
-    required String cashdeskUrl,
-    required PayChannel ptcode,
-    required String scriptSource,
-    required String userAgent,
-    required WebSession session,
-  }) async {
-    HeadlessInAppWebView? headless;
-    InAppWebViewController? web;
-    final loaded = Completer<void>();
-
-    try {
-      headless = HeadlessInAppWebView(
-        webViewEnvironment: session.environment,
-        onPermissionRequest: WebSession.onPermissionRequest,
-        initialUrlRequest: URLRequest(url: WebUri(cashdeskUrl)),
-        initialSettings: session.settings(userAgent, intercept: true),
-        initialUserScripts: UnmodifiableListView(_visibleScripts),
-        shouldOverrideUrlLoading: (c, action) async {
-          final scheme = action.request.url?.scheme.toLowerCase();
-          // 只放行站点页面，weixin:// 等深链交回脚本提取，不交给系统外部应用。
-          return scheme == 'https' || scheme == 'http'
-              ? NavigationActionPolicy.ALLOW
-              : NavigationActionPolicy.CANCEL;
-        },
-        onWebViewCreated: (c) => web = c,
-        onLoadStop: (c, url) {
-          if (!loaded.isCompleted) loaded.complete();
-        },
-      );
-      await headless.run();
-      await loaded.future.timeout(const Duration(seconds: 15));
-      if (web == null) {
-        return const WebViewCreateResult(
-          ok: false,
-          reason: '收银台无头页面初始化失败',
-          localError: true,
-        );
-      }
-
-      await web!.evaluateJavascript(source: scriptSource);
-      final res = await web!.callAsyncJavaScript(
-        functionBody: r'''
-          if (!window.__GRUPAY_ADAPTER__ || typeof window.__GRUPAY_ADAPTER__.confirmOrder !== 'function') {
-            return { ok: false, reason: '当前站点脚本未实现 confirmOrder' };
-          }
-          return await window.__GRUPAY_ADAPTER__.confirmOrder({ cashdeskUrl, ptcode });
-        ''',
-        arguments: {'cashdeskUrl': cashdeskUrl, 'ptcode': ptcode.name},
-      );
-      final v = res?.value;
-      if (v is Map && v['ok'] == true) {
-        return WebViewCreateResult(
-          ok: true,
-          payUrl: v['payUrl']?.toString() ?? '',
-          schemaUrl: v['schemaUrl']?.toString() ?? '',
-        );
-      }
-      final reason =
-          (v is Map ? v['reason']?.toString() : null) ?? '收银台 confirm 失败';
-      return WebViewCreateResult(ok: false, reason: reason);
-    } catch (e) {
-      return WebViewCreateResult(
-        ok: false,
-        reason: '收银台 confirm 异常：$e',
-        localError: true,
-      );
-    } finally {
-      await WebSession.disposeResource(headless?.dispose);
-    }
-  }
-
-  static Future<String> _extractSchemaFromPayUrl(
-    String payUrl, {
-    required String referer,
-    required String userAgent,
-    required WebSession session,
-  }) async {
-    final trimmed = payUrl.trim();
-    if (trimmed.isEmpty) return '';
-    final lower = trimmed.toLowerCase();
-    if (lower.startsWith('weixin://') ||
-        lower.startsWith('alipay://') ||
-        lower.startsWith('alipays://')) {
-      return trimmed;
-    }
-
-    final completer = Completer<String>();
-    HeadlessInAppWebView? headless;
-    void finish(String val) {
-      if (!completer.isCompleted) completer.complete(val);
-    }
-
-    try {
-      headless = HeadlessInAppWebView(
-        webViewEnvironment: session.environment,
-        onPermissionRequest: WebSession.onPermissionRequest,
-        initialUrlRequest: URLRequest(
-          url: WebUri(trimmed),
-          headers: {'Referer': referer},
         ),
-        initialSettings: session.settings(userAgent, intercept: true),
-        initialUserScripts: UnmodifiableListView(_visibleScripts),
-        shouldOverrideUrlLoading: (c, action) async {
-          final raw = action.request.url?.toString() ?? '';
-          final scheme = action.request.url?.scheme.toLowerCase() ?? '';
-          if (scheme == 'weixin' || scheme == 'alipay' || scheme == 'alipays') {
-            // 先让导航拦截结果返回原生端，再结束任务并释放视图。
-            Timer.run(() => finish(raw));
-            return NavigationActionPolicy.CANCEL;
-          }
-          return NavigationActionPolicy.ALLOW;
-        },
-        onLoadStop: (c, url) async {
-          if (completer.isCompleted) return;
-          try {
-            final res = await c.evaluateJavascript(
-              source: r'''
-              (() => {
-                const html = document.documentElement ? document.documentElement.innerHTML : '';
-                const m = html.match(/(weixin:\/\/wap\/pay[^\s"'<>]+|alipays?:\/\/[^\s"'<>]+)/i);
-                return m ? m[1] : '';
-              })()
-            ''',
-            );
-            final found = res?.toString().trim() ?? '';
-            if (found.isNotEmpty) finish(found);
-          } catch (_) {}
-        },
       );
-      await headless.run();
-      return await completer.future.timeout(
-        const Duration(seconds: 10),
-        onTimeout: () => '',
+    } catch (e) {
+      return WebViewCreateResult(
+        ok: false,
+        reason: '建单异常：$e',
+        localError: true,
       );
-    } catch (_) {
-      return '';
     } finally {
       await WebSession.disposeResource(headless?.dispose);
     }
   }
 
-  static Future<bool> _query(
+  static Future<bool> _queryLegacy(
     WebSession session,
     LocalAccount acc,
     String scriptSource,
     String tradeNo,
-    int amount,
-  ) async {
+    int amount, {
+    BrowserFingerprint? fingerprint,
+  }) async {
     HeadlessInAppWebView? headless;
     InAppWebViewController? web;
     final opened = Completer<void>();
     final navigation = AdapterNavigation();
 
     try {
+      final ua = (fingerprint != null && fingerprint.userAgent.isNotEmpty)
+          ? fingerprint.userAgent
+          : acc.userAgent;
       headless = HeadlessInAppWebView(
         webViewEnvironment: session.environment,
         onPermissionRequest: WebSession.onPermissionRequest,
         initialUrlRequest: URLRequest(url: WebUri('about:blank')),
-        initialSettings: session.settings(acc.userAgent),
-        initialUserScripts: UnmodifiableListView(_spoofScripts(acc)),
+        initialSettings: session.settings(ua),
+        initialUserScripts: UnmodifiableListView(
+          _spoofScripts(acc, fingerprint: fingerprint),
+        ),
         onWebViewCreated: (c) => web = c,
         onLoadStop: (c, url) {
           navigation.finish(loaded: true, url: url);
@@ -550,17 +550,23 @@ class WebViewOrderExecutor {
         },
       );
       await headless.run();
-      await opened.future.timeout(const Duration(seconds: 12), onTimeout: () {});
+      await opened.future.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () {},
+      );
       if (web == null) throw StateError('查单页面不可用');
 
       final payPage = await _payUrl(web!, scriptSource);
       if (payPage == null) throw StateError('产品脚本未提供充值页地址');
       final loaded = await navigation
           .open(web!, payPage)
-          .timeout(const Duration(seconds: 15), onTimeout: () {
-            navigation.finish(loaded: false);
-            return false;
-          });
+          .timeout(
+            const Duration(seconds: 15),
+            onTimeout: () {
+              navigation.finish(loaded: false);
+              return false;
+            },
+          );
       if (!loaded) throw StateError('查单页面加载失败');
 
       await web!.evaluateJavascript(source: scriptSource);

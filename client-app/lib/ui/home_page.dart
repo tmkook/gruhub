@@ -15,7 +15,7 @@ class HomePage extends StatelessWidget {
   });
 
   final LocalClientController controller;
-  final void Function(DeviceProfile profile) onAddAccount;
+  final void Function([DeviceProfile? profile]) onAddAccount;
   final void Function(String accountId) onOpenBrowser;
 
   Future<void> _editAccountSettings(
@@ -351,50 +351,20 @@ class HomePage extends StatelessWidget {
                 ),
               ],
             ),
-            PopupMenuButton<DeviceProfile>(
-              tooltip: '选择模拟设备添加账号',
-              position: PopupMenuPosition.under,
-              offset: const Offset(0, 6),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: const BorderSide(color: GruPayColors.border),
-              ),
-              color: GruPayColors.surface,
-              onSelected: onAddAccount,
-              itemBuilder: (ctx) => [
-                for (final p in controller.devices)
-                  PopupMenuItem<DeviceProfile>(
-                    value: p,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          p.name,
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Text(
-                          p.screenLabel,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: GruPayColors.muted,
-                          ),
-                        ),
-                      ],
-                    ),
+            Tooltip(
+              message: '选择模拟设备与指纹添加账号',
+              child: InkWell(
+                onTap: () => onAddAccount(),
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: GruPayColors.primary,
+                    borderRadius: BorderRadius.circular(10),
                   ),
-              ],
-              child: Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: GruPayColors.primary,
-                  borderRadius: BorderRadius.circular(10),
+                  child: const Icon(Icons.add, size: 20, color: Colors.white),
                 ),
-                child: const Icon(Icons.add, size: 20, color: Colors.white),
               ),
             ),
           ],

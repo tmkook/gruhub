@@ -51,7 +51,7 @@ export function renderDebugPage(): string {
   <div class="card">
     <h2>在线设备 <span id="devSummary" class="muted"></span></h2>
     <table>
-      <thead><tr><th>Device ID</th><th>产品</th><th>名称</th><th>状态</th><th>容量(总/就/空/池)</th><th>操作</th></tr></thead>
+      <thead><tr><th>Device ID</th><th>产品</th><th>名称 / 用户</th><th>状态</th><th>容量(总/就/空/池)</th><th>失败降权</th><th>操作</th></tr></thead>
       <tbody id="devBody"></tbody>
     </table>
   </div>
@@ -95,7 +95,7 @@ export function renderDebugPage(): string {
   <div class="card">
     <h2>已同步账号 (GET /api/account) <span id="accSummary" class="muted"></span></h2>
     <table>
-      <thead><tr><th>昵称 / UID</th><th>产品 / 设备</th><th>权重</th><th>状态</th><th>操作</th></tr></thead>
+      <thead><tr><th>昵称 / UID</th><th>产品 / 设备</th><th>权重</th><th>失败降权</th><th>状态</th><th>操作</th></tr></thead>
       <tbody id="accBody"></tbody>
     </table>
   </div>
@@ -125,7 +125,7 @@ function applyPreset() {
   const t = $('wsPreset').value;
   $('wsType').value = t;
   const presets = {
-    'order.create.req': { req_id: 'dbg_' + Date.now(), order_no: 'P' + Date.now(), product_name: 'douyin', amount: 100, ptcode: 'wechat', extract_schema: false, timeout_ms: 15000 },
+    'order.create.req': { req_id: 'dbg_' + Date.now(), order_no: 'P' + Date.now(), product_name: 'douyin', amount: 100, ptcode: 'wechat', extract_schema: false, timeout_ms: 45000 },
     'server.balance.sync': { available_balance: 12345 },
     'client.kick': { reason: '调试页面手动踢下线' }
   };
@@ -139,14 +139,15 @@ async function loadDevices() {
   $('devBody').innerHTML = list.map(d => '<tr>' +
     '<td><code>' + escapeHtml(d.device_id) + '</code></td>' +
     '<td><code>' + escapeHtml((d.product_name || 'douyin')) + '</code></td>' +
-    '<td>' + escapeHtml(d.name) + '</td>' +
-    '<td><span class="pill ' + (d.online ? 'on' : 'off') + '">' + (d.online ? ('在线 ' + (d.ping_ms || 0) + 'ms') : '离线') + '</span></td>' +
+    '<td>' + escapeHtml(d.name) + '<div class="muted">' + escapeHtml(d.username || '') + '</div></td>' +
+    '<td><span class="pill ' + (d.online ? 'on' : 'off') + '">' + (d.online ? '在线' : '离线') + '</span></td>' +
     '<td>' + d.account_count + '/' + d.ready_account_count + '/' + d.free_slots + '/' + d.pool_count + '</td>' +
+    '<td>' + (d.fail_count || 0) + '</td>' +
     '<td>' + (d.online ? '<button class="danger" data-id="' + escapeHtml(d.device_id) + '" onclick="kick(this.dataset.id)">踢下线</button>' : '-') + '</td>' +
-    '</tr>').join('') || '<tr><td colspan="6" class="muted">暂无设备</td></tr>';
+    '</tr>').join('') || '<tr><td colspan="7" class="muted">暂无设备</td></tr>';
   const prev = $('wsDevice').value;
   $('wsDevice').innerHTML = list.filter(d => d.online === 1).map(d =>
-    '<option value="' + escapeHtml(d.device_id) + '">[' + escapeHtml((d.product_name || 'douyin')) + '] ' + escapeHtml(d.name) + ' (' + escapeHtml(d.device_id) + ')</option>'
+    '<option value="' + escapeHtml(d.device_id) + '">[' + escapeHtml((d.product_name || 'douyin')) + '] ' + escapeHtml(d.username || '') + ' / ' + escapeHtml(d.name) + ' (' + escapeHtml(d.device_id) + ')</option>'
   ).join('') || '<option value="">无在线设备</option>';
   if (prev) $('wsDevice').value = prev;
 }
@@ -189,11 +190,12 @@ async function loadAccounts() {
   $('accSummary').textContent = '共 ' + list.length;
   $('accBody').innerHTML = list.map(a => '<tr>' +
     '<td>' + escapeHtml(a.nickname) + '<div class="muted">' + escapeHtml(a.external_id) + '</div></td>' +
-    '<td><code>' + escapeHtml(a.product_name) + '</code><div class="muted">' + escapeHtml(a.device_id) + '</div></td>' +
+    '<td><code>' + escapeHtml(a.product_name) + '</code><div class="muted">' + escapeHtml(a.username || '') + ' · ' + escapeHtml(a.device_name || a.device_id) + '</div></td>' +
     '<td><strong>' + a.weight + '</strong></td>' +
+    '<td>' + (a.fail_count || 0) + '</td>' +
     '<td><span class="pill ' + (a.accept_status === 'ready' && a.account_status === 'normal' ? 'on' : 'off') + '">' + escapeHtml(a.accept_status) + '/' + escapeHtml(a.account_status) + '</span></td>' +
     '<td><button class="sec" data-id="' + escapeHtml(a.account_key) + '" onclick="setWeight(this.dataset.id,' + a.weight + ')">改权重</button></td>' +
-    '</tr>').join('') || '<tr><td colspan="5" class="muted">暂无账号</td></tr>';
+    '</tr>').join('') || '<tr><td colspan="6" class="muted">暂无账号</td></tr>';
 }
 async function setWeight(accountKey, cur) {
   const raw = prompt('输入新权重（数值越大越优先，0~9999）', String(cur));

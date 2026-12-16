@@ -228,6 +228,7 @@ void main() {
             required amount,
             required ptcode,
             required extractSchema,
+            deadline,
           }) async => WebViewCreateResult(
             ok: true,
             tradeNo: 'TEST_${account.externalId}',
@@ -311,6 +312,7 @@ void main() {
             required amount,
             required ptcode,
             required extractSchema,
+            deadline,
           }) async => const WebViewCreateResult(
             ok: true,
             tradeNo: 'DY_REAL_2',
@@ -460,6 +462,57 @@ void main() {
       }
     });
 
+    test('updateAccountDevice switches device profile and blocks duplicates', () async {
+      final ctrl = LocalClientController(prefs: LocalPrefsStore.memory());
+      addTearDown(ctrl.dispose);
+      await ctrl.init();
+
+      final synced = <LocalAccount>[];
+      ctrl.onAccountUpsert = synced.add;
+
+      final mac = ctrl.devices.firstWhere((d) => d.id == 'builtin_macbook');
+      final ios = ctrl.devices.firstWhere((d) => d.id == 'builtin_ios');
+      final android = ctrl.devices.firstWhere((d) => d.id == 'builtin_android');
+
+      expect(
+        ctrl.saveLoggedInAccount(
+          device: mac,
+          externalId: 'uid_1',
+          nickname: '号1',
+          balance: 0,
+        ),
+        isTrue,
+      );
+      expect(
+        ctrl.saveLoggedInAccount(
+          device: android,
+          externalId: 'uid_1',
+          nickname: '号1-安卓',
+          balance: 0,
+        ),
+        isTrue,
+      );
+
+      final macAcc = ctrl.accounts.firstWhere((a) => a.deviceId == mac.id);
+      expect(
+        ctrl.updateAccountDevice(accountId: macAcc.id, device: android),
+        isFalse,
+      );
+      expect(
+        ctrl.updateAccountDevice(accountId: macAcc.id, device: ios),
+        isTrue,
+      );
+      final updated = ctrl.accounts.firstWhere((a) => a.id == macAcc.id);
+      expect(updated.deviceId, ios.id);
+      expect(updated.deviceName, ios.name);
+      expect(updated.userAgent, ios.userAgent);
+      expect(updated.screenWidth, ios.screenWidth);
+      expect(updated.screenHeight, ios.screenHeight);
+      expect(updated.platform, ios.platform);
+      expect(updated.maxTouchPoints, ios.maxTouchPoints);
+      expect(synced.last.deviceId, ios.id);
+    });
+
     testWidgets(
       'renders LoginPage without manual product field and transitions to Home UI after signIn',
       (tester) async {
@@ -487,5 +540,101 @@ void main() {
         ctrl.dispose();
       },
     );
+
+    test('handlePoolPrepull executes server-dispatched prepull when device is ready', () async {
+      final ctrl = LocalClientController(prefs: LocalPrefsStore.memory());
+      addTearDown(ctrl.dispose);
+      await ctrl.init();
+      await ctrl.signIn(
+        endpoint: 'ws://127.0.0.1:8080',
+        username: 'prepull_user',
+        password: 'secret',
+        deviceName: 'Test-Mac',
+      );
+      ctrl.saveLoggedInAccount(
+        externalId: 'prep_1',
+        nickname: '预拉号',
+        balance: 0,
+      );
+      ctrl.setAccountAcceptStatus(ctrl.accounts.first.id, AcceptStatus.receiving);
+
+      var createCalls = 0;
+      ctrl.onCreateOrderInWebView = ({
+        required account,
+        required amount,
+        required ptcode,
+        required extractSchema,
+        deadline,
+      }) async {
+        createCalls++;
+        return WebViewCreateResult(
+          ok: true,
+          tradeNo: 'PREP_$createCalls',
+          payUrl: 'cashdesk://$createCalls',
+        );
+      };
+
+      final targets = [
+        {'amount': 100, 'ptcode': 'wechat', 'target_count': 2},
+      ];
+
+      // 设备未开启接单时不执行服务端预拉
+      expect(await ctrl.handlePoolPrepull(targets), 0);
+      expect(createCalls, 0);
+
+      // 开启设备接单后直接响应服务端预拉指令（无需客户端开关）
+      ctrl.setDeviceReady(true);
+      expect(await ctrl.handlePoolPrepull(targets), 2);
+      expect(createCalls, 2);
+      expect(ctrl.poolAvailableCount, 2);
+
+      // 码池已有足够订单时不再重复创建
+      expect(await ctrl.handlePoolPrepull(targets), 0);
+      expect(createCalls, 2);
+
+      // 服务端定量分配 add_count 时，按分配数量补充
+      expect(
+        await ctrl.handlePoolPrepull([
+          {'amount': 200, 'ptcode': 'alipay', 'add_count': 1},
+        ]),
+        1,
+      );
+      expect(createCalls, 3);
+    });
+
+    test('timed-out late order completion automatically enters local pool', () async {
+      final ctrl = LocalClientController(prefs: LocalPrefsStore.memory());
+      addTearDown(ctrl.dispose);
+      await ctrl.init();
+      ctrl.saveLoggedInAccount(
+        externalId: 'late_1',
+        nickname: '延迟入池号',
+        balance: 0,
+      );
+      ctrl.setAccountAcceptStatus(ctrl.accounts.first.id, AcceptStatus.receiving);
+
+      ctrl.onCreateOrderInWebView = ({
+        required account,
+        required amount,
+        required ptcode,
+        required extractSchema,
+        deadline,
+      }) async => const WebViewCreateResult(
+        ok: true,
+        tradeNo: 'LATE_TRADE_1',
+        payUrl: 'cashdesk://late-1',
+      );
+
+      final res = await ctrl.dispatchOrMatchPool(
+        amount: 300,
+        channel: PayChannel.wechat,
+        orderNo: 'ABANDONED_ORDER_1',
+        isTimedOut: () => true,
+      );
+      expect(res, isNull);
+      expect(ctrl.poolAvailableCount, 1);
+      expect(ctrl.orders.first.tradeNo, 'LATE_TRADE_1');
+      expect(ctrl.orders.first.orderNo, isEmpty);
+    });
   });
 }

@@ -23,7 +23,7 @@ cp -n .env.example .env
 
 1. 运行 `bun run db:migrate`。首次设置 SEED_ADMIN_EMAIL、SEED_ADMIN_PASSWORD，运行 `bun run seed:system` 后移除初始化凭证。仅本地演示使用 `bun run seed:demo`。
 2. 开发用 `bun run dev`。生产设 `NODE_ENV=production`，限制商户通知出口访问，运行 `bun run build && bun run start`，另行安装计划任务。
-3. 探活 `GET /healthz`，后台入口 `/admin/login`、`/merchant/login`。配置 CNY 代收网关，手填适配器 `client-server` 和 JSON 配置 `{}`，使用默认抖音产品和 25 秒建单超时，按需开启拉起支付 App。绑定通道、产品和商户授权。演示产品 888 仍需关联网关和在线设备。
+3. 探活 `GET /healthz`，后台入口 `/admin/login`、`/merchant/login`。配置 CNY 代收网关，手填适配器 `client-server` 和 JSON 配置 `{}`，使用默认抖音产品和 60 秒建单超时，按需开启拉起支付 App。绑定通道、产品和商户授权。演示产品 888 仍需关联网关和在线设备。
 4. 两端「手动建单」默认 100 分，会真实结算。通知发往 `APP_URL/test/notify`，该测试地址对 GET 和 POST 固定返回 `success`，不验签、不修改订单。测试商户实际接收端请走商户 API。
 
 ## 计划任务与排障

@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' show min;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/client_models.dart';
+import '../services/browser_fingerprint.dart';
+import '../services/browser_task_manager.dart';
+import '../services/native_fetch_bridge.dart';
 import '../services/web_session.dart';
 import '../services/webview_order_executor.dart';
+import 'fingerprint_dialogs.dart';
 import 'order_dialog.dart';
 import 'theme.dart';
 
@@ -19,9 +24,10 @@ enum _BrowserAction {
   autoCreateOrder,
   viewCookies,
   setCookies,
+  fingerprint,
 }
 
-/// 独立会话浏览器页面（菜单：刷新 / 前进 / 后退 / 查看与设置 COOKIE / 添加账号 / 自动建单）
+/// 独立会话指纹浏览器视图（支持嵌入式「任务」多标签运行与独立页面运行）
 class IsolatedWebViewPage extends StatefulWidget {
   const IsolatedWebViewPage({
     super.key,
@@ -30,6 +36,11 @@ class IsolatedWebViewPage extends StatefulWidget {
     required this.onEvent,
     this.account,
     this.deviceProfile,
+    this.fingerprint,
+    this.deviceProfiles = DeviceProfile.defaults,
+    this.embedded = false,
+    this.tabHandle,
+    this.taskManager,
   });
 
   final String id;
@@ -37,6 +48,11 @@ class IsolatedWebViewPage extends StatefulWidget {
   final Future<bool> Function(Map<String, dynamic>) onEvent;
   final LocalAccount? account;
   final DeviceProfile? deviceProfile;
+  final BrowserFingerprint? fingerprint;
+  final List<DeviceProfile> deviceProfiles;
+  final bool embedded;
+  final BrowserTabHandle? tabHandle;
+  final BrowserTaskManager? taskManager;
 
   @override
   State<IsolatedWebViewPage> createState() => _IsolatedWebViewPageState();
@@ -59,44 +75,44 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
   bool _canGoForward = false;
   bool _entryPending = true;
   double _progress = 0;
+  String? _taskLabel;
 
   String _initialUrl = '';
   String _currentUrl = '';
+  late BrowserFingerprint _fingerprint;
+  bool _simulateViewport = true;
 
   void _notice(String text, {BadgeTone tone = BadgeTone.info}) {
     if (mounted) showAppToast(Overlay.of(context), text, tone: tone);
   }
 
-  String get _effectiveUserAgent =>
-      widget.account?.userAgent ?? widget.deviceProfile?.userAgent ?? '';
-
-  int get _effectiveScreenWidth =>
-      widget.account?.screenWidth ?? widget.deviceProfile?.screenWidth ?? 0;
-
-  int get _effectiveScreenHeight =>
-      widget.account?.screenHeight ?? widget.deviceProfile?.screenHeight ?? 0;
-
-  double get _effectiveDpr =>
-      widget.account?.dpr ?? widget.deviceProfile?.dpr ?? 2.0;
-
-  String get _effectivePlatform =>
-      widget.account?.platform ?? widget.deviceProfile?.platform ?? '';
-
-  int get _effectiveMaxTouchPoints =>
-      widget.account?.maxTouchPoints ??
-      widget.deviceProfile?.maxTouchPoints ??
-      0;
+  String get _effectiveUserAgent => _fingerprint.userAgent.isNotEmpty
+      ? _fingerprint.userAgent
+      : (widget.account?.userAgent ?? widget.deviceProfile?.userAgent ?? '');
 
   @override
   void initState() {
     super.initState();
+    _fingerprint =
+        widget.fingerprint ??
+        FingerprintGenerator.generate(
+          widget.deviceProfile ?? DeviceProfile.defaults.first,
+        );
+    widget.tabHandle?.setSuppressNavigation = (v) => _suppressNavigation = v;
+    widget.tabHandle?.setTaskLabel = (label) {
+      if (mounted) setState(() => _taskLabel = label);
+    };
+    widget.tabHandle?.applyFingerprint = _applyNewFingerprint;
     _urlController.addListener(() => setState(() {}));
     unawaited(_init());
   }
 
   Future<void> _init() async {
     try {
-      final session = await WebSession.open(widget.id);
+      final session = await WebSession.open(
+        widget.id,
+        fingerprint: _fingerprint,
+      );
       if (!mounted) {
         await session.dispose();
         return;
@@ -110,6 +126,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         _initialUrl = 'about:blank';
       });
     } catch (error) {
+      widget.tabHandle?.failReady(error);
       if (mounted) setState(() => _sessionError = '独立会话初始化失败：$error');
     }
   }
@@ -137,6 +154,10 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
 
   @override
   void dispose() {
+    widget.tabHandle?.setSuppressNavigation = null;
+    widget.tabHandle?.setTaskLabel = null;
+    widget.tabHandle?.applyFingerprint = null;
+    widget.tabHandle?.webController = null;
     _webController = null;
     _urlController.dispose();
     _urlFocusNode.dispose();
@@ -154,7 +175,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
     if (uri == null ||
         uri.scheme != 'https' ||
         uri.host.isEmpty ||
-        uri.userInfo.isEmpty == false) {
+        uri.userInfo.isNotEmpty) {
       throw const FormatException('请输入有效的 HTTPS 网址');
     }
     return uri;
@@ -162,6 +183,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
 
   Future<void> _openUrl(String raw) async {
     if (_session == null) return;
+    widget.tabHandle?.onTouch?.call();
     try {
       final uri = _validateHttpsUrl(raw);
       final target = uri.toString();
@@ -212,17 +234,10 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
   Future<bool> _ensureAdapterInjected(InAppWebViewController web) async {
     final source = widget.script;
     if (source.trim().isEmpty) return false;
-    // 页面通常已在文档结束时注入脚本，避免二次执行覆盖适配器状态。
-    final injected = await web.evaluateJavascript(
-      source: 'Boolean(window.__GRUPAY_ADAPTER__)',
-    );
-    if (injected != true) {
-      await web.evaluateJavascript(source: source);
-    }
+    await WebViewOrderExecutor.ensureRuntimeInjected(web, source);
     return true;
   }
 
-  /// 调用脚本识别账号；页面不符合要求时脚本返回 WRONG_PAGE 与需要进入的入口。
   Future<Map<String, dynamic>?> _callGetUserInfo(
     InAppWebViewController web,
   ) async {
@@ -243,7 +258,6 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         : null;
   }
 
-  /// SPA 常常不触发加载结束事件，跳转后直接轮询脚本，直到进入可识别的页面。
   Future<Map<String, dynamic>?> _waitAccount(
     InAppWebViewController web,
     Uri entry,
@@ -251,9 +265,10 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
     for (var attempt = 0; attempt < 30; attempt++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       if (!mounted) return null;
-      final current = await web
-          .getUrl()
-          .timeout(const Duration(seconds: 5), onTimeout: () => null);
+      final current = await web.getUrl().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => null,
+      );
       if (!AdapterNavigation.sameOrigin(entry, current)) continue;
       await _ensureAdapterInjected(web).timeout(const Duration(seconds: 5));
       if (!mounted) return null;
@@ -277,15 +292,19 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         return;
       }
       var value = await _callGetUserInfo(web);
-      // 页面准入由脚本判定：返回 WRONG_PAGE 时按脚本给出的入口跳转，再轮询识别。
-      for (var attempt = 0; attempt < 2 && value?['code'] == 'WRONG_PAGE'; attempt++) {
+      for (
+        var attempt = 0;
+        attempt < 2 && value?['code'] == 'WRONG_PAGE';
+        attempt++
+      ) {
         if (!mounted) return;
-        final entry = AdapterNavigation.pageUrl(
-          {'home': value?['url']?.toString() ?? ''},
-          'home',
-        );
+        final entry = AdapterNavigation.pageUrl({
+          'home': value?['url']?.toString() ?? '',
+        }, 'home');
         if (entry == null) break;
-        await web.loadUrl(urlRequest: URLRequest(url: WebUri(entry.toString())));
+        await web.loadUrl(
+          urlRequest: URLRequest(url: WebUri(entry.toString())),
+        );
         value = await _waitAccount(web, entry);
         if (value == null) {
           if (mounted) {
@@ -296,17 +315,24 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
       }
       if (!mounted) return;
       if (value != null && value['ok'] == true) {
-        if (ModalRoute.of(context)?.isCurrent != true) return;
+        if (!widget.embedded && ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
         final saved = await widget.onEvent({
           'action': 'save',
           'externalId': value['externalId'],
           'nickname': value['nickname'],
           'balance': value['balance'],
           'avatarUrl': value['avatarUrl'],
-          'userAgent': value['userAgent'],
+          'userAgent': _effectiveUserAgent.isNotEmpty
+              ? _effectiveUserAgent
+              : value['userAgent'],
+          'device': _fingerprint.toDeviceProfile().toJson(),
+          'fingerprint': _fingerprint.toJson(),
         });
-        if (!saved) _notice('账号未添加，请检查账号是否重复', tone: BadgeTone.warn);
-        if (saved && mounted) {
+        if (!saved) {
+          _notice('账号未添加，请检查账号是否重复', tone: BadgeTone.warn);
+        } else if (!widget.embedded && mounted) {
           Navigator.of(context).pop(true);
         }
       } else {
@@ -408,10 +434,6 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         amount: amountFen,
         ptcode: selectedChannel,
         extractSchema: extractSchema,
-        userAgent: _effectiveUserAgent,
-        session: _session!,
-        scriptSource: widget.script,
-        referer: _currentUrl.isNotEmpty ? _currentUrl : _initialUrl,
       );
       if (!mounted) return;
       if (acc != null) {
@@ -610,7 +632,111 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
     }
   }
 
+  Future<Map<String, dynamic>?> _runLiveFingerprintCheck() async {
+    final web = _webController;
+    if (web == null) return null;
+    try {
+      final res = await web.evaluateJavascript(
+        source: r'''
+        (() => {
+          let webgl = '-';
+          try {
+            const c = document.createElement('canvas');
+            const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+            if (gl) {
+              const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+              webgl = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+            }
+          } catch {}
+          const uad = navigator.userAgentData;
+          return {
+            platform: navigator.platform || '',
+            screen: `${screen.width}x${screen.height} (avail ${screen.availHeight})`,
+            dpr: window.devicePixelRatio,
+            cores: navigator.hardwareConcurrency,
+            touch: navigator.maxTouchPoints,
+            webdriver: Boolean(navigator.webdriver),
+            uaData: uad ? `${uad.platform} · mobile=${uad.mobile} · ${(uad.brands || []).map(b => b.brand + '/' + b.version).join(', ')}` : '无',
+            webgl: String(webgl || '-'),
+          };
+        })()
+      ''',
+      );
+      if (res is Map) {
+        return res.map((k, v) => MapEntry(k.toString(), v));
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _applyNewFingerprint(BrowserFingerprint next) async {
+    final web = _webController;
+    if (web == null || _session == null) return;
+    setState(() {
+      _fingerprint = next;
+      _simulateViewport = true;
+    });
+    await web.setSettings(
+      settings: _session!.settings(
+        _effectiveUserAgent,
+        intercept: true,
+        interactive: true,
+      ),
+    );
+    await web.removeAllUserScripts();
+    await web.addUserScripts(userScripts: _buildUserScripts());
+    if (!mounted) return;
+    _notice(
+      '已切换为「${next.profileName}」(${next.seedHex})，正在刷新',
+      tone: BadgeTone.success,
+    );
+    await web.reload();
+  }
+
+  Future<void> _openFingerprintInspector() async {
+    await showFingerprintInspectorDialog(
+      context,
+      fingerprint: _fingerprint,
+      onRunLiveCheck: _open ? _runLiveFingerprintCheck : null,
+      onChangeDevice: _open && !_busyAction ? _changeDeviceFingerprint : null,
+    );
+  }
+
+  Future<void> _changeDeviceFingerprint() async {
+    final web = _webController;
+    if (web == null || _session == null) return;
+    final profiles = widget.deviceProfiles.isNotEmpty
+        ? widget.deviceProfiles
+        : DeviceProfile.defaults;
+    final currentProfile = profiles
+        .where((p) => p.id == _fingerprint.profileId)
+        .firstOrNull;
+    final picked = await showDeviceFingerprintPicker(
+      context,
+      profiles: profiles,
+      initialProfile: currentProfile,
+      initialFingerprint: _fingerprint,
+      title: '切换设备与会话指纹',
+      confirmLabel: '应用并刷新页面',
+      warnLoggedIn: widget.account != null,
+    );
+    if (!mounted || picked == null) return;
+
+    try {
+      final saved = await widget.onEvent({
+        'action': 'setDevice',
+        'device': picked.device.toJson(),
+        'fingerprint': picked.fingerprint.toJson(),
+      });
+      if (!mounted || !saved) return;
+      await _applyNewFingerprint(picked.fingerprint);
+    } catch (e) {
+      _notice('更新设备指纹失败：$e', tone: BadgeTone.danger);
+    }
+  }
+
   Future<void> _handleMenuAction(_BrowserAction action) async {
+    widget.tabHandle?.onTouch?.call();
     switch (action) {
       case _BrowserAction.reload:
         await _webController?.reload();
@@ -628,34 +754,45 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         await _showCookiesDialog();
       case _BrowserAction.setCookies:
         await _showSetCookiesDialog();
+      case _BrowserAction.fingerprint:
+        await _openFingerprintInspector();
     }
   }
 
   UnmodifiableListView<UserScript> _buildUserScripts() {
     final scripts = <UserScript>[];
-    final spoof = deviceSpoofScript(
-      screenWidth: _effectiveScreenWidth,
-      screenHeight: _effectiveScreenHeight,
-      dpr: _effectiveDpr,
-      platform: _effectivePlatform,
-      maxTouchPoints: _effectiveMaxTouchPoints,
-    );
+    final spoof = fingerprintSpoofScript(_fingerprint);
     if (spoof.isNotEmpty) {
       scripts.add(
         UserScript(
           source: spoof,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          forMainFrameOnly: false,
         ),
       );
     }
+    scripts.add(
+      UserScript(
+        source: visibilitySpoofScript,
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        forMainFrameOnly: false,
+      ),
+    );
+    scripts.add(
+      UserScript(
+        source: NativeFetchBridge.injectionScript,
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        forMainFrameOnly: true,
+      ),
+    );
 
-    // 全局加载当前关联产品脚本
     final activeScript = widget.script;
     if (activeScript.isNotEmpty) {
       scripts.add(
         UserScript(
           source: activeScript,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+          forMainFrameOnly: true,
         ),
       );
     }
@@ -663,310 +800,450 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
     return UnmodifiableListView<UserScript>(scripts);
   }
 
+  Widget _buildViewport(Widget webView) {
+    final hasScreen = _fingerprint.overridesScreen;
+    final targetW = _fingerprint.screenWidth.toDouble();
+    final targetH = _fingerprint.screenHeight.toDouble();
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth;
+        final maxH = constraints.maxHeight;
+        final applyLimit = hasScreen && _simulateViewport;
+        final width = applyLimit ? min(maxW, targetW) : maxW;
+        final height = applyLimit ? min(maxH, targetH) : maxH;
+        final isFramed = applyLimit && (width < maxW - 1 || height < maxH - 1);
+
+        return ColoredBox(
+          color: isFramed ? GruPayColors.bg : GruPayColors.surface,
+          child: Center(
+            child: Container(
+              width: width,
+              height: height,
+              decoration: isFramed
+                  ? BoxDecoration(
+                      color: GruPayColors.surface,
+                      border: Border.all(color: GruPayColors.border),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.06),
+                          blurRadius: 12,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    )
+                  : null,
+              child: webView,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isSecure = _open && _currentUrl.startsWith('https://');
 
-    return Scaffold(
-      backgroundColor: GruPayColors.surface,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
-              decoration: const BoxDecoration(
-                color: GruPayColors.surface,
-                border: Border(bottom: BorderSide(color: GruPayColors.border)),
-              ),
-              child: Row(
-                children: [
-                  _CircleToolbarButton(
-                    icon: Icons.arrow_back,
-                    tooltip: '返回',
-                    borderless: true,
-                    onPressed: () => Navigator.of(context).pop(false),
+    final content = Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
+          decoration: const BoxDecoration(
+            color: GruPayColors.surface,
+            border: Border(bottom: BorderSide(color: GruPayColors.border)),
+          ),
+          child: Row(
+            children: [
+              if (!widget.embedded) ...[
+                _CircleToolbarButton(
+                  icon: Icons.arrow_back,
+                  tooltip: '返回',
+                  borderless: true,
+                  onPressed: () => Navigator.of(context).pop(false),
+                ),
+                const SizedBox(width: 4),
+              ],
+              Expanded(
+                child: Container(
+                  height: 36,
+                  padding: const EdgeInsets.only(left: 11, right: 6),
+                  decoration: BoxDecoration(
+                    color: GruPayColors.bg,
+                    border: Border.all(color: GruPayColors.border),
+                    borderRadius: BorderRadius.circular(999),
                   ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Container(
-                      height: 38,
-                      padding: const EdgeInsets.only(left: 12, right: 6),
-                      decoration: BoxDecoration(
-                        color: GruPayColors.bg,
-                        border: Border.all(color: GruPayColors.border),
-                        borderRadius: BorderRadius.circular(999),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isSecure ? Icons.lock_outline : Icons.public,
+                        size: 15,
+                        color: isSecure
+                            ? GruPayColors.success
+                            : GruPayColors.muted,
                       ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            isSecure ? Icons.lock_outline : Icons.public,
-                            size: 16,
-                            color: isSecure
-                                ? GruPayColors.success
-                                : GruPayColors.muted,
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: TextField(
+                          controller: _urlController,
+                          focusNode: _urlFocusNode,
+                          keyboardType: TextInputType.url,
+                          textInputAction: TextInputAction.go,
+                          autocorrect: false,
+                          style: const TextStyle(fontSize: 12.5),
+                          decoration: const InputDecoration(
+                            hintText: '输入 HTTPS 网址',
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            filled: false,
+                            isDense: true,
+                            contentPadding: EdgeInsets.zero,
                           ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: TextField(
-                              controller: _urlController,
-                              focusNode: _urlFocusNode,
-                              keyboardType: TextInputType.url,
-                              textInputAction: TextInputAction.go,
-                              autocorrect: false,
-                              style: const TextStyle(fontSize: 13),
-                              decoration: const InputDecoration(
-                                hintText: '输入 HTTPS 网址',
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                filled: false,
-                                isDense: true,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                              onSubmitted: _openUrl,
-                            ),
+                          onSubmitted: _openUrl,
+                        ),
+                      ),
+                      if (_urlController.text.isNotEmpty)
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 15),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 24,
+                            height: 24,
                           ),
-                          if (_urlController.text.isNotEmpty)
-                            IconButton(
-                              icon: const Icon(Icons.close, size: 16),
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints.tightFor(
-                                width: 26,
-                                height: 26,
-                              ),
-                              color: GruPayColors.muted,
-                              tooltip: '清空',
-                              onPressed: () {
-                                _urlController.clear();
-                                _urlFocusNode.requestFocus();
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  _CircleToolbarButton(
-                    icon: Icons.arrow_forward,
-                    tooltip: '访问',
-                    primary: true,
-                    onPressed: () => _openUrl(_urlController.text),
-                  ),
-                  const SizedBox(width: 6),
-                  PopupMenuButton<_BrowserAction>(
-                    tooltip: '更多',
-                    position: PopupMenuPosition.under,
-                    offset: const Offset(0, 6),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: const BorderSide(color: GruPayColors.border),
-                    ),
-                    color: GruPayColors.surface,
-                    onSelected: _handleMenuAction,
-                    itemBuilder: (ctx) => [
-                      PopupMenuItem(
-                        value: _BrowserAction.reload,
-                        enabled: _open,
-                        child: const _DropdownItem(
-                          icon: Icons.refresh,
-                          label: '刷新',
+                          color: GruPayColors.muted,
+                          tooltip: '清空',
+                          onPressed: () {
+                            _urlController.clear();
+                            _urlFocusNode.requestFocus();
+                          },
                         ),
-                      ),
-                      PopupMenuItem(
-                        value: _BrowserAction.forward,
-                        enabled: _open && _canGoForward,
-                        child: const _DropdownItem(
-                          icon: Icons.chevron_right,
-                          label: '前进',
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: _BrowserAction.back,
-                        enabled: _open && _canGoBack,
-                        child: const _DropdownItem(
-                          icon: Icons.chevron_left,
-                          label: '后退',
-                        ),
-                      ),
-                      const PopupMenuDivider(height: 8),
-                      PopupMenuItem(
-                        value: _BrowserAction.viewCookies,
-                        enabled: _open,
-                        child: const _DropdownItem(
-                          icon: Icons.cookie_outlined,
-                          label: '查看 COOKIE',
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: _BrowserAction.setCookies,
-                        enabled: _open,
-                        child: const _DropdownItem(
-                          icon: Icons.edit_note_outlined,
-                          label: '设置 COOKIE',
-                        ),
-                      ),
-                      const PopupMenuDivider(height: 8),
-                      PopupMenuItem(
-                        value: _BrowserAction.addAccount,
-                        enabled: _open && !_busyAction,
-                        child: _DropdownItem(
-                          icon: Icons.person_add_alt_1_outlined,
-                          label: _busyAction ? '处理中…' : '添加账号',
-                          primary: true,
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: _BrowserAction.autoCreateOrder,
-                        enabled: _open && !_busyAction,
-                        child: const _DropdownItem(
-                          icon: Icons.bolt_outlined,
-                          label: '自动建单',
-                          primary: true,
-                        ),
-                      ),
                     ],
-                    child: Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: GruPayColors.bg,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: GruPayColors.border),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              // 环境与指纹胶囊按钮
+              Tooltip(
+                message: '查看/检测当前会话指纹 (${_fingerprint.seedHex})',
+                child: InkWell(
+                  onTap: _openFingerprintInspector,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    height: 34,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: GruPayColors.primarySoft,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: GruPayColors.primary.withValues(alpha: 0.3),
                       ),
-                      child: const Icon(
-                        Icons.more_vert,
-                        size: 19,
-                        color: GruPayColors.muted,
-                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.fingerprint,
+                          size: 15,
+                          color: GruPayColors.primary,
+                        ),
+                        const SizedBox(width: 4),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 120),
+                          child: Text(
+                            _taskLabel ?? _fingerprint.profileName,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: GruPayColors.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (_fingerprint.overridesScreen) ...[
+                const SizedBox(width: 6),
+                _CircleToolbarButton(
+                  icon: _simulateViewport
+                      ? (_fingerprint.mobile
+                            ? Icons.smartphone
+                            : Icons.desktop_windows_outlined)
+                      : Icons.open_in_full,
+                  tooltip: _simulateViewport
+                      ? '设备视口 (${_fingerprint.screenWidth}×${_fingerprint.screenHeight})，点击铺满窗口'
+                      : '铺满窗口，点击恢复设备视口 (${_fingerprint.screenWidth}×${_fingerprint.screenHeight})',
+                  active: _simulateViewport,
+                  onPressed: () =>
+                      setState(() => _simulateViewport = !_simulateViewport),
+                ),
+              ],
+              const SizedBox(width: 6),
+              _CircleToolbarButton(
+                icon: Icons.arrow_forward,
+                tooltip: '访问',
+                primary: true,
+                onPressed: () => _openUrl(_urlController.text),
+              ),
+              const SizedBox(width: 6),
+              PopupMenuButton<_BrowserAction>(
+                tooltip: '更多',
+                position: PopupMenuPosition.under,
+                offset: const Offset(0, 6),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: const BorderSide(color: GruPayColors.border),
+                ),
+                color: GruPayColors.surface,
+                onSelected: _handleMenuAction,
+                itemBuilder: (ctx) => [
+                  PopupMenuItem(
+                    value: _BrowserAction.reload,
+                    enabled: _open,
+                    child: const _DropdownItem(
+                      icon: Icons.refresh,
+                      label: '刷新',
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: _BrowserAction.forward,
+                    enabled: _open && _canGoForward,
+                    child: const _DropdownItem(
+                      icon: Icons.chevron_right,
+                      label: '前进',
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: _BrowserAction.back,
+                    enabled: _open && _canGoBack,
+                    child: const _DropdownItem(
+                      icon: Icons.chevron_left,
+                      label: '后退',
+                    ),
+                  ),
+                  const PopupMenuDivider(height: 8),
+                  PopupMenuItem(
+                    value: _BrowserAction.viewCookies,
+                    enabled: _open,
+                    child: const _DropdownItem(
+                      icon: Icons.cookie_outlined,
+                      label: '查看 COOKIE',
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: _BrowserAction.setCookies,
+                    enabled: _open,
+                    child: const _DropdownItem(
+                      icon: Icons.edit_note_outlined,
+                      label: '设置 COOKIE',
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: _BrowserAction.fingerprint,
+                    enabled: _open && !_busyAction,
+                    child: const _DropdownItem(
+                      icon: Icons.fingerprint,
+                      label: '设备与指纹',
+                    ),
+                  ),
+                  const PopupMenuDivider(height: 8),
+                  PopupMenuItem(
+                    value: _BrowserAction.addAccount,
+                    enabled: _open && !_busyAction,
+                    child: _DropdownItem(
+                      icon: Icons.person_add_alt_1_outlined,
+                      label: _busyAction ? '处理中…' : '添加账号',
+                      primary: true,
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: _BrowserAction.autoCreateOrder,
+                    enabled: _open && !_busyAction,
+                    child: const _DropdownItem(
+                      icon: Icons.bolt_outlined,
+                      label: '自动建单',
+                      primary: true,
                     ),
                   ),
                 ],
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: GruPayColors.bg,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: GruPayColors.border),
+                  ),
+                  child: const Icon(
+                    Icons.more_vert,
+                    size: 18,
+                    color: GruPayColors.muted,
+                  ),
+                ),
               ),
-            ),
-
-            if (_open && (_loading || _busyAction))
-              LinearProgressIndicator(
-                value: (!_busyAction && _progress > 0 && _progress < 1)
-                    ? _progress
-                    : null,
-                minHeight: 2,
-                backgroundColor: GruPayColors.border,
-                color: GruPayColors.primary,
-              ),
-
-            Expanded(
-              child: _open
-                  ? InAppWebView(
-                      key: ValueKey(_sessionId),
-                      webViewEnvironment: _session!.environment,
-                      onPermissionRequest: WebSession.onPermissionRequest,
-                      initialUrlRequest: URLRequest(url: WebUri(_initialUrl)),
-                      initialUserScripts: _buildUserScripts(),
-                      initialSettings: _session!.settings(
-                        _effectiveUserAgent,
-                        intercept: true,
-                        interactive: true,
-                      ),
-                      onWebViewCreated: (controller) {
-                        if (!mounted) return;
-                        _webController = controller;
-                      },
-                      shouldOverrideUrlLoading: (controller, action) async {
-                        final uri = action.request.url;
-                        if (uri == null) return NavigationActionPolicy.CANCEL;
-                        final raw = uri.toString();
-                        if (_suppressNavigation) {
-                          return NavigationActionPolicy.CANCEL;
-                        }
-                        if (raw == 'about:blank') {
-                          return NavigationActionPolicy.ALLOW;
-                        }
-                        if (uri.scheme == 'https' &&
-                            uri.host.isNotEmpty &&
-                            uri.userInfo.isEmpty) {
-                          return NavigationActionPolicy.ALLOW;
-                        }
-                        return NavigationActionPolicy.CANCEL;
-                      },
-                      onCreateWindow: (controller, createAction) async {
-                        final target = createAction.request.url;
-                        if (!mounted || _suppressNavigation) return false;
-                        if (target != null &&
-                            target.scheme == 'https' &&
-                            target.host.isNotEmpty &&
-                            target.userInfo.isEmpty) {
-                          await controller.loadUrl(
-                            urlRequest: URLRequest(url: target),
-                          );
-                        }
-                        return false;
-                      },
-                      onLoadStart: (controller, url) {
-                        if (!mounted) return;
-                        final u = url?.toString() ?? '';
-                        setState(() {
-                          _loading = true;
-                          if (u.startsWith('https://')) {
-                            _currentUrl = u;
-                            if (!_urlFocusNode.hasFocus) {
-                              _urlController.text = u;
-                            }
-                          }
-                        });
-                        unawaited(_syncHistory());
-                      },
-                      onLoadStop: (controller, url) {
-                        if (!mounted) return;
-                        // 空白页加载完成后才能注入脚本并读取页面入口。
-                        if (_entryPending) {
-                          _entryPending = false;
-                          unawaited(_openEntryPage());
-                        }
-                        final u = url?.toString() ?? '';
-                        setState(() {
-                          _loading = false;
-                          _progress = 1;
-                          if (u.startsWith('https://')) {
-                            _currentUrl = u;
-                            if (!_urlFocusNode.hasFocus) {
-                              _urlController.text = u;
-                            }
-                          }
-                        });
-                        unawaited(_syncHistory());
-                      },
-                      onProgressChanged: (controller, progress) {
-                        if (!mounted) return;
-                        setState(() => _progress = progress / 100);
-                      },
-                      onUpdateVisitedHistory: (controller, url, isReload) {
-                        if (!mounted) return;
-                        final u = url?.toString() ?? '';
-                        if (u.startsWith('https://')) {
-                          setState(() {
-                            _currentUrl = u;
-                            if (!_urlFocusNode.hasFocus) {
-                              _urlController.text = u;
-                            }
-                          });
-                        }
-                        unawaited(_syncHistory());
-                      },
-                    )
-                  : Center(
-                      child: Text(
-                        _sessionError ?? '正在初始化独立会话…',
-                        style: const TextStyle(
-                          color: GruPayColors.muted,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
+        if (_open && (_loading || _busyAction || _taskLabel != null))
+          LinearProgressIndicator(
+            value:
+                (!_busyAction &&
+                    _taskLabel == null &&
+                    _progress > 0 &&
+                    _progress < 1)
+                ? _progress
+                : null,
+            minHeight: 2,
+            backgroundColor: GruPayColors.border,
+            color: GruPayColors.primary,
+          ),
+        Expanded(
+          child: _open
+              ? _buildViewport(
+                  InAppWebView(
+                    key: ValueKey(_sessionId),
+                    webViewEnvironment: _session!.environment,
+                    onPermissionRequest: WebSession.onPermissionRequest,
+                    initialUrlRequest: URLRequest(url: WebUri(_initialUrl)),
+                    initialUserScripts: _buildUserScripts(),
+                    initialSettings: _session!.settings(
+                      _effectiveUserAgent,
+                      intercept: true,
+                      interactive: true,
+                    ),
+                    onWebViewCreated: (controller) {
+                      if (!mounted) return;
+                      _webController = controller;
+                      NativeFetchBridge.attach(
+                        controller,
+                        userAgentProvider: () => _effectiveUserAgent,
+                        proxyProvider: () => _fingerprint.proxy,
+                      );
+                      widget.tabHandle?.markReady(controller, _session!);
+                    },
+                    shouldOverrideUrlLoading: (controller, action) async {
+                      final uri = action.request.url;
+                      if (uri == null) return NavigationActionPolicy.CANCEL;
+                      final raw = uri.toString();
+                      if (_suppressNavigation) {
+                        return NavigationActionPolicy.CANCEL;
+                      }
+                      if (raw == 'about:blank') {
+                        return NavigationActionPolicy.ALLOW;
+                      }
+                      if (uri.scheme == 'https' &&
+                          uri.host.isNotEmpty &&
+                          uri.userInfo.isEmpty) {
+                        return NavigationActionPolicy.ALLOW;
+                      }
+                      return NavigationActionPolicy.CANCEL;
+                    },
+                    onCreateWindow: (controller, createAction) async {
+                      final target = createAction.request.url;
+                      if (!mounted || _suppressNavigation) return false;
+                      if (target != null &&
+                          target.scheme == 'https' &&
+                          target.host.isNotEmpty &&
+                          target.userInfo.isEmpty) {
+                        await controller.loadUrl(
+                          urlRequest: URLRequest(url: target),
+                        );
+                      }
+                      return false;
+                    },
+                    onReceivedError: (controller, request, error) {
+                      if (request.isForMainFrame == true) {
+                        widget.tabHandle?.navigation.finish(
+                          loaded: false,
+                          url: request.url,
+                        );
+                      }
+                    },
+                    onLoadStart: (controller, url) {
+                      if (!mounted) return;
+                      final u = url?.toString() ?? '';
+                      setState(() {
+                        _loading = true;
+                        if (u.startsWith('https://')) {
+                          _currentUrl = u;
+                          if (!_urlFocusNode.hasFocus) {
+                            _urlController.text = u;
+                          }
+                        }
+                      });
+                      unawaited(_syncHistory());
+                    },
+                    onLoadStop: (controller, url) {
+                      if (!mounted) return;
+                      widget.tabHandle?.navigation.finish(
+                        loaded: true,
+                        url: url,
+                      );
+                      if (_entryPending) {
+                        _entryPending = false;
+                        unawaited(_openEntryPage());
+                      }
+                      final u = url?.toString() ?? '';
+                      setState(() {
+                        _loading = false;
+                        _progress = 1;
+                        if (u.startsWith('https://')) {
+                          _currentUrl = u;
+                          if (!_urlFocusNode.hasFocus) {
+                            _urlController.text = u;
+                          }
+                        }
+                      });
+                      unawaited(_syncHistory());
+                    },
+                    onProgressChanged: (controller, progress) {
+                      if (!mounted) return;
+                      setState(() => _progress = progress / 100);
+                    },
+                    onUpdateVisitedHistory: (controller, url, isReload) {
+                      if (!mounted) return;
+                      final u = url?.toString() ?? '';
+                      if (u.startsWith('https://')) {
+                        setState(() {
+                          _currentUrl = u;
+                          if (!_urlFocusNode.hasFocus) {
+                            _urlController.text = u;
+                          }
+                        });
+                      }
+                      unawaited(_syncHistory());
+                    },
+                  ),
+                )
+              : Center(
+                  child: Text(
+                    _sessionError ?? '正在初始化独立会话…',
+                    style: const TextStyle(
+                      color: GruPayColors.muted,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+        ),
+      ],
+    );
+
+    final interactiveContent = Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => widget.tabHandle?.onTouch?.call(),
+      child: content,
+    );
+
+    if (widget.embedded) {
+      return ColoredBox(color: GruPayColors.surface, child: interactiveContent);
+    }
+
+    return Scaffold(
+      backgroundColor: GruPayColors.surface,
+      body: SafeArea(bottom: false, child: interactiveContent),
     );
   }
 }
@@ -976,6 +1253,7 @@ class _CircleToolbarButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     this.primary = false,
+    this.active = false,
     this.borderless = false,
     required this.onPressed,
   });
@@ -983,6 +1261,7 @@ class _CircleToolbarButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final bool primary;
+  final bool active;
   final bool borderless;
   final VoidCallback onPressed;
 
@@ -990,8 +1269,15 @@ class _CircleToolbarButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final bg = primary
         ? GruPayColors.primary
-        : (borderless ? Colors.transparent : GruPayColors.bg);
-    final fg = primary ? Colors.white : GruPayColors.muted;
+        : (active
+              ? GruPayColors.primarySoft
+              : (borderless ? Colors.transparent : GruPayColors.bg));
+    final fg = primary
+        ? Colors.white
+        : (active ? GruPayColors.primary : GruPayColors.muted);
+    final borderColor = active
+        ? GruPayColors.primary.withValues(alpha: 0.3)
+        : GruPayColors.border;
 
     return Tooltip(
       message: tooltip,
@@ -999,16 +1285,16 @@ class _CircleToolbarButton extends StatelessWidget {
         onTap: onPressed,
         customBorder: const CircleBorder(),
         child: Container(
-          width: 38,
-          height: 38,
+          width: 34,
+          height: 34,
           decoration: BoxDecoration(
             color: bg,
             shape: BoxShape.circle,
             border: (primary || borderless)
                 ? null
-                : Border.all(color: GruPayColors.border),
+                : Border.all(color: borderColor),
           ),
-          child: Icon(icon, size: 19, color: fg),
+          child: Icon(icon, size: 18, color: fg),
         ),
       ),
     );

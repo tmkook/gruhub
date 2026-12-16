@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/client_models.dart';
+import 'browser_fingerprint.dart';
 
 /// 轻量级本机 JSON 配置存储（配置、会话和分用户的列表与任务缓存）
 class LocalPrefsStore {
@@ -191,6 +192,31 @@ class LocalPrefsStore {
 
   Future<void> saveDevices(List<DeviceProfile> devices) {
     _data['devices'] = devices.map((d) => d.toJson()).toList(growable: false);
+    return _persist();
+  }
+
+  Map<String, BrowserFingerprint> loadFingerprints() {
+    final raw = _data['fingerprints'];
+    final out = <String, BrowserFingerprint>{};
+    if (raw is Map) {
+      raw.forEach((key, value) {
+        if (value is Map) {
+          final k = key.toString().trim();
+          if (k.isNotEmpty) {
+            out[k] = BrowserFingerprint.fromJson(
+              Map<String, dynamic>.from(value),
+            );
+          }
+        }
+      });
+    }
+    return out;
+  }
+
+  Future<void> saveFingerprints(Map<String, BrowserFingerprint> items) {
+    _data['fingerprints'] = {
+      for (final entry in items.entries) entry.key: entry.value.toJson(),
+    };
     return _persist();
   }
 }

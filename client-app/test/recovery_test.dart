@@ -104,6 +104,7 @@ void main() {
             required amount,
             required ptcode,
             required extractSchema,
+            deadline,
           }) async {
             attempts++;
             throw StateError('WebView closed');
@@ -136,6 +137,7 @@ void main() {
       required amount,
       required ptcode,
       required extractSchema,
+      deadline,
     }) => pending.future;
     final task = c.testRecoverAccount(c.accounts.single.id);
     c.dispose();
@@ -155,6 +157,7 @@ void main() {
           required amount,
           required ptcode,
           required extractSchema,
+          deadline,
         }) async {
           if (++attempts == 1) throw StateError('WebView closed');
           return const WebViewCreateResult(
@@ -185,6 +188,7 @@ void main() {
           required amount,
           required ptcode,
           required extractSchema,
+          deadline,
         }) async {
           attempts++;
           expect(ptcode, PayChannel.bank);
@@ -284,6 +288,7 @@ void main() {
           required amount,
           required ptcode,
           required extractSchema,
+          deadline,
         }) async {
           expect(account.id, id);
           calls.add((amount, ptcode, extractSchema));
@@ -325,6 +330,7 @@ void main() {
           required amount,
           required ptcode,
           required extractSchema,
+          deadline,
         }) async {
           attempts++;
           return const WebViewCreateResult(ok: false, skipped: true);

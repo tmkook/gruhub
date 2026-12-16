@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const defaults = { product: "douyin", scheme: false, timeout: 25000 };
+const defaults = { product: "douyin", scheme: false, timeout: 60000 };
 
 export const adapterConfig = z.strictObject({
   product: z.string().trim().regex(/^[\w-]+$/, "产品只允许字母、数字、下划线和短横线").default(defaults.product),

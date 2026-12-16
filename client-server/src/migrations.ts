@@ -26,6 +26,7 @@ const TABLES = `
       ready_account_count INTEGER NOT NULL DEFAULT 0,
       free_slots INTEGER NOT NULL DEFAULT 0,
       pool_count INTEGER NOT NULL DEFAULT 0,
+      fail_count INTEGER NOT NULL DEFAULT 0,
       last_seen_at INTEGER,
       created_at INTEGER NOT NULL
     );
@@ -49,6 +50,7 @@ const TABLES = `
       user_agent TEXT NOT NULL DEFAULT '',
       recharge_target TEXT NOT NULL DEFAULT '',
       weight INTEGER NOT NULL DEFAULT 100,
+      fail_count INTEGER NOT NULL DEFAULT 0,
       balance INTEGER NOT NULL DEFAULT 0,
       daily_limit INTEGER NOT NULL DEFAULT 0,
       total_limit INTEGER NOT NULL DEFAULT 0,
@@ -125,6 +127,10 @@ const LEDGER_AND_INDEXES = `
     CREATE INDEX IF NOT EXISTS idx_accounts_device ON accounts(device_id, product_name);
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_orders_device ON orders(device_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_orders_product_created
+      ON orders(product_name, created_at DESC) WHERE order_no != '';
+    CREATE INDEX IF NOT EXISTS idx_orders_pool_match
+      ON orders(product_name, status, amount, ptcode, expires_at) WHERE order_no = '';
     CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_order_no_nonempty
       ON orders(order_no) WHERE order_no != '';
 `;
@@ -176,6 +182,9 @@ function migrateLegacyColumns(sql: Database): void {
   if (!accCols.has('max_touch_points')) {
     sql.run('ALTER TABLE accounts ADD COLUMN max_touch_points INTEGER NOT NULL DEFAULT 0;');
   }
+  if (!accCols.has('fail_count')) {
+    sql.run('ALTER TABLE accounts ADD COLUMN fail_count INTEGER NOT NULL DEFAULT 0;');
+  }
 
   const devCols = tableCols(sql, 'devices');
   if (!devCols.has('product_name')) {
@@ -183,6 +192,9 @@ function migrateLegacyColumns(sql: Database): void {
     if (devCols.has('product')) {
       sql.run("UPDATE devices SET product_name = COALESCE(NULLIF(product, ''), 'douyin');");
     }
+  }
+  if (!devCols.has('fail_count')) {
+    sql.run('ALTER TABLE devices ADD COLUMN fail_count INTEGER NOT NULL DEFAULT 0;');
   }
 
   const ordCols = tableCols(sql, 'orders');
@@ -234,19 +246,19 @@ function ensureForeignKeyCascade(sql: Database): void {
         INSERT INTO devices (
           id, device_id, user_id, product_name, name, model, app_version,
           online, ready, account_count, ready_account_count,
-          free_slots, pool_count, last_seen_at, created_at
+          free_slots, pool_count, fail_count, last_seen_at, created_at
         )
         SELECT
           d.id, d.device_id, d.user_id, d.product_name, d.name, d.model, d.app_version,
           d.online, d.ready, d.account_count, d.ready_account_count,
-          d.free_slots, d.pool_count, d.last_seen_at, d.created_at
+          d.free_slots, d.pool_count, d.fail_count, d.last_seen_at, d.created_at
         FROM _old_devices d
         WHERE EXISTS (SELECT 1 FROM users u WHERE u.id = d.user_id);
 
         INSERT INTO accounts (
           id, account_key, device_id, user_id, product_name, external_id, nickname,
           avatar_url, device_profile_id, device_profile_name, screen_width, screen_height, dpr,
-          platform, max_touch_points, user_agent, recharge_target, weight, balance,
+          platform, max_touch_points, user_agent, recharge_target, weight, fail_count, balance,
           daily_limit, total_limit,
           today_amount, yesterday_amount, total_amount,
           today_order_count, today_paid_count, yesterday_order_count, yesterday_paid_count,
@@ -256,7 +268,7 @@ function ensureForeignKeyCascade(sql: Database): void {
         SELECT
           a.id, a.account_key, a.device_id, a.user_id, a.product_name, a.external_id, a.nickname,
           a.avatar_url, a.device_profile_id, a.device_profile_name, a.screen_width, a.screen_height, a.dpr,
-          a.platform, a.max_touch_points, a.user_agent, a.recharge_target, a.weight, a.balance,
+          a.platform, a.max_touch_points, a.user_agent, a.recharge_target, a.weight, a.fail_count, a.balance,
           a.daily_limit, a.total_limit,
           a.today_amount, a.yesterday_amount, a.total_amount,
           a.today_order_count, a.today_paid_count, a.yesterday_order_count, a.yesterday_paid_count,

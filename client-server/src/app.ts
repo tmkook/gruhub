@@ -324,11 +324,7 @@ export function createApp(opts: {
       limit: Number(c.req.query('limit') ?? 100) || 100,
       offset: Number(c.req.query('offset') ?? 0) || 0,
     });
-    const list = res.items.map((d) => ({
-      ...d,
-      ping_ms: d.online === 1 ? hub.getPingMs(d.device_id) : 0,
-    }));
-    return c.json(okList(list, res.total));
+    return c.json(okList(res.items, res.total));
   });
 
   app.put('/api/device/:deviceId', async (c) => {
@@ -352,10 +348,7 @@ export function createApp(opts: {
     });
     return c.json(
       ok({
-        device: {
-          ...updated,
-          ping_ms: updated.online === 1 ? hub.getPingMs(deviceId) : 0,
-        },
+        device: updated,
         pushed: pushed.sent,
       }),
     );

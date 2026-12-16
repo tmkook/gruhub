@@ -103,9 +103,12 @@ export class Funds {
           AND a.accept_status='ready' AND a.account_status='normal'
           AND (a.daily_limit=0 OR COALESCE(p.today,0)+COALESCE(h.held,0)+?<=a.daily_limit)
           AND (a.total_limit=0 OR COALESCE(p.total,0)+COALESCE(h.held,0)+?<=a.total_limit)
-        ORDER BY EXISTS(SELECT 1 FROM orders o WHERE o.account_key=a.account_key AND o.order_no=''
+        ORDER BY
+          EXISTS(SELECT 1 FROM orders o WHERE o.account_key=a.account_key AND o.order_no=''
           AND o.status='pending' AND (o.pay_url!='' OR o.schema_url!='') AND o.expires_at>? AND o.amount=? AND (CASE o.ptcode WHEN 'wx' THEN 'wechat' ELSE o.ptcode END)=?) DESC,
-          COALESCE(h.held,0),a.weight DESC,a.last_order_at,a.id LIMIT 1`,
+          a.fail_count ASC,
+          a.weight DESC,
+          COALESCE(h.held,0),a.last_order_at,a.id LIMIT 1`,
           )
           .get(
             day,

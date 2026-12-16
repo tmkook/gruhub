@@ -98,7 +98,7 @@
 
 | 方法 & 路径 | 说明 |
 | --- | --- |
-| `GET /api/device` | 设备列表（支持 `user_id`、`product_name`、`online`、`limit`、`offset`，实时拼装内存 `ping_ms`） |
+| `GET /api/device` | 设备列表（支持 `user_id`、`product_name`、`online`、`limit`、`offset`，返回关联用户 `username` 并实时拼装内存 `ping_ms`） |
 | `PUT /api/device/:deviceId` | 修改设备 `{ name?, ready? }` 并向在线设备实时推送 `device.sync` |
 | `POST /api/device/:deviceId/kick` | 强制踢设备下线 |
 | `POST /api/device/:deviceId/send` | 向在线设备发送调试 WS 消息 `{ type, data }` |
@@ -108,7 +108,7 @@
 
 | 方法 & 路径 | 说明 |
 | --- | --- |
-| `GET /api/account` | 核销账号列表（支持 `device_id`、`product_name`、`accept_status`、`account_status`、`keyword`、`limit`、`offset`） |
+| `GET /api/account` | 核销账号列表（支持 `device_id`、`product_name`、`accept_status`、`account_status`、`keyword`、`limit`、`offset`，返回关联用户 `username` 与设备名称 `device_name`） |
 | `PUT /api/account/:accountKey` | 修改 `{ weight?, daily_limit?, total_limit?, accept_status?, recharge_target? }` 并推送 `account.sync` |
 | `POST /api/account/:accountKey/test` | 远程触发所属在线客户端对该账号执行无头测试建单（成功自动入码池并恢复账号就绪） |
 | `DELETE /api/account/:accountKey` | 删除账号（`ON DELETE CASCADE` 级联删除关联 `orders`，并向在线客户端推送 `account.remove`） |
@@ -170,7 +170,8 @@ HTTP 建单、WS 及支付通知的 ptcode 使用网关代码 bank、wechat、al
 
 ## 派单拒绝及恢复
 
-- 只有客户端在站点侧尚未发起建单时，才可回复 order.create.ack 的 ok=false、error_code=NOT_STARTED：包括未挂载建单执行器、无空闲账号、脚本入口缺失或充值页未就绪等本机失败，以及任务排队超时被跳过。服务端检查占用仍未绑定，释放本次占用，在原超时预算内排除已拒绝账号重选。换账号时原占用保留释放记录并解除订单号关联。没有可选账号时返回 accepted=false。已发起建单的普通失败、超时、断线、已绑定订单一律不换号重派。
+- 客户端回复 `order.create.ack` 未建单成功（`ok !== true` 且非 `UNSUPPORTED_PTCODE`），或单次派单请求超时/断线时，只要该订单占用尚未绑定（`order_id IS NULL`），服务端释放本次占用并在总超时预算内排除该账号继续轮询下一个可用账号/设备/用户。换账号时原占用保留释放记录并解除订单号关联。总超时默认 45 秒、最高 60 秒（单次单账号尝试上限 10 秒）。没有可选账号或总超时耗尽时返回 `accepted=false`。已绑定订单不重派。
+- 服务端每 60 秒统计近 24 小时正式订单的金额与支付方式组合，通过 `pool.prepull`（`{ product_name, targets: [{ amount, ptcode, order_count, target_count }] }`）定期下发给在线就绪设备；开启自动预拉开关的客户端按缺口主动向本地码池预建单。
 - server.welcome.orders 返回最近 200 笔以及未支付、迟付窗口内订单。client.hello 可携带 cached_order_keys，服务端返回该设备仍存在的缓存记录和已移除的 removed_order_keys。订单号以已绑定的记录为准。查单回执只有 ok=true 且 paid 为布尔值才是确定结果。
 
 - 服务端接受 order.upsert 后发送 order.saved（order_key）。客户端只补发未确认的本地记录，已确认且明确删除的订单不再上传。

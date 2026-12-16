@@ -6,4 +6,4 @@ if (env.NODE_ENV === "development" && Bun.argv.includes("--dev-jobs")) {
   startDevJobs();
 }
 
-export default { port: env.PORT, hostname: env.HOST, fetch: app.fetch };
+export default { port: env.PORT, hostname: env.HOST, idleTimeout: 70, fetch: app.fetch };

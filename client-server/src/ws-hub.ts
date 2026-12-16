@@ -48,7 +48,6 @@ export class NoAvailableDeviceError extends Error {}
 
 export class WsHub {
   private readonly connections = new Map<string, ServerWebSocket<WsClientData>>();
-  private readonly devicePings = new Map<string, number>();
   private readonly pendingRequests = new Map<string, PendingReq>();
   private readonly wsLogs: WsLogRecord[] = [];
 
@@ -56,7 +55,12 @@ export class WsHub {
     private readonly db: ClientServerDb,
     private readonly callbackSecret: string,
     private readonly releases?: ReleaseStore,
+    private readonly poolPrepullEnabled = false,
   ) {}
+
+  get isPoolPrepullEnabled(): boolean {
+    return this.poolPrepullEnabled;
+  }
 
   notifyUpdate(platform: string) {
     const release = this.releases?.get(platform);
@@ -72,10 +76,6 @@ export class WsHub {
 
   isDeviceOnline(deviceId: string): boolean {
     return this.connections.has(deviceId);
-  }
-
-  getPingMs(deviceId: string): number {
-    return this.devicePings.get(deviceId) ?? 0;
   }
 
   getWsLogs(limit = 100): WsLogRecord[] {
@@ -127,7 +127,6 @@ export class WsHub {
         this.pendingRequests.delete(id);
         pending.reject(new Error('客户端已断开连接'));
       }
-      this.devicePings.delete(deviceId);
       this.db.markDeviceOffline(deviceId);
       this.pushLog('IN', deviceId, 'ws.close', {});
     }
@@ -200,9 +199,6 @@ export class WsHub {
 
       case 'client.heartbeat': {
         const cap = (data.capacity ?? {}) as Record<string, unknown>;
-        const ping = Number(data.ping_ms ?? 0) || 0;
-        if (ping > 0) this.devicePings.set(deviceId, ping);
-
         const existing = this.db.getDeviceByDeviceId(deviceId);
         const nextReady = Boolean(data.device_ready) ? 1 : 0;
         const nextAcc = Number(cap.account_count ?? 0) || 0;
@@ -338,6 +334,8 @@ export class WsHub {
           clearTimeout(pending.timer);
           this.pendingRequests.delete(reqId);
           pending.resolve(data);
+        } else if (msg.type === 'order.create.ack' && data.ok === true) {
+          this.adoptTimedOutOrderToPool(ws, data);
         }
         break;
       }
@@ -544,7 +542,7 @@ export class WsHub {
     ws: ServerWebSocket<WsClientData>,
     type: string,
     payload: Record<string, unknown>,
-    timeoutMs = 20_000,
+    timeoutMs = 10_000,
   ): Promise<Record<string, unknown>> {
     const reqId = `req_${randomUUID().slice(0, 10)}`;
     const bounded = Math.min(Math.max(timeoutMs, 1_000), 60_000);
@@ -564,6 +562,55 @@ export class WsHub {
     });
   }
 
+  /** 单账号建单超时后迟到的成功回执不再绑定原商户单号，直接转为可用码池单并同步客户端。 */
+  private adoptTimedOutOrderToPool(
+    ws: ServerWebSocket<WsClientData>,
+    data: Record<string, unknown>,
+  ): void {
+    const tradeNo = String(data.trade_no ?? '').trim();
+    const ptcode = data.ptcode;
+    const amount = Number(data.amount ?? 0);
+    const accountKey = String(data.account_key ?? '').trim();
+    if (!tradeNo || !isPtCode(ptcode) || !Number.isSafeInteger(amount) || amount <= 0) return;
+    if (!accountKey || this.db.getAccountByKey(accountKey)?.device_id !== ws.data.deviceId) return;
+    const orderKey = String(data.order_key || `pool_${randomUUID().slice(0, 12)}`).trim();
+    if (!orderKey || this.db.getOrderByKey(orderKey)?.order_no) return;
+    try {
+      const saved = this.db.upsertClientOrder({
+        orderKey,
+        orderNo: '',
+        tradeNo,
+        productName: ws.data.productName,
+        deviceId: ws.data.deviceId,
+        userId: ws.data.userId,
+        accountKey,
+        accountNickname: String(data.account_nickname ?? ''),
+        accountUid: String(data.account_uid ?? ''),
+        amount,
+        ptcode,
+        payUrl: String(data.pay_url ?? ''),
+        schemaUrl: String(data.schema_url ?? ''),
+        status: 'pending',
+        expiresAt:
+          typeof data.expires_at === 'number' && data.expires_at > Date.now()
+            ? data.expires_at
+            : Date.now() + 5 * 60_000,
+      });
+      this.sendRaw(ws, 'order.sync', clientOrder(saved));
+      this.pushLog('IN', ws.data.deviceId, 'order.timeout_to_pool', {
+        order_key: saved.order_key,
+        trade_no: tradeNo,
+        amount,
+        ptcode,
+      });
+    } catch (error) {
+      this.pushLog('IN', ws.data.deviceId, 'order.timeout_to_pool_failed', {
+        orderKey,
+        reason: String(error),
+      });
+    }
+  }
+
   async dispatchCreateOrder(input: {
     orderNo: string;
     productName: string;
@@ -575,11 +622,22 @@ export class WsHub {
     deviceId?: string;
   }): Promise<OrderRow> {
     this.expire();
-    const deadline = Date.now() + Math.min(Math.max(input.timeoutMs ?? 15_000, 1_000), 60_000);
+    const totalTimeoutMs = Math.min(Math.max(input.timeoutMs ?? 60_000, 1_000), 60_000);
+    const perDeviceTimeoutMs = Math.min(30_000, totalTimeoutMs);
+    const perAttemptTimeoutMs = 10_000;
+    const deadline = Date.now() + totalTimeoutMs;
     const excluded: string[] = [];
+    const excludedDevices = new Set<string>();
+    const deviceElapsedMs = new Map<string, number>();
+    let lastError = '';
     while (true) {
-      const target = this.pickOnlineDevice(input, excluded);
+      const target = this.pickOnlineDevice(input, excluded, excludedDevices);
       if (!target) {
+        if (excluded.length > 0 && lastError) {
+          throw new NoAvailableDeviceError(
+            `已尝试 ${excluded.length} 个账号均未建单成功：${lastError}`,
+          );
+        }
         throw new NoAvailableDeviceError(
           input.deviceId
             ? '指定设备不在线、已暂停、所属用户已关闭派单或产品不匹配'
@@ -588,56 +646,120 @@ export class WsHub {
       }
 
       const { ws, accountKey } = target;
+      const deviceId = ws.data.deviceId;
       this.syncBalance(ws.data.userId);
-      const timeoutMs = deadline - Date.now();
+      const remainingTotalMs = deadline - Date.now();
+      if (remainingTotalMs < 1_000) {
+        if (this.db.funds.releaseUnstarted(input.orderNo, accountKey)) {
+          this.syncBalance(ws.data.userId);
+        }
+        throw new NoAvailableDeviceError(
+          lastError ? `派单等待超时：${lastError}` : '派单等待超时，未执行建单',
+        );
+      }
+
+      const remainingDeviceMs = perDeviceTimeoutMs - (deviceElapsedMs.get(deviceId) ?? 0);
+      if (remainingDeviceMs < 1_000) {
+        if (this.db.funds.releaseUnstarted(input.orderNo, accountKey)) {
+          this.syncBalance(ws.data.userId);
+        }
+        excludedDevices.add(deviceId);
+        continue;
+      }
+
+      const attemptTimeoutMs = Math.min(remainingTotalMs, remainingDeviceMs, perAttemptTimeoutMs);
       const defaultExpiresAt = Date.now() + 5 * 60_000;
+      const attemptStart = Date.now();
 
-      const ack = await this.requestFromWs(
-        ws,
-        'order.create.req',
-        {
-          account_key: accountKey,
-          order_no: input.orderNo,
-          product_name: input.productName,
-          amount: input.amount,
-          ptcode: input.ptcode,
-          extract_schema: input.extractSchema,
-          timeout_ms: timeoutMs,
-        },
-        timeoutMs,
-      );
+      let ack: Record<string, unknown>;
+      try {
+        ack = await this.requestFromWs(
+          ws,
+          'order.create.req',
+          {
+            account_key: accountKey,
+            order_no: input.orderNo,
+            product_name: input.productName,
+            amount: input.amount,
+            ptcode: input.ptcode,
+            extract_schema: input.extractSchema,
+            timeout_ms: attemptTimeoutMs,
+          },
+          attemptTimeoutMs,
+        );
+      } catch (err) {
+        const elapsed = (deviceElapsedMs.get(deviceId) ?? 0) + (Date.now() - attemptStart);
+        deviceElapsedMs.set(deviceId, elapsed);
+        if (elapsed >= perDeviceTimeoutMs) excludedDevices.add(deviceId);
+        const msg = err instanceof Error ? err.message : String(err);
+        if (this.db.funds.releaseUnstarted(input.orderNo, accountKey)) {
+          this.syncBalance(ws.data.userId);
+          this.db.recordDispatchFailure(deviceId, accountKey, { deviceFailure: true });
+          excluded.push(accountKey);
+          lastError = msg;
+          if (deadline - Date.now() < 1_000) {
+            throw new NoAvailableDeviceError(`派单等待超时：${lastError}`);
+          }
+          continue;
+        }
+        throw err;
+      }
 
-      if (ack.ok === false && ack.error_code === 'UNSUPPORTED_PTCODE' && ack.order_no === input.orderNo &&
-          this.db.funds.releaseUnstarted(input.orderNo, accountKey)) {
+      const elapsed = (deviceElapsedMs.get(deviceId) ?? 0) + (Date.now() - attemptStart);
+      deviceElapsedMs.set(deviceId, elapsed);
+      if (elapsed >= perDeviceTimeoutMs) excludedDevices.add(deviceId);
+
+      if (
+        ack.ok === false &&
+        ack.error_code === 'UNSUPPORTED_PTCODE' &&
+        (!ack.order_no || ack.order_no === input.orderNo) &&
+        this.db.funds.releaseUnstarted(input.orderNo, accountKey)
+      ) {
         this.syncBalance(ws.data.userId);
         throw new UnsupportedPtcodeError('当前产品暂不支持该支付方式');
       }
-      if (ack.ok === false && ack.error_code === 'NOT_STARTED' && ack.order_no === input.orderNo &&
-          this.db.funds.releaseUnstarted(input.orderNo, accountKey)) {
-        this.syncBalance(ws.data.userId);
-        excluded.push(accountKey);
-        if (deadline - Date.now() < 1000) throw new NoAvailableDeviceError('派单等待超时，未执行建单');
-        continue;
-      }
-      if (ack.ok !== true) {
-        throw new Error(String(ack.error_message || ack.error_code || '客户端建单失败'));
+
+      const validSuccess =
+        ack.ok === true &&
+        !!String(ack.trade_no ?? '').trim() &&
+        ack.account_key === accountKey &&
+        (!ack.order_no || ack.order_no === input.orderNo) &&
+        (ack.amount === undefined || ack.amount === input.amount) &&
+        (!ack.ptcode || ack.ptcode === input.ptcode);
+
+      if (!validSuccess) {
+        const reason =
+          ack.ok !== true
+            ? String(ack.error_message || ack.error_code || '客户端建单失败')
+            : '设备回执与派单不匹配';
+        const isNotStarted = ack.ok === false && ack.error_code === 'NOT_STARTED';
+        const isDeviceFailure =
+          ack.error_code === 'TIMEOUT' || ack.local_error === true || ack.ok === true;
+        if (this.db.funds.releaseUnstarted(input.orderNo, accountKey)) {
+          this.syncBalance(ws.data.userId);
+          if (!isNotStarted) {
+            this.db.recordDispatchFailure(deviceId, accountKey, {
+              deviceFailure: isDeviceFailure,
+            });
+          }
+          excluded.push(accountKey);
+          lastError = reason;
+          if (deadline - Date.now() < 1_000) {
+            throw new NoAvailableDeviceError(`派单等待超时：${lastError}`);
+          }
+          continue;
+        }
+        throw new Error(reason);
       }
 
-      if (
-        !String(ack.trade_no ?? '').trim() ||
-        ack.account_key !== accountKey ||
-        (ack.order_no && ack.order_no !== input.orderNo) ||
-        (ack.amount !== undefined && ack.amount !== input.amount) ||
-        (ack.ptcode && ack.ptcode !== input.ptcode)
-      )
-        throw new Error('设备回执与派单不匹配');
+      this.db.clearDispatchFailure(deviceId, accountKey);
       const orderKey = String(ack.order_key || input.orderNo).trim();
       return this.db.upsertClientOrder({
         orderKey,
         orderNo: input.orderNo,
         tradeNo: String(ack.trade_no ?? ''),
         productName: input.productName,
-        deviceId: ws.data.deviceId,
+        deviceId,
         userId: ws.data.userId,
         accountKey: String(ack.account_key ?? ''),
         accountNickname: String(ack.account_nickname ?? ''),
@@ -706,7 +828,58 @@ export class WsHub {
     return { paid: latest.status === 'paid', order: latest };
   }
 
-  private pickOnlineDevice(input: Parameters<WsHub['dispatchCreateOrder']>[0], excluded: string[]) {
+  /**
+   * 统一设备派单排序（不依赖 ping）：
+   * 1. 优先匹配码池（存在同金额同支付方式可用码池单）
+   * 2. 失败降权（设备失败次数 + 可用账号最小失败次数升序）
+   * 3. 权重（可用账号最高权重降序）
+   * 4. 可用账号数（ready + normal 账号数降序）
+   * 5. 空闲槽位 / 最近在线时间
+   */
+  private sortDevicesForDispatch<
+    T extends {
+      device_id: string;
+      fail_count?: number;
+      ready_account_count: number;
+      free_slots: number;
+      last_seen_at: number | null;
+    },
+  >(
+    productName: string,
+    devices: T[],
+    opts?: { amount?: number; ptcode?: PtCode; excludedAccounts?: string[] },
+  ): T[] {
+    const metrics = this.db.getDeviceDispatchMetrics(productName, opts);
+    return devices.sort((a, b) => {
+      const ma = metrics.get(a.device_id);
+      const mb = metrics.get(b.device_id);
+
+      const poolA = ma?.hasMatchingPool ? 1 : 0;
+      const poolB = mb?.hasMatchingPool ? 1 : 0;
+      if (poolA !== poolB) return poolB - poolA;
+
+      const failA = (a.fail_count ?? 0) + (ma?.minAccountFailCount ?? 0);
+      const failB = (b.fail_count ?? 0) + (mb?.minAccountFailCount ?? 0);
+      if (failA !== failB) return failA - failB;
+
+      const weightA = ma?.maxWeight ?? 0;
+      const weightB = mb?.maxWeight ?? 0;
+      if (weightA !== weightB) return weightB - weightA;
+
+      const readyA = ma?.readyAccountCount ?? a.ready_account_count;
+      const readyB = mb?.readyAccountCount ?? b.ready_account_count;
+      if (readyA !== readyB) return readyB - readyA;
+
+      if (a.free_slots !== b.free_slots) return b.free_slots - a.free_slots;
+      return (b.last_seen_at ?? 0) - (a.last_seen_at ?? 0);
+    });
+  }
+
+  private pickOnlineDevice(
+    input: Parameters<WsHub['dispatchCreateOrder']>[0],
+    excluded: string[],
+    excludedDevices: Set<string>,
+  ) {
     const candidates = this.db
       .listDevices()
       .filter(
@@ -717,15 +890,14 @@ export class WsHub {
           // 关闭核销派单的用户不参与平台派单。
           this.db.isDispatchEnabled(d.user_id) &&
           (!input.deviceId || d.device_id === input.deviceId) &&
+          !excludedDevices.has(d.device_id) &&
           this.connections.has(d.device_id),
       );
 
-    candidates.sort((a, b) => {
-      if (a.pool_count > 0 !== b.pool_count > 0) {
-        return b.pool_count - a.pool_count;
-      }
-      if (a.free_slots !== b.free_slots) return b.free_slots - a.free_slots;
-      return (b.last_seen_at ?? 0) - (a.last_seen_at ?? 0);
+    this.sortDevicesForDispatch(input.productName, candidates, {
+      amount: input.amount,
+      ptcode: input.ptcode,
+      excludedAccounts: excluded,
     });
     for (const d of candidates) {
       const ws = this.connections.get(d.device_id)!;
@@ -733,5 +905,90 @@ export class WsHub {
       if (accountKey) return { ws, accountKey };
     }
     return null;
+  }
+
+  /**
+   * 服务端环境变量开启（POOL_PREPULL_ENABLED）后，按派单排序向在线设备定量下发批量预拉（单轮全网上限 30 笔）。
+   * 仅当某产品最近 1 分钟正式订单 > 30 笔时触发。
+   */
+  pushPoolPrepull(targetDeviceId?: string, maxGlobalPrepull = 30, force = false): number {
+    if (!this.poolPrepullEnabled && !force) return 0;
+
+    const byProduct = new Map<string, ReturnType<ClientServerDb['listDevices']>>();
+    for (const d of this.db.listDevices()) {
+      if (targetDeviceId && d.device_id !== targetDeviceId) continue;
+      if (d.online !== 1 || d.ready !== 1 || d.free_slots <= 0) continue;
+      if (!this.db.isDispatchEnabled(d.user_id)) continue;
+      if (!this.connections.has(d.device_id)) continue;
+      const list = byProduct.get(d.product_name);
+      if (list) list.push(d);
+      else byProduct.set(d.product_name, [d]);
+    }
+
+    let pushed = 0;
+    for (const [productName, devices] of byProduct) {
+      const targets = this.db.queryPoolPrepullTargets(productName);
+      if (targets.length === 0) continue;
+
+      this.sortDevicesForDispatch(productName, devices);
+
+      const existingPool = this.db.countAvailablePoolBySpec(productName);
+      let globalBudget = Math.max(0, maxGlobalPrepull);
+      const remainingSlots = new Map(devices.map((d) => [d.device_id, d.free_slots]));
+      const allocations = new Map<
+        string,
+        Map<string, { amount: number; ptcode: PtCode; add_count: number }>
+      >();
+
+      let cursor = 0;
+      for (const t of targets) {
+        if (globalBudget <= 0) break;
+        const specKey = `${t.amount}:${t.ptcode}`;
+        const existing = existingPool.get(specKey) ?? 0;
+        let deficit = Math.min(globalBudget, Math.max(0, t.target_count - existing));
+        if (deficit <= 0) continue;
+
+        let stalled = 0;
+        while (deficit > 0 && stalled < devices.length) {
+          const d = devices[cursor % devices.length]!;
+          cursor++;
+          const slots = remainingSlots.get(d.device_id) ?? 0;
+          if (slots <= 0) {
+            stalled++;
+            continue;
+          }
+          stalled = 0;
+          remainingSlots.set(d.device_id, slots - 1);
+          deficit--;
+          globalBudget--;
+
+          let devMap = allocations.get(d.device_id);
+          if (!devMap) {
+            devMap = new Map();
+            allocations.set(d.device_id, devMap);
+          }
+          const entry = devMap.get(specKey);
+          if (entry) {
+            entry.add_count++;
+          } else {
+            devMap.set(specKey, { amount: t.amount, ptcode: t.ptcode, add_count: 1 });
+          }
+        }
+      }
+
+      for (const d of devices) {
+        const devMap = allocations.get(d.device_id);
+        if (!devMap || devMap.size === 0) continue;
+        const ws = this.connections.get(d.device_id);
+        if (!ws) continue;
+        this.sendRaw(ws, 'pool.prepull', {
+          product_name: productName,
+          allocated: true,
+          targets: Array.from(devMap.values()),
+        });
+        pushed++;
+      }
+    }
+    return pushed;
   }
 }

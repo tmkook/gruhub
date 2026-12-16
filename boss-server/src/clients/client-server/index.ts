@@ -61,9 +61,9 @@ const order = z.object({
 
 const request = clientServer(env.CLIENT_SERVER_API_KEY);
 
-export async function readOrder(no: string) {
+export async function readOrder(no: string, timeout = 10000) {
   const path = "/api/order/" + segment(no);
-  const result = await request(path);
+  const result = await request(path, "GET", undefined, timeout);
   const row = order.parse(result.data);
   if (row.order_no !== no) throw new Error("核销订单号不匹配");
   return row;
@@ -78,16 +78,32 @@ export async function createOrder(input: {
   extract_schema: boolean;
   notify_url: string;
 }) {
+  const totalBudgetMs = Math.min(Math.max(input.timeout_ms, 1000), 60000);
+  const deadline = Date.now() + totalBudgetMs;
+  const serverTimeoutMs = Math.max(1000, totalBudgetMs - 2000);
   try {
-    return order.parse((await request("/api/order", "POST", input, input.timeout_ms + 5000)).data);
+    return order.parse(
+      (
+        await request(
+          "/api/order",
+          "POST",
+          { ...input, timeout_ms: serverTimeoutMs },
+          Math.max(1000, deadline - Date.now() - 1000),
+        )
+      ).data,
+    );
   } catch (err) {
     if (
       err instanceof ClientServerError &&
       (err.accepted === false || (err.status !== 409 && err.status < 500))
     )
       throw err;
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 500) {
+      throw new Error("建单超时，结果待确认", { cause: err });
+    }
     // 超时与重复受理只能按原请求号恢复，不能再次发起支付。
-    return readOrder(input.order_no).catch((cause) => {
+    return readOrder(input.order_no, remainingMs).catch((cause) => {
       throw new Error("建单结果待确认", { cause });
     });
   }
