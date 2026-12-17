@@ -10,8 +10,42 @@ import { GatewayRejectedError } from "../../adapters/types";
 import { GatewayCallFailedError } from "./errors";
 import { findOrder, requestMatches } from "./lookup";
 
+const MAX_FAIL_REASON_LENGTH = 500;
+
+export function formatGatewayError(error: unknown, maxLength = MAX_FAIL_REASON_LENGTH): string {
+  const parts: string[] = [];
+  let current: unknown = error;
+  const seen = new Set<unknown>();
+  while (current !== undefined && current !== null && !seen.has(current)) {
+    seen.add(current);
+    const msg =
+      current instanceof Error
+        ? current.message.trim()
+        : typeof current === "string"
+          ? current.trim()
+          : String(current).trim();
+    if (msg && !parts.includes(msg)) parts.push(msg);
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  const text = parts.join(": ").replace(/\s+/g, " ").trim() || "网关调用失败";
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
+export function formatRouteFailures(
+  failures: Array<{ gateway: string; reason: string }>,
+  maxLength = MAX_FAIL_REASON_LENGTH,
+): string {
+  if (failures.length === 0) return "网关调用失败";
+  const text =
+    failures.length === 1
+      ? failures[0]!.reason
+      : failures.map((item) => `[${item.gateway}] ${item.reason}`).join("；");
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
 export async function dispatchOrder(order: Order, routes: RouteMatch[]): Promise<Order> {
   let lastError: unknown;
+  const routeFailures: Array<{ gateway: string; reason: string }> = [];
   for (const route of routes) {
     const requestNo = generateOrderNo();
     const costAmount = calcFee(order.amount, route.gateway.fee_rate, route.gateway.fee_fixed);
@@ -57,6 +91,7 @@ export async function dispatchOrder(order: Order, routes: RouteMatch[]): Promise
         .set({
           gateway_no: response.gatewayNo,
           pay_url: "payUrl" in response ? String(response.payUrl) : undefined,
+          fail_reason: null,
           updated_at: new Date(),
         })
         .where(
@@ -70,11 +105,27 @@ export async function dispatchOrder(order: Order, routes: RouteMatch[]): Promise
         .returning();
       return updated ?? findOrder(order.id);
     } catch (error) {
+      const reason = formatGatewayError(error);
       if (!(error instanceof GatewayRejectedError)) {
+        await db
+          .update(orders)
+          .set({
+            fail_reason: reason,
+            updated_at: new Date(),
+          })
+          .where(
+            and(
+              eq(orders.id, order.id),
+              isNull(orders.deleted_at),
+              eq(orders.pay_status, PAY_STATUS.PROCESSING),
+              requestMatches(attempt),
+            ),
+          );
         if (order.direction === DIRECTION.PAYIN) throw new GatewayCallFailedError(order.order_no, error);
         return findOrder(order.id);
       }
       lastError = error;
+      routeFailures.push({ gateway: route.gateway.name, reason });
       const [pending] = await db
         .update(orders)
         .set({ pay_status: PAY_STATUS.PENDING, updated_at: new Date() })
@@ -97,6 +148,7 @@ export async function dispatchOrder(order: Order, routes: RouteMatch[]): Promise
       pay_status: PAY_STATUS.FAILED,
       settlement_amount: 0,
       failed_at: new Date(),
+      fail_reason: formatRouteFailures(routeFailures),
       updated_at: new Date(),
     })
     .where(

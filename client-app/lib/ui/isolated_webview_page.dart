@@ -664,6 +664,8 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
             webdriver: Boolean(navigator.webdriver),
             uaData: uad ? `${uad.platform} · mobile=${uad.mobile} · ${(uad.brands || []).map(b => b.brand + '/' + b.version).join(', ')}` : '无',
             webgl: String(webgl || '-'),
+            standalone: Boolean(navigator.standalone),
+            displayModeStandalone: Boolean(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches),
           };
         })()
       ''',

@@ -180,6 +180,8 @@ showDeviceFingerprintPicker(
                                     : preview.webglRenderer,
                                 mono: true,
                               ),
+                              if (preview.standalone)
+                                const _KvLine('PWA 模式', 'iOS 主屏幕 (standalone)'),
                               _KvLine(
                                 '指纹防护',
                                 'Canvas/Audio/WebGL 确定性噪声 · WebRTC 防泄漏 · Client Hints 一致',
@@ -316,6 +318,8 @@ Future<void> showFingerprintInspectorDialog(
                           '语言 / 时区',
                           '${fingerprint.languages.join(', ')} · ${fingerprint.timezone}',
                         ),
+                        if (fingerprint.standalone)
+                          const _KvLine('PWA 模式', 'iOS 主屏幕 (standalone)'),
                         _KvLine(
                           '噪声与防泄漏',
                           'Canvas:${fingerprint.noiseCanvas ? '开' : '关'} · '
@@ -422,6 +426,12 @@ Future<void> showFingerprintInspectorDialog(
                               '${liveResult!['webgl'] ?? '-'}',
                               mono: true,
                             ),
+                            if (liveResult!.containsKey('standalone'))
+                              _KvLine(
+                                'PWA 检测',
+                                'standalone=${liveResult!['standalone']} · display-mode=${liveResult!['displayModeStandalone']}',
+                                mono: true,
+                              ),
                           ],
                         ),
                       ),

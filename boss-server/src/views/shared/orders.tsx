@@ -441,6 +441,14 @@ export function OrdersView(props: {
                   <td data-column="status">
                     <StatusBadge status={order.pay_status} />
                     <div class="mt-1"><StatusBadge status={order.settlement_status} kind="settlement" /></div>
+                    {props.showMerchant && order.fail_reason ? (
+                      <div
+                        class="mt-1 max-w-48 truncate text-xs text-red-600"
+                        title={order.fail_reason}
+                      >
+                        {order.fail_reason}
+                      </div>
+                    ) : null}
                   </td>
                   <td data-column="notify">
                     <div>{notificationLabel(order)}</div>

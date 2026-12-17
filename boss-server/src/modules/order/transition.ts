@@ -14,6 +14,7 @@ function paymentFields(order: Order, paidAt: Date) {
   return {
     paid_at: paidAt,
     failed_at: null,
+    fail_reason: null,
     settlement_status: SETTLEMENT_STATUS.PROCESSING,
     settlement_amount: calculate(order.amount, order.fee_amount),
   };

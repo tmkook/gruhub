@@ -113,6 +113,15 @@ export function OrderDetailPage(props: {
             <Field label="过期时间">{fmtTime(order.expires_at)}</Field>
             <Field label="支付时间">{fmtTime(order.paid_at)}</Field>
             <Field label="失败时间">{fmtTime(order.failed_at)}</Field>
+            {!props.merchantView ? (
+              <Field label="失败原因">
+                {order.fail_reason ? (
+                  <span class="text-red-600">{order.fail_reason}</span>
+                ) : (
+                  "-"
+                )}
+              </Field>
+            ) : null}
             <Field label="结算时间">{fmtTime(order.settlement_at)}</Field>
             <Field label="支付链接">{order.pay_url ?? "-"}</Field>
           </dl>

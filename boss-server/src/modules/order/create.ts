@@ -134,6 +134,7 @@ export async function retryReturned(orderId: number): Promise<Order> {
         gateway_request_no: null,
         gateway_no: null,
         failed_at: null,
+        fail_reason: null,
         updated_at: new Date(),
       })
       .where(and(eq(orders.id, orderId), eq(orders.pay_status, PAY_STATUS.RETURNED)))

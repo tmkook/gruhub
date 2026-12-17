@@ -123,6 +123,7 @@ class BrowserFingerprint {
     this.webglRenderer = '',
     this.languages = const ['zh-CN', 'zh', 'en-US', 'en'],
     this.timezone = 'Asia/Shanghai',
+    this.standalone = false,
     this.noiseCanvas = true,
     this.noiseAudio = true,
     this.noiseWebgl = true,
@@ -155,6 +156,7 @@ class BrowserFingerprint {
   final String webglRenderer;
   final List<String> languages;
   final String timezone;
+  final bool standalone;
   final bool noiseCanvas;
   final bool noiseAudio;
   final bool noiseWebgl;
@@ -219,6 +221,7 @@ class BrowserFingerprint {
     String? webglRenderer,
     List<String>? languages,
     String? timezone,
+    bool? standalone,
     bool? noiseCanvas,
     bool? noiseAudio,
     bool? noiseWebgl,
@@ -251,6 +254,7 @@ class BrowserFingerprint {
       webglRenderer: webglRenderer ?? this.webglRenderer,
       languages: languages ?? this.languages,
       timezone: timezone ?? this.timezone,
+      standalone: standalone ?? this.standalone,
       noiseCanvas: noiseCanvas ?? this.noiseCanvas,
       noiseAudio: noiseAudio ?? this.noiseAudio,
       noiseWebgl: noiseWebgl ?? this.noiseWebgl,
@@ -285,6 +289,7 @@ class BrowserFingerprint {
     'webgl_renderer': webglRenderer,
     'languages': languages,
     'timezone': timezone,
+    'standalone': standalone,
     'noise_canvas': noiseCanvas,
     'noise_audio': noiseAudio,
     'noise_webgl': noiseWebgl,
@@ -333,6 +338,7 @@ class BrowserFingerprint {
           ? const ['zh-CN', 'zh', 'en-US', 'en']
           : languages,
       timezone: (json['timezone'] as String?) ?? 'Asia/Shanghai',
+      standalone: json['standalone'] == true,
       noiseCanvas: json['noise_canvas'] != false,
       noiseAudio: json['noise_audio'] != false,
       noiseWebgl: json['noise_webgl'] != false,
@@ -398,7 +404,8 @@ class FingerprintGenerator {
         ua.contains('ipad') ||
         plat.contains('iphone') ||
         plat.contains('ipad') ||
-        profile.id == 'builtin_ios') {
+        profile.id == 'builtin_ios' ||
+        profile.id == 'builtin_pwa') {
       return 'ios';
     }
     if (ua.contains('android') ||
@@ -879,10 +886,11 @@ class FingerprintGenerator {
 
       case 'ios':
       default:
+        final isPwa = profile.id == 'builtin_pwa';
         final ver = _iosVersions[rng.nextInt(_iosVersions.length)];
         final scr = _iosScreens[rng.nextInt(_iosScreens.length)];
-        // 70% Mobile Safari, 20% Chrome on iOS (CriOS), 10% Edge on iOS (EdgiOS)
-        final browserRoll = rng.nextInt(10);
+        // PWA 固定使用 iOS 主屏幕 Safari WebKit；普通 iPhone 随机 70% Safari / 20% CriOS / 10% EdgiOS
+        final browserRoll = isPwa ? 0 : rng.nextInt(10);
         final String ua;
         if (browserRoll < 7) {
           ua =
@@ -919,6 +927,7 @@ class FingerprintGenerator {
           deviceMemory: 0, // iOS WebKit 不暴露 navigator.deviceMemory
           webglVendor: 'Apple Inc.',
           webglRenderer: 'Apple GPU',
+          standalone: isPwa,
           proxy: proxy,
         );
     }
@@ -953,6 +962,7 @@ class FingerprintScriptBuilder {
       'webglVendor': fp.webglVendor,
       'webglRenderer': fp.webglRenderer,
       'languages': fp.languages,
+      'standalone': fp.standalone,
       'noiseCanvas': fp.noiseCanvas,
       'noiseAudio': fp.noiseAudio,
       'noiseWebgl': fp.noiseWebgl,
@@ -1068,6 +1078,9 @@ class FingerprintScriptBuilder {
         defineProto(nav, 'languages', langs);
         defineProto(nav, 'language', langs[0]);
       }
+      if (CFG.standalone) {
+        defineProto(nav, 'standalone', true);
+      }
 
       // 3. Client Hints (navigator.userAgentData)
       if (Array.isArray(CFG.brands) && CFG.brands.length > 0) {
@@ -1129,6 +1142,13 @@ class FingerprintScriptBuilder {
         else if (q === '(pointer:fine)' || q === '(any-pointer:fine)') override = !isTouch;
         else if (q === '(hover:hover)' || q === '(any-hover:hover)') override = !isTouch;
         else if (q === '(hover:none)' || q === '(any-hover:none)') override = isTouch;
+        else if (CFG.standalone && q === '(display-mode:standalone)') override = true;
+        else if (
+          CFG.standalone &&
+          (q === '(display-mode:browser)' ||
+            q === '(display-mode:minimal-ui)' ||
+            q === '(display-mode:fullscreen)')
+        ) override = false;
         if (override === null) return res;
         return new Proxy(res, {
           get(target, prop) {

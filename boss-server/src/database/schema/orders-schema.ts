@@ -73,6 +73,8 @@ export const orders = pgTable(
       .default(SETTLEMENT_STATUS.PENDING),
     paid_at: timestamp("paid_at", { withTimezone: true }),
     failed_at: timestamp("failed_at", { withTimezone: true }),
+    /** 建单/网关失败原因 */
+    fail_reason: text("fail_reason"),
     settlement_at: timestamp("settlement_at", { withTimezone: true }),
     expires_at: timestamp("expires_at", { withTimezone: true }),
     created_at: timestamp("created_at", { withTimezone: true })
