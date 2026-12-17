@@ -20,11 +20,11 @@ showDeviceFingerprintPicker(
 }) async {
   final list = profiles.isNotEmpty ? profiles : DeviceProfile.defaults;
   final sorted = List<DeviceProfile>.from(list)
-    ..sort((a, b) {
-      final recA = FingerprintGenerator.isRecommendedForHost(a) ? 0 : 1;
-      final recB = FingerprintGenerator.isRecommendedForHost(b) ? 0 : 1;
-      return recA.compareTo(recB);
-    });
+    ..sort(
+      (a, b) =>
+          FingerprintGenerator.recommendPriority(a)
+              .compareTo(FingerprintGenerator.recommendPriority(b)),
+    );
 
   var selected = initialProfile ?? sorted.first;
   if (!sorted.any((p) => p.id == selected.id)) {
@@ -32,8 +32,8 @@ showDeviceFingerprintPicker(
   }
   var preview =
       initialFingerprint != null && initialFingerprint.profileId == selected.id
-          ? initialFingerprint
-          : FingerprintGenerator.generate(selected);
+      ? initialFingerprint
+      : FingerprintGenerator.generate(selected);
 
   return showDialog<({DeviceProfile device, BrowserFingerprint fingerprint})>(
     context: context,
@@ -103,9 +103,8 @@ showDeviceFingerprintPicker(
                         _DeviceTemplateChip(
                           profile: p,
                           selected: p.id == selected.id,
-                          recommended: FingerprintGenerator.isRecommendedForHost(
-                            p,
-                          ),
+                          recommended:
+                              FingerprintGenerator.isRecommendedForHost(p),
                           onTap: () => setDialogState(() {
                             selected = p;
                             preview = FingerprintGenerator.generate(p);
@@ -209,7 +208,7 @@ showDeviceFingerprintPicker(
                                     const SizedBox(width: 6),
                                     const Expanded(
                                       child: Text(
-                                        '跨内核模拟：底层引擎特征可能与真机存在细微差异，生产建议优先选标有「推荐」的同平台设备。',
+                                        '跨内核模拟：底层引擎特征可能与真机存在细微差异，生产建议优先选「当前系统」或同平台设备。',
                                         style: TextStyle(
                                           fontSize: 11.5,
                                           color: GruPayColors.warn,
@@ -232,9 +231,9 @@ showDeviceFingerprintPicker(
               child: const Text('取消'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(
-                ctx,
-              ).pop((device: selected, fingerprint: preview)),
+              onPressed: () =>
+                  Navigator.of(ctx)
+                      .pop((device: selected, fingerprint: preview)),
               child: Text(confirmLabel),
             ),
           ],
@@ -375,7 +374,10 @@ Future<void> showFingerprintInspectorDialog(
                               vertical: 6,
                             ),
                           ),
-                          icon: const Icon(Icons.verified_user_outlined, size: 15),
+                          icon: const Icon(
+                            Icons.verified_user_outlined,
+                            size: 15,
+                          ),
                           label: Text(
                             checking ? '检测中…' : '运行自检',
                             style: const TextStyle(fontSize: 12),
@@ -432,9 +434,8 @@ Future<void> showFingerprintInspectorDialog(
           actions: [
             OutlinedButton(
               onPressed: () async {
-                final text = const JsonEncoder.withIndent(
-                  '  ',
-                ).convert(fingerprint.toJson());
+                final text = const JsonEncoder.withIndent('  ')
+                    .convert(fingerprint.toJson());
                 await Clipboard.setData(ClipboardData(text: text));
                 if (ctx.mounted) {
                   showAppToast(

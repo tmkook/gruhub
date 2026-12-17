@@ -620,3 +620,107 @@ test('派单优先匹配精准码池，其次按降权/权重/可用账号数排
   expect(lateOrder?.trade_no).toBe('T_LATE_999');
   expect(syncedToDev.some((o) => o.order_key === 'late_order_key_1' && o.order_no === '')).toBe(true);
 });
+
+test('核销账号列表按派单顺序排序：可派单优先，再按设备级与账号级优先级', () => {
+  // dev 在线就绪，下挂 4 个账号：acct(权100)、a_high(权300)、a_failed(权500但fail=1)、a_paused(暂停)
+  db.upsertDevice({ ...owner, name: 'dev', online: true, ready: true, freeSlots: 3 });
+  db.upsertAccount({
+    ...owner,
+    accountKey: 'acct',
+    externalId: 'a1',
+    nickname: 'a_low',
+    weight: 100,
+    acceptStatus: 'ready',
+    lastOrderAt: 2000,
+  });
+  db.upsertAccount({
+    ...owner,
+    accountKey: 'a_high',
+    externalId: 'a2',
+    nickname: 'a_high',
+    weight: 300,
+    acceptStatus: 'ready',
+    lastOrderAt: 3000,
+  });
+  db.upsertAccount({
+    ...owner,
+    accountKey: 'a_failed',
+    externalId: 'a3',
+    nickname: 'a_failed',
+    weight: 500,
+    acceptStatus: 'ready',
+  });
+  db.recordDispatchFailure('dev', 'a_failed', { deviceFailure: false });
+  db.upsertAccount({
+    ...owner,
+    accountKey: 'a_paused',
+    externalId: 'a4',
+    nickname: 'a_paused',
+    weight: 999,
+    acceptStatus: 'paused',
+  });
+
+  // dev_top 在线就绪且最高权重 600 > dev 的 500（且 fail=0），排在 dev 之前
+  const user2 = db.createUser({ username: 'u_top', password: 'secret', productName: 'douyin', balance: 1000 });
+  db.upsertDevice({
+    deviceId: 'dev_top',
+    userId: user2.id,
+    productName: 'douyin',
+    name: 'dev_top',
+    online: true,
+    ready: true,
+    freeSlots: 2,
+  });
+  db.upsertAccount({
+    deviceId: 'dev_top',
+    userId: user2.id,
+    productName: 'douyin',
+    accountKey: 'top_never_ordered',
+    externalId: 't1',
+    nickname: 'top1',
+    weight: 600,
+    acceptStatus: 'ready',
+  });
+  db.upsertAccount({
+    deviceId: 'dev_top',
+    userId: user2.id,
+    productName: 'douyin',
+    accountKey: 'top_ordered',
+    externalId: 't2',
+    nickname: 'top2',
+    weight: 600,
+    acceptStatus: 'ready',
+    lastOrderAt: 1000,
+  });
+
+  // dev_offline 离线，即使权重 999 也沉底
+  db.upsertDevice({
+    deviceId: 'dev_offline',
+    userId: user2.id,
+    productName: 'douyin',
+    name: 'dev_offline',
+    online: false,
+    ready: true,
+    freeSlots: 1,
+  });
+  db.upsertAccount({
+    deviceId: 'dev_offline',
+    userId: user2.id,
+    productName: 'douyin',
+    accountKey: 'off_acct',
+    externalId: 'o1',
+    nickname: 'off',
+    weight: 999,
+    acceptStatus: 'ready',
+  });
+
+  const keys = db.queryAccounts().items.map((a) => a.account_key);
+  expect(keys.slice(0, 5)).toEqual([
+    'top_never_ordered',
+    'top_ordered',
+    'a_high',
+    'acct',
+    'a_failed',
+  ]);
+  expect(new Set(keys.slice(5))).toEqual(new Set(['a_paused', 'off_acct']));
+});

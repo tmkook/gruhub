@@ -175,26 +175,6 @@ class LocalPrefsStore {
     return _persist();
   }
 
-  List<DeviceProfile> loadDevices() {
-    final raw = _data['devices'];
-    if (raw is List) {
-      final list = <DeviceProfile>[];
-      for (final item in raw) {
-        if (item is Map<String, dynamic>) {
-          final p = DeviceProfile.fromJson(item);
-          if (p.id.isNotEmpty) list.add(p);
-        }
-      }
-      if (list.isNotEmpty) return list;
-    }
-    return List<DeviceProfile>.from(DeviceProfile.defaults);
-  }
-
-  Future<void> saveDevices(List<DeviceProfile> devices) {
-    _data['devices'] = devices.map((d) => d.toJson()).toList(growable: false);
-    return _persist();
-  }
-
   Map<String, BrowserFingerprint> loadFingerprints() {
     final raw = _data['fingerprints'];
     final out = <String, BrowserFingerprint>{};

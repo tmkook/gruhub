@@ -680,11 +680,59 @@ export class ClientServerDb {
         .get(...params)?.c ?? 0;
     const limit = Math.min(Math.max(filter?.limit ?? 100, 1), 500);
     const offset = Math.max(filter?.offset ?? 0, 0);
+    const now = Date.now();
     const items = this.sqlite
       .query<AccountListRow, (string | number)[]>(
-        `SELECT a.*, u.username, d.name AS device_name ${from} ${where} ORDER BY a.weight DESC, a.created_at DESC LIMIT ? OFFSET ?`,
+        `WITH device_metrics AS (
+           SELECT
+             a2.device_id,
+             MAX(a2.weight) AS max_weight,
+             COUNT(*) AS ready_count,
+             MIN(a2.fail_count) AS min_fail
+           FROM accounts a2
+           JOIN users u2 ON u2.id = a2.user_id
+           WHERE u2.status = 'active'
+             AND a2.product_name = u2.product_name
+             AND a2.accept_status = 'ready'
+             AND a2.account_status = 'normal'
+           GROUP BY a2.device_id
+         ),
+         holds AS (
+           SELECT account_key, SUM(amount) AS held
+           FROM user_ledgers
+           WHERE kind = 'hold' AND released_at IS NULL AND expires_at > ?
+           GROUP BY account_key
+         )
+         SELECT a.*, u.username, d.name AS device_name
+         ${from}
+         LEFT JOIN device_metrics dm ON dm.device_id = a.device_id
+         LEFT JOIN holds h ON h.account_key = a.account_key
+         ${where}
+         ORDER BY
+           CASE
+             WHEN u.status = 'active'
+               AND u.dispatch_enabled = 1
+               AND d.online = 1
+               AND d.ready = 1
+               AND a.product_name = u.product_name
+               AND a.accept_status = 'ready'
+               AND a.account_status = 'normal'
+             THEN 1 ELSE 0
+           END DESC,
+           (d.fail_count + COALESCE(dm.min_fail, 0)) ASC,
+           COALESCE(dm.max_weight, 0) DESC,
+           COALESCE(dm.ready_count, d.ready_account_count) DESC,
+           d.free_slots DESC,
+           COALESCE(d.last_seen_at, 0) DESC,
+           d.device_id ASC,
+           a.fail_count ASC,
+           a.weight DESC,
+           COALESCE(h.held, 0) ASC,
+           a.last_order_at ASC,
+           a.id ASC
+         LIMIT ? OFFSET ?`,
       )
-      .all(...params, limit, offset);
+      .all(now, ...params, limit, offset);
     return { items, total };
   }
 

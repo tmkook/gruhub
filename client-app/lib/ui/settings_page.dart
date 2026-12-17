@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import '../models/client_models.dart';
 import '../services/keep_alive_service.dart';
 import '../services/local_client_controller.dart';
-import 'device_profiles_page.dart';
 import 'logs_page.dart';
 import 'theme.dart';
 
@@ -159,7 +158,8 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
               value: controller.deviceReady,
-              onChanged: controller.accounts.isEmpty || controller.versionBlocked
+              onChanged:
+                  controller.accounts.isEmpty || controller.versionBlocked
                   ? null
                   : controller.setDeviceReady,
             ),
@@ -221,16 +221,6 @@ class SettingsPage extends StatelessWidget {
                       );
                       controller.emitNotice('已复制设备ID', tone: BadgeTone.info);
                     },
-            ),
-            _InfoTile(
-              icon: Icons.devices_other_outlined,
-              label: '模拟设备管理',
-              value: '${controller.devices.length} 个设备',
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => DeviceProfilesPage(controller: controller),
-                ),
-              ),
             ),
             if (KeepAliveService.instance.isDesktop)
               SwitchListTile(

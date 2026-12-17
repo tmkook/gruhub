@@ -99,8 +99,7 @@ class LocalClientController extends ChangeNotifier {
   LocalClientController({LocalPrefsStore? prefs})
     : _prefs = prefs ?? LocalPrefsStore(),
       _deviceName = _detectDeviceName(),
-      _deviceModel = _detectDeviceModel(),
-      _devices = List<DeviceProfile>.from(DeviceProfile.defaults);
+      _deviceModel = _detectDeviceModel();
 
   /// 当前客户端版本，需与 pubspec.yaml 的 version 保持一致。
   static String appVersion = '';
@@ -113,7 +112,6 @@ class LocalClientController extends ChangeNotifier {
   final List<LocalAccount> _accounts = [];
   final List<LocalOrderRecord> _orders = [];
   final List<LocalLogEntry> _logs = [];
-  final List<DeviceProfile> _devices;
   final Map<String, BrowserFingerprint> _fingerprints = {};
   final _browsing = <String>{};
   final _dispatchingAccountIds = <String>{};
@@ -269,7 +267,7 @@ class LocalClientController extends ChangeNotifier {
   List<LocalOrderRecord> get orders =>
       List.unmodifiable(_orders.where((o) => o.product == _activeProductKey));
   List<LocalLogEntry> get logs => List.unmodifiable(_logs);
-  List<DeviceProfile> get devices => List.unmodifiable(_devices);
+  List<DeviceProfile> get devices => DeviceProfile.defaults;
   bool isAccountTesting(String accountId) =>
       _testingAccountIds.contains(accountId);
   SchedulerConfig get config => _config;
@@ -416,12 +414,6 @@ class LocalClientController extends ChangeNotifier {
         }
       }
 
-      final loadedDevices = _prefs.loadDevices();
-      if (loadedDevices.isNotEmpty) {
-        _devices
-          ..clear()
-          ..addAll(loadedDevices.map(_withDefaultSpoof));
-      }
       _fingerprints
         ..clear()
         ..addAll(_prefs.loadFingerprints());
@@ -1126,70 +1118,6 @@ class LocalClientController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- 模拟设备管理 ----
-
-  /// 旧版本保存的内置设备缺少平台与触点伪装参数，按默认值补齐。
-  static DeviceProfile _withDefaultSpoof(DeviceProfile saved) {
-    if (!saved.builtin || saved.platform.isNotEmpty) return saved;
-    for (final p in DeviceProfile.defaults) {
-      if (p.id != saved.id) continue;
-      return saved.copyWith(
-        platform: p.platform,
-        maxTouchPoints: p.maxTouchPoints,
-      );
-    }
-    return saved;
-  }
-
-  void addDevice({
-    required String name,
-    required String userAgent,
-    required int screenWidth,
-    required int screenHeight,
-    double dpr = 2.0,
-    String platform = '',
-    int maxTouchPoints = 0,
-  }) {
-    final device = DeviceProfile(
-      id: 'custom_${_uuid.v4().substring(0, 8)}',
-      name: name.trim(),
-      userAgent: userAgent.trim(),
-      screenWidth: screenWidth,
-      screenHeight: screenHeight,
-      dpr: dpr,
-      platform: platform.trim(),
-      maxTouchPoints: maxTouchPoints,
-      builtin: false,
-    );
-    _devices.add(device);
-    unawaited(_prefs.saveDevices(_devices));
-    emitNotice('已添加模拟设备：${device.name}', tone: BadgeTone.success);
-    notifyListeners();
-  }
-
-  void updateDevice(DeviceProfile updated) {
-    final idx = _devices.indexWhere((p) => p.id == updated.id);
-    if (idx < 0) return;
-    _devices[idx] = updated;
-    unawaited(_prefs.saveDevices(_devices));
-    emitNotice('已更新模拟设备：${updated.name}', tone: BadgeTone.success);
-    notifyListeners();
-  }
-
-  void removeDevice(String id) {
-    final idx = _devices.indexWhere((p) => p.id == id);
-    if (idx < 0) return;
-    if (_devices[idx].builtin) {
-      emitNotice('内置设备不可删除', tone: BadgeTone.warn);
-      return;
-    }
-    final name = _devices[idx].name;
-    _devices.removeAt(idx);
-    unawaited(_prefs.saveDevices(_devices));
-    emitNotice('已删除模拟设备：$name', tone: BadgeTone.neutral);
-    notifyListeners();
-  }
-
   void handleAppResumed() {
     onAppResumed?.call();
     if (_loggedIn) _pollPendingOrders();
@@ -1264,7 +1192,7 @@ class LocalClientController extends ChangeNotifier {
   }) {
     final existing = _fingerprints[sessionId];
     if (existing != null) return existing;
-    final base = fallbackDevice ?? _devices.first;
+    final base = fallbackDevice ?? DeviceProfile.defaults.first;
     final generated = FingerprintGenerator.generate(base);
     _fingerprints[sessionId] = generated;
     unawaited(_prefs.saveFingerprints(_fingerprints));
@@ -1318,7 +1246,10 @@ class LocalClientController extends ChangeNotifier {
       }
     }
 
-    final d = fingerprint?.toDeviceProfile() ?? device ?? _devices.first;
+    final d =
+        fingerprint?.toDeviceProfile() ??
+        device ??
+        DeviceProfile.defaults.first;
     final duplicate = _accounts.any(
       (a) =>
           a.product == _activeProductKey &&

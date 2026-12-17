@@ -372,11 +372,17 @@ class FingerprintGenerator {
     return false;
   }
 
-  /// 是否推荐给当前运行平台置顶展示
-  static bool isRecommendedForHost(DeviceProfile profile) {
-    final host = hostOsFamily();
+  /// 优先推荐「当前系统」，其次同宿主平台，其余靠后。
+  static int recommendPriority(DeviceProfile profile) {
     final fam = inferOsFamily(profile);
-    return fam == host;
+    if (fam == 'system') return 0;
+    if (fam == hostOsFamily()) return 1;
+    return 2;
+  }
+
+  /// 是否标注「推荐」标签（优先推荐当前系统）。
+  static bool isRecommendedForHost(DeviceProfile profile) {
+    return inferOsFamily(profile) == 'system';
   }
 
   static String inferOsFamily(DeviceProfile profile) {
@@ -415,25 +421,96 @@ class FingerprintGenerator {
   }
 
   static const _chromeVersions = [
+    ('126', '126.0.6478.183'),
+    ('127', '127.0.6533.120'),
+    ('128', '128.0.6613.138'),
+    ('129', '129.0.6668.101'),
+    ('130', '130.0.6723.117'),
     ('131', '131.0.6778.205'),
     ('132', '132.0.6834.160'),
     ('133', '133.0.6943.142'),
     ('134', '134.0.6998.89'),
+    ('135', '135.0.7049.96'),
+    ('136', '136.0.7103.93'),
+  ];
+
+  static const _edgeVersions = [
+    ('128', '128.0.2739.79'),
+    ('129', '129.0.2792.89'),
+    ('130', '130.0.2849.80'),
+    ('131', '131.0.2903.112'),
+    ('132', '132.0.2957.140'),
+    ('133', '133.0.3065.92'),
+    ('134', '134.0.3124.72'),
+    ('135', '135.0.3179.54'),
+  ];
+
+  static const _operaVersions = [
+    ('129', '114', '114.0.5282.185'),
+    ('130', '115', '115.0.5322.119'),
+    ('131', '116', '116.0.5366.71'),
+    ('132', '117', '117.0.5408.53'),
+  ];
+
+  static const _safariMacVersions = [
+    ('17.4', '605.1.15'),
+    ('17.5', '605.1.15'),
+    ('17.6', '605.1.15'),
+    ('18.0', '605.1.15'),
+    ('18.1', '605.1.15'),
+    ('18.2', '605.1.15'),
+    ('18.3', '605.1.15'),
+    ('18.4', '605.1.15'),
+    ('18.5', '605.1.15'),
   ];
 
   static const _windowsScreens = [
+    (1366, 768, 1.0),
+    (1440, 900, 1.0),
+    (1536, 864, 1.25),
+    (1600, 900, 1.0),
+    (1680, 1050, 1.0),
     (1920, 1080, 1.0),
     (1920, 1080, 1.25),
+    (1920, 1080, 1.5),
+    (2560, 1440, 1.0),
     (2560, 1440, 1.25),
-    (1680, 1050, 1.0),
-    (1536, 864, 1.25),
-    (1440, 900, 1.0),
+    (2560, 1440, 1.5),
+    (3840, 2160, 1.5),
+    (3840, 2160, 2.0),
+  ];
+
+  static const _windowsPlatformVersions = [
+    '10.0.0',
+    '14.0.0',
+    '15.0.0',
+    '16.0.0',
   ];
 
   static const _windowsGpus = [
     (
       'Google Inc. (NVIDIA)',
+      'ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    ),
+    (
+      'Google Inc. (NVIDIA)',
+      'ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    ),
+    (
+      'Google Inc. (NVIDIA)',
+      'ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    ),
+    (
+      'Google Inc. (NVIDIA)',
+      'ANGLE (NVIDIA, NVIDIA GeForce RTX 3050 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    ),
+    (
+      'Google Inc. (NVIDIA)',
       'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    ),
+    (
+      'Google Inc. (NVIDIA)',
+      'ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)',
     ),
     (
       'Google Inc. (NVIDIA)',
@@ -441,7 +518,15 @@ class FingerprintGenerator {
     ),
     (
       'Google Inc. (NVIDIA)',
-      'ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    ),
+    (
+      'Google Inc. (Intel)',
+      'ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    ),
+    (
+      'Google Inc. (Intel)',
+      'ANGLE (Intel, Intel(R) UHD Graphics 730 Direct3D11 vs_5_0 ps_5_0, D3D11)',
     ),
     (
       'Google Inc. (Intel)',
@@ -453,49 +538,132 @@ class FingerprintGenerator {
     ),
     (
       'Google Inc. (AMD)',
+      'ANGLE (AMD, AMD Radeon RX 580 Series Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    ),
+    (
+      'Google Inc. (AMD)',
       'ANGLE (AMD, AMD Radeon RX 6600 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    ),
+    (
+      'Google Inc. (AMD)',
+      'ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    ),
+    (
+      'Google Inc. (AMD)',
+      'ANGLE (AMD, AMD Radeon RX 7600 Direct3D11 vs_5_0 ps_5_0, D3D11)',
     ),
   ];
 
   static const _macScreens = [
+    (1280, 800, 2.0),
     (1440, 900, 2.0),
+    (1470, 956, 2.0),
     (1512, 982, 2.0),
     (1680, 1050, 2.0),
     (1728, 1117, 2.0),
+    (1920, 1080, 2.0),
+    (2560, 1440, 2.0),
+  ];
+
+  static const _macPlatformVersions = [
+    '13.6.7',
+    '14.5.0',
+    '14.6.1',
+    '14.7.2',
+    '15.0.1',
+    '15.1.1',
+    '15.2.0',
+    '15.3.1',
   ];
 
   static const _macGpus = [
-    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M1, OpenGL 4.1)'),
-    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M2, OpenGL 4.1)'),
-    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M3, OpenGL 4.1)'),
-    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M2 Pro, OpenGL 4.1)'),
+    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M1, OpenGL 4.1)', 'arm'),
+    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M1 Pro, OpenGL 4.1)', 'arm'),
+    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M2, OpenGL 4.1)', 'arm'),
+    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M2 Pro, OpenGL 4.1)', 'arm'),
+    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M3, OpenGL 4.1)', 'arm'),
+    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M3 Pro, OpenGL 4.1)', 'arm'),
+    ('Google Inc. (Apple)', 'ANGLE (Apple, Apple M4, OpenGL 4.1)', 'arm'),
+    (
+      'Google Inc. (Intel)',
+      'ANGLE (Intel, Intel(R) Iris(TM) Plus Graphics 655, OpenGL 4.1)',
+      'x86',
+    ),
+    (
+      'Google Inc. (AMD)',
+      'ANGLE (AMD, AMD Radeon Pro 5500M OpenGL Engine, OpenGL 4.1)',
+      'x86',
+    ),
   ];
 
   static const _androidModels = [
-    ('Pixel 8', '14', 412, 915, 2.625, 'Qualcomm', 'Adreno (TM) 740'),
-    ('SM-S918B', '14', 384, 854, 3.0, 'Qualcomm', 'Adreno (TM) 740'),
-    ('23127PN0CC', '14', 393, 873, 3.0, 'Qualcomm', 'Adreno (TM) 750'),
-    ('V2324A', '14', 393, 873, 3.0, 'ARM', 'Mali-G720 Immortalis MP12'),
-    ('PJD110', '15', 412, 919, 3.0, 'Qualcomm', 'Adreno (TM) 750'),
+    ('Pixel 6', '13', 412, 915, 2.625, 'ARM', 'Mali-G78', false),
+    ('Pixel 7', '14', 412, 915, 2.625, 'ARM', 'Mali-G710', false),
+    ('Pixel 8', '14', 412, 915, 2.625, 'ARM', 'Mali-G715', false),
+    ('Pixel 8 Pro', '15', 448, 998, 3.0, 'ARM', 'Mali-G715', false),
+    ('Pixel 9', '15', 412, 915, 2.625, 'ARM', 'Mali-G715', false),
+    ('SM-G991B', '13', 360, 800, 3.0, 'ARM', 'Mali-G78', true),
+    ('SM-A546B', '14', 360, 800, 3.0, 'ARM', 'Mali-G68', true),
+    ('SM-S908B', '14', 384, 824, 3.75, 'Qualcomm', 'Adreno (TM) 730', true),
+    ('SM-S918B', '14', 384, 854, 3.0, 'Qualcomm', 'Adreno (TM) 740', true),
+    ('SM-S928B', '15', 412, 915, 3.5, 'Qualcomm', 'Adreno (TM) 750', true),
+    ('2211133C', '13', 393, 873, 2.75, 'Qualcomm', 'Adreno (TM) 740', false),
+    ('23049RAD8C', '13', 393, 873, 2.75, 'Qualcomm', 'Adreno (TM) 725', false),
+    ('23127PN0CC', '14', 393, 873, 3.0, 'Qualcomm', 'Adreno (TM) 750', false),
+    ('24031PN0DC', '15', 412, 915, 3.0, 'Qualcomm', 'Adreno (TM) 750', false),
+    ('PJD110', '15', 412, 919, 3.0, 'Qualcomm', 'Adreno (TM) 750', false),
+    ('PHB110', '14', 412, 915, 3.0, 'Qualcomm', 'Adreno (TM) 740', false),
+    ('CPH2581', '14', 412, 915, 3.0, 'Qualcomm', 'Adreno (TM) 750', false),
+    ('V2307A', '14', 393, 873, 3.0, 'Qualcomm', 'Adreno (TM) 740', false),
+    ('V2324A', '14', 393, 873, 3.0, 'ARM', 'Mali-G720 Immortalis MP12', false),
+    ('V2405A', '15', 412, 915, 3.0, 'ARM', 'Immortalis-G925 MC12', false),
+    ('PGT-AN10', '14', 400, 888, 3.0, 'Qualcomm', 'Adreno (TM) 740', false),
+    ('BVL-AN16', '15', 412, 915, 3.0, 'Qualcomm', 'Adreno (TM) 750', false),
   ];
 
-  static const _iosDevices = [
-    ('18_3', '18.3', 390, 844, 3.0),
-    ('18_4', '18.4', 393, 852, 3.0),
-    ('18_5', '18.5', 402, 874, 3.0),
-    ('17_6', '17.6', 430, 932, 3.0),
+  static const _samsungBrowserVersions = [
+    ('125', '25.0'),
+    ('127', '26.0'),
+    ('130', '27.0'),
   ];
 
-  static List<UserAgentBrand> _chromeBrands(String major) => [
-    UserAgentBrand(brand: 'Not(A:Brand', version: '99'),
-    UserAgentBrand(brand: 'Google Chrome', version: major),
-    UserAgentBrand(brand: 'Chromium', version: major),
+  static const _iosVersions = [
+    ('16_6', '16.6'),
+    ('16_7', '16.7'),
+    ('17_2', '17.2'),
+    ('17_4', '17.4'),
+    ('17_5', '17.5'),
+    ('17_6', '17.6'),
+    ('18_0', '18.0'),
+    ('18_1', '18.1'),
+    ('18_2', '18.2'),
+    ('18_3', '18.3'),
+    ('18_4', '18.4'),
+    ('18_5', '18.5'),
   ];
 
-  static String? _extractChromeMajor(String ua) {
-    final m = RegExp(r'Chrome/(\d+)').firstMatch(ua);
-    return m?.group(1);
-  }
+  static const _iosScreens = [
+    (375, 667, 2.0),
+    (375, 812, 3.0),
+    (390, 844, 3.0),
+    (393, 852, 3.0),
+    (402, 874, 3.0),
+    (414, 896, 2.0),
+    (414, 896, 3.0),
+    (428, 926, 3.0),
+    (430, 932, 3.0),
+    (440, 956, 3.0),
+  ];
+
+  static List<UserAgentBrand> _chromiumBrands(
+    String productBrand,
+    String productMajor,
+    String chromiumMajor,
+  ) => [
+    const UserAgentBrand(brand: 'Not(A:Brand', version: '99'),
+    UserAgentBrand(brand: productBrand, version: productMajor),
+    UserAgentBrand(brand: 'Chromium', version: chromiumMajor),
+  ];
 
   /// 按设备模板和种子生成一套完整、强一致的 BrowserFingerprint
   static BrowserFingerprint generate(
@@ -529,45 +697,60 @@ class FingerprintGenerator {
     }
 
     final chrome = _chromeVersions[rng.nextInt(_chromeVersions.length)];
-    final coresDesktop = const [4, 8, 12, 16];
-    final memDesktop = const [8, 16];
+    final coresDesktop = const [4, 6, 8, 12, 16];
+    final memDesktop = const [8, 16, 32];
 
     switch (family) {
       case 'windows':
         final scr = _windowsScreens[rng.nextInt(_windowsScreens.length)];
         final gpu = _windowsGpus[rng.nextInt(_windowsGpus.length)];
-        final useBuiltinPool = profile.builtin;
-        final w = useBuiltinPool
-            ? scr.$1
-            : (profile.screenWidth > 0 ? profile.screenWidth : scr.$1);
-        final h = useBuiltinPool
-            ? scr.$2
-            : (profile.screenHeight > 0 ? profile.screenHeight : scr.$2);
-        final dpr = useBuiltinPool ? scr.$3 : profile.dpr;
-        final ua = useBuiltinPool || profile.userAgent.isEmpty
-            ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome.$1}.0.0.0 Safari/537.36'
-            : profile.userAgent;
-        final major = _extractChromeMajor(ua) ?? chrome.$1;
+        final platVer =
+            _windowsPlatformVersions[rng.nextInt(
+              _windowsPlatformVersions.length,
+            )];
+        // 60% Chrome, 30% Edge, 10% Opera（均基于 Chromium，与 WebView2 引擎一致）
+        final browserRoll = rng.nextInt(10);
+        final String ua;
+        final String fullVer;
+        final List<UserAgentBrand> brands;
+        if (browserRoll < 6) {
+          ua =
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome.$1}.0.0.0 Safari/537.36';
+          fullVer = chrome.$2;
+          brands = _chromiumBrands('Google Chrome', chrome.$1, chrome.$1);
+        } else if (browserRoll < 9) {
+          final edge = _edgeVersions[rng.nextInt(_edgeVersions.length)];
+          ua =
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${edge.$1}.0.0.0 Safari/537.36 Edg/${edge.$1}.0.0.0';
+          fullVer = edge.$2;
+          brands = _chromiumBrands('Microsoft Edge', edge.$1, edge.$1);
+        } else {
+          final opr = _operaVersions[rng.nextInt(_operaVersions.length)];
+          ua =
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${opr.$1}.0.0.0 Safari/537.36 OPR/${opr.$2}.0.0.0';
+          fullVer = opr.$3;
+          brands = _chromiumBrands('Opera', opr.$2, opr.$1);
+        }
         return BrowserFingerprint(
           seed: effectiveSeed,
           profileId: profile.id,
           profileName: profile.name,
           osFamily: 'windows',
           userAgent: ua,
-          uaFullVersion: major == chrome.$1 ? chrome.$2 : '$major.0.0.0',
-          brands: _chromeBrands(major),
-          platform: profile.platform.isNotEmpty ? profile.platform : 'Win32',
-          platformVersion: rng.nextBool() ? '15.0.0' : '10.0.0',
+          uaFullVersion: fullVer,
+          brands: brands,
+          platform: 'Win32',
+          platformVersion: platVer,
           architecture: 'x86',
           bitness: '64',
           mobile: false,
           model: '',
-          screenWidth: w,
-          screenHeight: h,
-          availHeight: max(h - 40, 0),
+          screenWidth: scr.$1,
+          screenHeight: scr.$2,
+          availHeight: max(scr.$2 - 40, 0),
           colorDepth: 24,
-          dpr: dpr,
-          maxTouchPoints: profile.maxTouchPoints,
+          dpr: scr.$3,
+          maxTouchPoints: 0,
           hardwareConcurrency: coresDesktop[rng.nextInt(coresDesktop.length)],
           deviceMemory: memDesktop[rng.nextInt(memDesktop.length)],
           webglVendor: gpu.$1,
@@ -578,40 +761,58 @@ class FingerprintGenerator {
       case 'macos':
         final scr = _macScreens[rng.nextInt(_macScreens.length)];
         final gpu = _macGpus[rng.nextInt(_macGpus.length)];
-        final useBuiltinPool = profile.builtin;
-        final w = useBuiltinPool
-            ? scr.$1
-            : (profile.screenWidth > 0 ? profile.screenWidth : scr.$1);
-        final h = useBuiltinPool
-            ? scr.$2
-            : (profile.screenHeight > 0 ? profile.screenHeight : scr.$2);
-        final dpr = useBuiltinPool ? scr.$3 : profile.dpr;
-        final ua = useBuiltinPool || profile.userAgent.isEmpty
-            ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome.$1}.0.0.0 Safari/537.36'
-            : profile.userAgent;
-        final major = _extractChromeMajor(ua) ?? chrome.$1;
+        final platVer =
+            _macPlatformVersions[rng.nextInt(_macPlatformVersions.length)];
+        // 50% Chrome, 35% Safari, 15% Edge
+        final browserRoll = rng.nextInt(20);
+        final String ua;
+        final String fullVer;
+        final List<UserAgentBrand> brands;
+        final int memory;
+        if (browserRoll < 10) {
+          ua =
+              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome.$1}.0.0.0 Safari/537.36';
+          fullVer = chrome.$2;
+          brands = _chromiumBrands('Google Chrome', chrome.$1, chrome.$1);
+          memory = memDesktop[rng.nextInt(memDesktop.length)];
+        } else if (browserRoll < 17) {
+          final saf =
+              _safariMacVersions[rng.nextInt(_safariMacVersions.length)];
+          ua =
+              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/${saf.$2} (KHTML, like Gecko) Version/${saf.$1} Safari/${saf.$2}';
+          fullVer = '';
+          brands = const []; // Safari 不暴露 navigator.userAgentData
+          memory = 0; // Safari 不暴露 navigator.deviceMemory
+        } else {
+          final edge = _edgeVersions[rng.nextInt(_edgeVersions.length)];
+          ua =
+              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${edge.$1}.0.0.0 Safari/537.36 Edg/${edge.$1}.0.0.0';
+          fullVer = edge.$2;
+          brands = _chromiumBrands('Microsoft Edge', edge.$1, edge.$1);
+          memory = memDesktop[rng.nextInt(memDesktop.length)];
+        }
         return BrowserFingerprint(
           seed: effectiveSeed,
           profileId: profile.id,
           profileName: profile.name,
           osFamily: 'macos',
           userAgent: ua,
-          uaFullVersion: major == chrome.$1 ? chrome.$2 : '$major.0.0.0',
-          brands: _chromeBrands(major),
-          platform: profile.platform.isNotEmpty ? profile.platform : 'MacIntel',
-          platformVersion: rng.nextBool() ? '14.6.1' : '15.2.0',
-          architecture: 'arm',
+          uaFullVersion: fullVer,
+          brands: brands,
+          platform: 'MacIntel',
+          platformVersion: platVer,
+          architecture: gpu.$3,
           bitness: '64',
           mobile: false,
           model: '',
-          screenWidth: w,
-          screenHeight: h,
-          availHeight: max(h - 25, 0),
+          screenWidth: scr.$1,
+          screenHeight: scr.$2,
+          availHeight: max(scr.$2 - 25, 0),
           colorDepth: 30,
-          dpr: dpr,
-          maxTouchPoints: profile.maxTouchPoints,
-          hardwareConcurrency: const [8, 10, 12][rng.nextInt(3)],
-          deviceMemory: memDesktop[rng.nextInt(memDesktop.length)],
+          dpr: scr.$3,
+          maxTouchPoints: 0,
+          hardwareConcurrency: const [8, 10, 12, 14][rng.nextInt(4)],
+          deviceMemory: memory,
           webglVendor: gpu.$1,
           webglRenderer: gpu.$2,
           proxy: proxy,
@@ -619,44 +820,58 @@ class FingerprintGenerator {
 
       case 'android':
         final dev = _androidModels[rng.nextInt(_androidModels.length)];
-        final useBuiltinPool = profile.builtin;
-        final w = useBuiltinPool
-            ? dev.$3
-            : (profile.screenWidth > 0 ? profile.screenWidth : dev.$3);
-        final h = useBuiltinPool
-            ? dev.$4
-            : (profile.screenHeight > 0 ? profile.screenHeight : dev.$4);
-        final dpr = useBuiltinPool ? dev.$5 : profile.dpr;
-        final ua = useBuiltinPool || profile.userAgent.isEmpty
-            ? 'Mozilla/5.0 (Linux; Android ${dev.$2}; ${dev.$1}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome.$1}.0.0.0 Mobile Safari/537.36'
-            : profile.userAgent;
-        final major = _extractChromeMajor(ua) ?? chrome.$1;
+        final isSamsung = dev.$8;
+        final browserRoll = rng.nextInt(10);
+        final String ua;
+        final String fullVer;
+        final List<UserAgentBrand> brands;
+        if (isSamsung && browserRoll >= 5 && browserRoll < 8) {
+          final sb =
+              _samsungBrowserVersions[rng.nextInt(
+                _samsungBrowserVersions.length,
+              )];
+          ua =
+              'Mozilla/5.0 (Linux; Android ${dev.$2}; ${dev.$1}) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/${sb.$2} Chrome/${sb.$1}.0.0.0 Mobile Safari/537.36';
+          fullVer = '${sb.$1}.0.0.0';
+          brands = _chromiumBrands(
+            'Samsung Internet',
+            sb.$2.split('.').first,
+            sb.$1,
+          );
+        } else if (browserRoll >= 8) {
+          final edge = _edgeVersions[rng.nextInt(_edgeVersions.length)];
+          ua =
+              'Mozilla/5.0 (Linux; Android ${dev.$2}; ${dev.$1}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${edge.$1}.0.0.0 Mobile Safari/537.36 EdgA/${edge.$1}.0.0.0';
+          fullVer = edge.$2;
+          brands = _chromiumBrands('Microsoft Edge', edge.$1, edge.$1);
+        } else {
+          ua =
+              'Mozilla/5.0 (Linux; Android ${dev.$2}; ${dev.$1}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome.$1}.0.0.0 Mobile Safari/537.36';
+          fullVer = chrome.$2;
+          brands = _chromiumBrands('Google Chrome', chrome.$1, chrome.$1);
+        }
         return BrowserFingerprint(
           seed: effectiveSeed,
           profileId: profile.id,
           profileName: profile.name,
           osFamily: 'android',
           userAgent: ua,
-          uaFullVersion: major == chrome.$1 ? chrome.$2 : '$major.0.0.0',
-          brands: _chromeBrands(major),
-          platform: profile.platform.isNotEmpty
-              ? profile.platform
-              : 'Linux armv8l',
+          uaFullVersion: fullVer,
+          brands: brands,
+          platform: 'Linux armv8l',
           platformVersion: '${dev.$2}.0.0',
           architecture: 'arm',
           bitness: '64',
           mobile: true,
           model: dev.$1,
-          screenWidth: w,
-          screenHeight: h,
-          availHeight: h,
+          screenWidth: dev.$3,
+          screenHeight: dev.$4,
+          availHeight: dev.$4,
           colorDepth: 24,
-          dpr: dpr,
-          maxTouchPoints: profile.maxTouchPoints > 0
-              ? profile.maxTouchPoints
-              : 5,
-          hardwareConcurrency: 8,
-          deviceMemory: const [6, 8][rng.nextInt(2)],
+          dpr: dev.$5,
+          maxTouchPoints: 5,
+          hardwareConcurrency: const [6, 8][rng.nextInt(2)],
+          deviceMemory: const [6, 8, 12][rng.nextInt(3)],
           webglVendor: dev.$6,
           webglRenderer: dev.$7,
           proxy: proxy,
@@ -664,18 +879,22 @@ class FingerprintGenerator {
 
       case 'ios':
       default:
-        final dev = _iosDevices[rng.nextInt(_iosDevices.length)];
-        final useBuiltinPool = profile.builtin;
-        final w = useBuiltinPool
-            ? dev.$3
-            : (profile.screenWidth > 0 ? profile.screenWidth : dev.$3);
-        final h = useBuiltinPool
-            ? dev.$4
-            : (profile.screenHeight > 0 ? profile.screenHeight : dev.$4);
-        final dpr = useBuiltinPool ? dev.$5 : profile.dpr;
-        final ua = useBuiltinPool || profile.userAgent.isEmpty
-            ? 'Mozilla/5.0 (iPhone; CPU iPhone OS ${dev.$1} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${dev.$2} Mobile/15E148 Safari/604.1'
-            : profile.userAgent;
+        final ver = _iosVersions[rng.nextInt(_iosVersions.length)];
+        final scr = _iosScreens[rng.nextInt(_iosScreens.length)];
+        // 70% Mobile Safari, 20% Chrome on iOS (CriOS), 10% Edge on iOS (EdgiOS)
+        final browserRoll = rng.nextInt(10);
+        final String ua;
+        if (browserRoll < 7) {
+          ua =
+              'Mozilla/5.0 (iPhone; CPU iPhone OS ${ver.$1} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${ver.$2} Mobile/15E148 Safari/604.1';
+        } else if (browserRoll < 9) {
+          ua =
+              'Mozilla/5.0 (iPhone; CPU iPhone OS ${ver.$1} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/${chrome.$2} Mobile/15E148 Safari/604.1';
+        } else {
+          final edge = _edgeVersions[rng.nextInt(_edgeVersions.length)];
+          ua =
+              'Mozilla/5.0 (iPhone; CPU iPhone OS ${ver.$1} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/${edge.$2} Mobile/15E148 Safari/604.1';
+        }
         return BrowserFingerprint(
           seed: effectiveSeed,
           profileId: profile.id,
@@ -683,23 +902,21 @@ class FingerprintGenerator {
           osFamily: 'ios',
           userAgent: ua,
           uaFullVersion: '',
-          brands: const [], // Safari 不暴露 navigator.userAgentData
-          platform: profile.platform.isNotEmpty ? profile.platform : 'iPhone',
-          platformVersion: dev.$2,
+          brands: const [], // iOS WebKit 不暴露 navigator.userAgentData
+          platform: 'iPhone',
+          platformVersion: ver.$2,
           architecture: 'arm',
           bitness: '64',
           mobile: true,
           model: 'iPhone',
-          screenWidth: w,
-          screenHeight: h,
-          availHeight: h,
+          screenWidth: scr.$1,
+          screenHeight: scr.$2,
+          availHeight: scr.$2,
           colorDepth: 24,
-          dpr: dpr,
-          maxTouchPoints: profile.maxTouchPoints > 0
-              ? profile.maxTouchPoints
-              : 5,
-          hardwareConcurrency: 6,
-          deviceMemory: 0, // Safari 不暴露 navigator.deviceMemory
+          dpr: scr.$3,
+          maxTouchPoints: 5,
+          hardwareConcurrency: const [4, 6][rng.nextInt(2)],
+          deviceMemory: 0, // iOS WebKit 不暴露 navigator.deviceMemory
           webglVendor: 'Apple Inc.',
           webglRenderer: 'Apple GPU',
           proxy: proxy,
