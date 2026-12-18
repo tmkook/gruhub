@@ -401,6 +401,12 @@ Future<void> showFingerprintInspectorDialog(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            if (liveResult!.containsKey('userAgent'))
+                              _KvLine(
+                                'User-Agent',
+                                '${liveResult!['userAgent'] ?? '-'}',
+                                mono: true,
+                              ),
                             _KvLine(
                               'navigator.platform',
                               '${liveResult!['platform'] ?? '-'}',

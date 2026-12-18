@@ -889,10 +889,13 @@ class FingerprintGenerator {
         final isPwa = profile.id == 'builtin_pwa';
         final ver = _iosVersions[rng.nextInt(_iosVersions.length)];
         final scr = _iosScreens[rng.nextInt(_iosScreens.length)];
-        // PWA 固定使用 iOS 主屏幕 Safari WebKit；普通 iPhone 随机 70% Safari / 20% CriOS / 10% EdgiOS
-        final browserRoll = isPwa ? 0 : rng.nextInt(10);
+        // PWA 使用真机 iOS 主屏幕 WebApp UA（不含 Version/Safari）；普通 iPhone 随机 70% Safari / 20% CriOS / 10% EdgiOS
+        final browserRoll = rng.nextInt(10);
         final String ua;
-        if (browserRoll < 7) {
+        if (isPwa) {
+          ua =
+              'Mozilla/5.0 (iPhone; CPU iPhone OS ${ver.$1} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+        } else if (browserRoll < 7) {
           ua =
               'Mozilla/5.0 (iPhone; CPU iPhone OS ${ver.$1} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${ver.$2} Mobile/15E148 Safari/604.1';
         } else if (browserRoll < 9) {
@@ -1079,7 +1082,8 @@ class FingerprintScriptBuilder {
         defineProto(nav, 'language', langs[0]);
       }
       if (CFG.standalone) {
-        defineProto(nav, 'standalone', true);
+        const navProto = Object.getPrototypeOf(nav) || nav;
+        defineOwn(navProto, 'standalone', true);
       }
 
       // 3. Client Hints (navigator.userAgentData)
@@ -1142,12 +1146,12 @@ class FingerprintScriptBuilder {
         else if (q === '(pointer:fine)' || q === '(any-pointer:fine)') override = !isTouch;
         else if (q === '(hover:hover)' || q === '(any-hover:hover)') override = !isTouch;
         else if (q === '(hover:none)' || q === '(any-hover:none)') override = isTouch;
-        else if (CFG.standalone && q === '(display-mode:standalone)') override = true;
+        else if (CFG.standalone && q.includes('(display-mode:standalone)')) override = true;
         else if (
           CFG.standalone &&
-          (q === '(display-mode:browser)' ||
-            q === '(display-mode:minimal-ui)' ||
-            q === '(display-mode:fullscreen)')
+          (q.includes('(display-mode:browser)') ||
+            q.includes('(display-mode:minimal-ui)') ||
+            q.includes('(display-mode:fullscreen)'))
         ) override = false;
         if (override === null) return res;
         return new Proxy(res, {

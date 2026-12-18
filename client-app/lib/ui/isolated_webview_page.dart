@@ -25,6 +25,7 @@ enum _BrowserAction {
   viewCookies,
   setCookies,
   fingerprint,
+  editUserAgent,
 }
 
 /// 独立会话指纹浏览器视图（支持嵌入式「任务」多标签运行与独立页面运行）
@@ -656,6 +657,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
           } catch {}
           const uad = navigator.userAgentData;
           return {
+            userAgent: navigator.userAgent || '',
             platform: navigator.platform || '',
             screen: `${screen.width}x${screen.height} (avail ${screen.availHeight})`,
             dpr: window.devicePixelRatio,
@@ -743,6 +745,78 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
     }
   }
 
+  Future<void> _showEditUserAgentDialog() async {
+    final web = _webController;
+    if (web == null || _session == null) return;
+    final controller = TextEditingController(text: _effectiveUserAgent);
+    String? result;
+    try {
+      result = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('修改 User-Agent'),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  '修改后会同时更新请求头与 navigator.userAgent，并刷新当前页面。留空则使用系统默认 UA。',
+                  style: TextStyle(fontSize: 12, color: GruPayColors.muted),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: controller,
+                  maxLines: 4,
+                  autofocus: true,
+                  autocorrect: false,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  decoration: const InputDecoration(
+                    labelText: 'User-Agent',
+                    hintText: '输入自定义 User-Agent（留空恢复默认）',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            OutlinedButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消'),
+            ),
+            OutlinedButton(
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: const Text('恢复默认'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+              child: const Text('应用并刷新'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+    if (!mounted || result == null) return;
+
+    final nextUa = result.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    final next = _fingerprint.copyWith(userAgent: nextUa);
+    try {
+      final saved = await widget.onEvent({
+        'action': 'setDevice',
+        'device': next.toDeviceProfile().toJson(),
+        'fingerprint': next.toJson(),
+      });
+      if (!mounted || !saved) return;
+      await _applyNewFingerprint(next);
+    } catch (e) {
+      _notice('修改 UA 失败：$e', tone: BadgeTone.danger);
+    }
+  }
+
   Future<void> _handleMenuAction(_BrowserAction action) async {
     widget.tabHandle?.onTouch?.call();
     switch (action) {
@@ -764,6 +838,8 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
         await _showSetCookiesDialog();
       case _BrowserAction.fingerprint:
         await _openFingerprintInspector();
+      case _BrowserAction.editUserAgent:
+        await _showEditUserAgentDialog();
     }
   }
 
@@ -1055,6 +1131,14 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                     child: const _DropdownItem(
                       icon: Icons.fingerprint,
                       label: '设备与指纹',
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: _BrowserAction.editUserAgent,
+                    enabled: _open && !_busyAction,
+                    child: const _DropdownItem(
+                      icon: Icons.edit_outlined,
+                      label: '修改 UA',
                     ),
                   ),
                   const PopupMenuDivider(height: 8),

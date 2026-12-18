@@ -136,7 +136,7 @@ class DeviceProfile {
     DeviceProfile(
       id: 'builtin_pwa',
       name: 'PWA',
-      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
       screenWidth: 390,
       screenHeight: 844,
       dpr: 3.0,
