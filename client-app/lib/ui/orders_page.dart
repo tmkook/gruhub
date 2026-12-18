@@ -50,7 +50,7 @@ class _OrdersPageState extends State<OrdersPage> {
     final active =
         widget.controller.isOrderQueryRunning(order.id) ||
         widget.controller.hasAutoQueryTask(order);
-    return active ? '进行中（每 20 秒，持续 10 分钟）' : '已过期';
+    return active ? '进行中（每 20 秒，至过期后 5 分钟）' : '已过期';
   }
 
   Future<void> _showOrderDetailDialog(LocalOrderRecord order) async {

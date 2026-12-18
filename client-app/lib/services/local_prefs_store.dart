@@ -113,16 +113,6 @@ class LocalPrefsStore {
     return _persist();
   }
 
-  String? loadLastStatsDate() {
-    final v = _data['last_stats_date']?.toString().trim();
-    return (v != null && v.isNotEmpty) ? v : null;
-  }
-
-  Future<void> saveLastStatsDate(String ymd) {
-    _data['last_stats_date'] = ymd;
-    return _persist();
-  }
-
   /// 服务端下发的最新版本信息（离线时也能继续提示更新）
   Map<String, dynamic>? loadAppUpdate() {
     final raw = _data['app_update'];

@@ -431,13 +431,7 @@ class BrowserTaskManager extends ChangeNotifier {
           amount: amount,
           ptcode: ptcode,
           extractSchema: extractSchema,
-        ).timeout(
-          const Duration(seconds: 15),
-          onTimeout: () => const WebViewCreateResult(
-            ok: false,
-            reason: '站点建单执行超过 15 秒超时',
-            localError: true,
-          ),
+          deadlineMs: deadlineMs,
         );
       } finally {
         tab.handle.setSuppressNavigation?.call(false);

@@ -174,11 +174,13 @@ test('站点抛异常且无错误码时先确认登录态，仅明确未登录�
   probeFailed.store.createOrder = async () => {
     throw new Error('网络超时');
   };
-  expect(await probeFailed.adapter.createOrder(input)).toMatchObject({
+  const network = await probeFailed.adapter.createOrder(input);
+  expect(network).toMatchObject({
     ok: false,
-    reason: '网络超时',
-    abnormalType: 'risk',
+    reason: '建单网络异常',
   });
+
+  expect(network.abnormalType).toBeUndefined();
 
   const probeRisk = fixture({}, [{ status_code: 99999 }, { status_code: 10001 }]);
   probeRisk.store.createOrder = async () => {
@@ -327,4 +329,40 @@ test('用户资料接口无当前用户时回退，保留钱包余额', async ()
     nickname: 'local',
     balance: 25,
   });
+});
+
+test('数字与字符串零都要验证订单号和链接，违规保留原始错误码', async () => {
+  const input = { price: 100, ptcode: 'alipay' };
+  for (const status_code of [0, '0']) {
+    const data = { status_code, order_id: 'T', params: { alipay_url: 'https://example.test/pay' } };
+    const { adapter, calls } = fixture({ data });
+    expect(await adapter.createOrder(input)).toMatchObject({ ok: true, orderId: 'T' });
+    expect(calls).toHaveLength(1);
+    const missing = await fixture({ status_code }).adapter.createOrder(input);
+    expect(missing.ok).toBeFalse();
+    expect(missing.abnormalType).toBeUndefined();
+  }
+  const noCode = fixture({ data: { prompts: '违规操作' } });
+  expect(await noCode.adapter.createOrder(input)).toMatchObject({
+    ok: false, reason: '违规操作', abnormalType: 'risk',
+  });
+  noCode.store.createOrder = async () => { throw new TypeError('invalid response'); };
+  expect((await noCode.adapter.createOrder(input)).abnormalType).toBeUndefined();
+  const refused = fixture({ status_code: '999', message: '违规操作' });
+  expect(await refused.adapter.createOrder(input)).toMatchObject({
+    ok: false, code: '999', reason: '违规操作 (code=999)', abnormalType: 'risk',
+  });
+});
+
+test('收银台异常保留原订单，明确违规才标记风险', async () => {
+  for (const msg of ['请求失败', '违规操作']) {
+    const { window, adapter, calls } = fixture({
+      order_id: 'T', params: { cashdesk_url: origin + '/cashdesk?papi_id=a' },
+    });
+    window.nativeFetch = async () => Response.json({ code: 'ERROR', error: { msg } });
+    const result = await adapter.createOrder({ price: 100, ptcode: 'alipay' });
+    expect(result).toMatchObject({ ok: false, orderId: 'T', reason: '收银台确认失败：' + msg });
+    expect(result.abnormalType).toBe(msg === '违规操作' ? 'risk' : undefined);
+    expect(calls).toHaveLength(1);
+  }
 });

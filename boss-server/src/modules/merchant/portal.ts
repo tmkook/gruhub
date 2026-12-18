@@ -1,3 +1,4 @@
+import { adapterDefinition } from "../../adapters/registry";
 import { containsText } from "#library/list-search";
 import { dayEnd, dayStart, tzDayStart } from "#library/timezone";
 import { and, getTableColumns, desc, eq, gte, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
@@ -105,7 +106,7 @@ export interface MerchantListResult {
   items: MerchantListRow[];
 }
 
-export type GatewayListRow = typeof gateways.$inferSelect;
+export type GatewayListRow = typeof gateways.$inferSelect & { canQueryBalance: boolean };
 
 export interface GatewayListResult {
   total: number;
@@ -120,7 +121,7 @@ export interface OrderListResult {
   page: number;
   limit: number;
   totalPages: number;
-  items: Array<Order & { product_code?: string | null; product_name?: string | null; channel_name?: string | null; gateway_name?: string | null; merchant_name?: string | null }>;
+  items: Array<Order & { canSyncPayment?: boolean; product_code?: string | null; product_name?: string | null; channel_name?: string | null; gateway_name?: string | null; merchant_name?: string | null }>;
 }
 
 /** 管理后台 / 商户后台的只读查询 */
@@ -300,7 +301,7 @@ export const portalService = {
       db.select({ total: sql<number>`count(*)` }).from(orders).leftJoin(products, eq(products.id, orders.product_id)).where(where),
       db
         .select({ ...getTableColumns(orders), product_code: products.code, product_name: products.name,
-          channel_name: channels.name, gateway_name: gateways.name, merchant_name: merchants.short_name })
+          channel_name: channels.name, gateway_name: gateways.name, adapter_uri: gateways.adapter_uri, merchant_name: merchants.short_name })
         .from(orders).leftJoin(products, eq(products.id, orders.product_id))
         .leftJoin(channels, eq(channels.id, orders.channel_id))
         .leftJoin(gateways, eq(gateways.id, orders.gateway_id))
@@ -317,7 +318,10 @@ export const portalService = {
       page: query.page,
       limit: query.limit,
       totalPages: Math.ceil(total / query.limit),
-      items,
+      items: items.map(({ adapter_uri, ...order }) => ({
+        ...order,
+        canSyncPayment: !!adapter_uri && !!adapterDefinition(adapter_uri)?.manualSync,
+      })),
     };
   },
 
@@ -401,7 +405,12 @@ export const portalService = {
       page: query.page,
       limit: query.limit,
       totalPages: Math.ceil(total / query.limit),
-      items,
+      items: items.map(row => {
+        const adapter = adapterDefinition(row.adapter_uri);
+        const config = { ...row.adapter_config };
+        for (const field of adapter?.credentialFields ?? []) config[field] = "";
+        return { ...row, adapter_config: config, canQueryBalance: !!adapter?.balance };
+      }),
     };
   },
 

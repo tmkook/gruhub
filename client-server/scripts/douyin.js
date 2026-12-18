@@ -30,6 +30,11 @@
   const AUTH_EXPIRED_CODES = new Set([8, 20003]);
   const FREQUENT_CODES = new Set([4005136, 4005436]);
   const AUTH_EXPIRED_RE = /未登录|请先?登录|重新登录|登录已?(?:过期|失效)/;
+  const RISK_RE = /违规|环境异常/;
+  const orderMessage = (value) => text(
+    value?.data?.prompts || value?.extra?.prompt?.Prompt || value?.data?.message ||
+    value?.prompts || value?.message || value?.extra?.description,
+  );
   function orderFailure(code, reason) {
     const status = code == null ? NaN : Number(code);
     const msg = text(reason);
@@ -277,7 +282,7 @@
   // 第一步（公共）：仅调用站点原生下单（始终跳过页面自带确认），返回 { ok, orderId, rawParams }。
   async function createRawOrder(price) {
     const store = orderStore();
-    if (!store) return fail('充值页面尚未就绪');
+    if (!store) return { ...fail('充值页面尚未就绪'), local: true };
     const info = store.rechargeExternalData.DiamondInfo;
     const rate = Number(info.custom_diamond_x10_rate || 0);
     const count = rate > 0 ? Math.round((price * rate) / 100) : price;
@@ -296,40 +301,34 @@
       result = await store.createOrder({ isOversea: false, skipConfirm: true });
     } catch (err) {
       const code = err?.status_code ?? err?.data?.status_code ?? err?.extra?.error_code ?? null;
-      const reason = text(
-        err?.data?.prompts ||
-          err?.extra?.prompt?.Prompt ||
-          err?.data?.message ||
-          err?.prompts ||
-          err?.message ||
-          err?.extra?.description,
-      );
+      const reason = orderMessage(err);
       if (code == null) {
-        // 站点抛异常但没带错误码时先确认登录态，仅在明确未登录时标记 authExpired。
+        if (RISK_RE.test(reason) || AUTH_EXPIRED_RE.test(reason) || reason.includes('频繁')) {
+          return orderFailure(null, reason);
+        }
         if (await isAuthExpired()) {
           return { ...fail('站点登录已失效，请重新登录'), abnormalType: 'authExpired' };
         }
-        return reason
-          ? orderFailure(null, reason)
-          : fail('建单异常：站点未返回原因，请核对站点订单后再试');
+        if (/网络超时|网络异常|网络错误|failed to fetch|networkerror|timeout/i.test(reason)) {
+          return fail('建单网络异常');
+        }
+        return fail('建单异常：站点未返回原因或错误码');
       }
       return orderFailure(code, reason ? `${reason} (code=${code})` : '');
     }
     const code = result?.status_code ?? result?.data?.status_code ?? 0;
-    if (code !== 0) {
-      const msg = text(
-        result?.data?.prompts ||
-          result?.extra?.prompt?.Prompt ||
-          result?.data?.message ||
-          result?.prompts ||
-          result?.message ||
-          result?.extra?.description,
-      );
+    const orderId = text(result?.order_id) || text(result?.data?.order_id);
+    if (code !== 0 && code !== '0') {
+      const msg = orderMessage(result);
       return orderFailure(code, msg ? `${msg} (code=${code})` : '');
     }
-
-    const orderId = text(result?.order_id) || text(result?.data?.order_id);
-    if (!orderId) return fail('建单结果缺少订单号');
+    if (!orderId) {
+      const msg = orderMessage(result);
+      if (RISK_RE.test(msg) || AUTH_EXPIRED_RE.test(msg) || msg.includes('频繁')) {
+        return orderFailure(null, msg);
+      }
+      return fail('建单结果缺少订单号');
+    }
     return { ok: true, orderId, rawParams: result?.params ?? result?.data?.params };
   }
 
@@ -396,7 +395,9 @@
       // 客户端注入 window.nativeFetch 后，收银台确认（PC / H5 分流）与 Schema 提取在脚本内一步完成。
       if (link.needsConfirm && typeof window.nativeFetch === 'function') {
         const confirmed = await this.confirmOrder({ cashdeskUrl: link.payUrl, ptcode });
-        if (!confirmed.ok) return { orderId: raw.orderId, ...confirmed };
+        if (!confirmed.ok) {
+          return { orderId: raw.orderId, ...confirmed, reason: '收银台确认失败：' + confirmed.reason };
+        }
         link = confirmed;
       }
       if (extractSchema && channel.scheme && !link.schemaUrl && typeof window.nativeFetch === 'function') {
@@ -421,7 +422,8 @@
           ? await confirmPc(url, channel)
           : await confirmH5(url, channel);
       } catch (error) {
-        return fail(error.message || '收银台确认异常');
+        if (RISK_RE.test(error?.message)) return orderFailure(null, error.message);
+        return fail(error?.message || '收银台确认异常');
       }
     },
 

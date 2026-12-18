@@ -11,6 +11,7 @@ const DEFAULT_RETENTION_DAYS = 90;
 
 export interface CleanupResult {
   acquired: boolean;
+  soft_deleted_orders: number;
   retention_days: number;
   orders: number;
   logs: number;
@@ -20,7 +21,7 @@ export interface CleanupResult {
 
 /**
  * 数据归档：订单 / 回调通知日志 / 日统计 / 钱包流水 超过保留期后硬删除。
- * - 订单只删终态且不再需要结算的（失败/退回/过期，或已结算成功）
+ * - 订单创建满 7 天软删除，超过归档期后仅清除失败、关闭、冲正或已结算订单
  * - 每类按 batchSize 分页删除，避免长事务
  */
 export const cleanupService = {
@@ -31,6 +32,7 @@ export const cleanupService = {
     if (!release) {
       return {
         acquired: false,
+        soft_deleted_orders: 0,
         retention_days: 0,
         orders: 0,
         logs: 0,
@@ -41,11 +43,27 @@ export const cleanupService = {
 
     try {
       const retentionDays = await getRetentionDays();
-      const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+      const now = Date.now();
+      const softCutoff = new Date(now - 7 * 86_400_000);
+      const cutoff = new Date(now - retentionDays * 86_400_000);
       const statCutoff = formatStatDate(cutoff);
 
+      const softDeletedOrders = await runInBatches(
+        sql`
+          update orders set deleted_at = now()
+          where deleted_at is null and id in (
+            select id from orders
+            where deleted_at is null and created_at <= ${softCutoff.toISOString()}::timestamptz
+            order by id
+            limit ${size}
+          )
+          returning id
+        `,
+        size,
+      );
+
       // 先删日志（引用订单），再删订单
-      const logs = await deleteInBatches(
+      const logs = await runInBatches(
         sql`
         delete from order_request_logs
         where id in (
@@ -58,7 +76,7 @@ export const cleanupService = {
         size,
       );
 
-      const orders = await deleteInBatches(
+      const orders = await runInBatches(
         sql`
         delete from orders
         where id in (
@@ -76,7 +94,7 @@ export const cleanupService = {
       );
 
       const stats =
-        (await deleteInBatches(
+        (await runInBatches(
           sql`
         delete from merchant_daily_stats
         where id in (
@@ -88,7 +106,7 @@ export const cleanupService = {
       `,
           size,
         )) +
-        (await deleteInBatches(
+        (await runInBatches(
           sql`
         delete from gateway_daily_stats
         where id in (
@@ -101,7 +119,7 @@ export const cleanupService = {
           size,
         ));
 
-      const ledgers = await deleteInBatches(
+      const ledgers = await runInBatches(
         sql`
         delete from merchant_ledgers
         where id in (
@@ -116,6 +134,7 @@ export const cleanupService = {
 
       return {
         acquired: true,
+        soft_deleted_orders: softDeletedOrders,
         retention_days: retentionDays,
         orders,
         logs,
@@ -128,7 +147,7 @@ export const cleanupService = {
   },
 };
 
-async function deleteInBatches(
+async function runInBatches(
   statement: ReturnType<typeof sql>,
   batchSize: number,
 ): Promise<number> {
@@ -140,7 +159,7 @@ async function deleteInBatches(
   }
 }
 
-async function getRetentionDays(): Promise<number> {
+export async function getRetentionDays(): Promise<number> {
   const [row] = await db
     .select({ value: settings.value })
     .from(settings)

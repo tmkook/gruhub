@@ -1,4 +1,13 @@
-import { BlockList } from "node:net";
+import { BlockList, isIP } from "node:net";
+
+/** 只信任直连代理覆盖写入的单值 X-Real-IP。无法识别来源时返回空串。 */
+export function callbackIp(peer: string | undefined, headers: Headers, proxy?: string): string {
+  const address = peer?.replace(/^::ffff:(?=\d+\.)/i, "");
+  if (!address || !isIP(address)) return "";
+  if (!proxy || address !== proxy) return address;
+  const real = headers.get("x-real-ip")?.trim();
+  return real && isIP(real) ? real : "";
+}
 
 /**
  * IP 白名单校验。

@@ -9,6 +9,7 @@ import { portalService } from "../../modules/merchant/portal";
 import { gatewayService } from "../../modules/gateway";
 import { settingsService } from "../../modules/system/settings";
 import { ChannelsPage } from "../../views/admin/channels";
+import { fmtAmount } from "../../views/shared/orders";
 import { GatewaysPage } from "../../views/admin/gateways";
 import { ProductsPage } from "../../views/admin/products";
 import {
@@ -420,6 +421,15 @@ catalogRouter.post(
     }
   },
 );
+
+catalogRouter.post("/gateways/:id/balance", requirePermission("gateway.manage.write"), async (c) => {
+  try {
+    const balance = await gatewayService.balance(Number(c.req.param("id")));
+    return c.redirect(noticeRedirect("/admin/gateways", `网关可用余额 ${fmtAmount(balance)} 元`), 303);
+  } catch {
+    return c.redirect(errorRedirect("/admin/gateways", "余额查询失败，请检查网关凭证和出口 IP 白名单"), 303);
+  }
+});
 
 catalogRouter.post(
   "/gateways/:id/adapter",

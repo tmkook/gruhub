@@ -54,13 +54,7 @@ const TABLES = `
       balance INTEGER NOT NULL DEFAULT 0,
       daily_limit INTEGER NOT NULL DEFAULT 0,
       total_limit INTEGER NOT NULL DEFAULT 0,
-      today_amount INTEGER NOT NULL DEFAULT 0,
-      yesterday_amount INTEGER NOT NULL DEFAULT 0,
       total_amount INTEGER NOT NULL DEFAULT 0,
-      today_order_count INTEGER NOT NULL DEFAULT 0,
-      today_paid_count INTEGER NOT NULL DEFAULT 0,
-      yesterday_order_count INTEGER NOT NULL DEFAULT 0,
-      yesterday_paid_count INTEGER NOT NULL DEFAULT 0,
       active_unpaid_count INTEGER NOT NULL DEFAULT 0,
       accept_status TEXT NOT NULL DEFAULT 'paused',
       account_status TEXT NOT NULL DEFAULT 'normal',
@@ -115,10 +109,17 @@ const LEDGER_AND_INDEXES = `
       ptcode TEXT, notify_url TEXT,
       UNIQUE(order_no,kind)
     );
+    CREATE INDEX IF NOT EXISTS ledger_created ON user_ledgers(created_at);
     CREATE INDEX IF NOT EXISTS ledger_user ON user_ledgers(user_id,id);
     CREATE INDEX IF NOT EXISTS ledger_active ON user_ledgers(user_id,expires_at) WHERE kind='hold' AND released_at IS NULL;
     CREATE INDEX IF NOT EXISTS pending_callbacks ON orders(notify_count,paid_at)
       WHERE status='paid' AND notify_url!='' AND notify_status IN ('pending','failed');
+    CREATE INDEX IF NOT EXISTS ledger_order ON user_ledgers(order_id);
+    CREATE INDEX IF NOT EXISTS orders_created ON orders(created_at);
+    CREATE INDEX IF NOT EXISTS orders_user_created ON orders(user_id,created_at);
+    CREATE INDEX IF NOT EXISTS orders_account_created ON orders(account_key,created_at);
+    CREATE INDEX IF NOT EXISTS orders_user_paid ON orders(user_id,paid_at) WHERE status='paid';
+    CREATE INDEX IF NOT EXISTS orders_device_paid ON orders(device_id,paid_at) WHERE status='paid';
     CREATE INDEX IF NOT EXISTS orders_account_paid ON orders(account_key,status,paid_at);
     CREATE INDEX IF NOT EXISTS orders_paid_usage ON orders(user_id,account_key,paid_at,amount) WHERE status='paid';
 
@@ -143,8 +144,19 @@ export function migrate(sql: Database) {
       .transaction(() => {
         sql.run(TABLES);
         migrateLegacyColumns(sql);
+        const accountColumns = tableCols(sql, 'accounts');
+        const dailyColumns = [
+          'today_amount', 'yesterday_amount', 'today_order_count',
+          'today_paid_count', 'yesterday_order_count', 'yesterday_paid_count',
+        ].filter(column => accountColumns.has(column));
+        for (const column of dailyColumns) sql.run(`ALTER TABLE accounts DROP COLUMN ${column}`);
         ensureForeignKeyCascade(sql);
         sql.run(LEDGER_AND_INDEXES);
+        if (dailyColumns.length) {
+          sql.run(`UPDATE accounts SET total_amount = MAX(total_amount, COALESCE((
+            SELECT SUM(amount) FROM orders WHERE account_key=accounts.account_key AND status='paid'
+          ), 0))`);
+        }
       })
       .immediate();
   } finally {
@@ -260,8 +272,7 @@ function ensureForeignKeyCascade(sql: Database): void {
           avatar_url, device_profile_id, device_profile_name, screen_width, screen_height, dpr,
           platform, max_touch_points, user_agent, recharge_target, weight, fail_count, balance,
           daily_limit, total_limit,
-          today_amount, yesterday_amount, total_amount,
-          today_order_count, today_paid_count, yesterday_order_count, yesterday_paid_count,
+          total_amount,
           active_unpaid_count, accept_status, account_status, abnormal_type, abnormal_reason,
           recover_at, last_order_at, created_at
         )
@@ -270,8 +281,7 @@ function ensureForeignKeyCascade(sql: Database): void {
           a.avatar_url, a.device_profile_id, a.device_profile_name, a.screen_width, a.screen_height, a.dpr,
           a.platform, a.max_touch_points, a.user_agent, a.recharge_target, a.weight, a.fail_count, a.balance,
           a.daily_limit, a.total_limit,
-          a.today_amount, a.yesterday_amount, a.total_amount,
-          a.today_order_count, a.today_paid_count, a.yesterday_order_count, a.yesterday_paid_count,
+          a.total_amount,
           a.active_unpaid_count, a.accept_status, a.account_status, a.abnormal_type, a.abnormal_reason,
           a.recover_at, a.last_order_at, a.created_at
         FROM _old_accounts a

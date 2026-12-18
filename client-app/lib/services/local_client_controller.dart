@@ -161,7 +161,8 @@ class LocalClientController extends ChangeNotifier {
   String _serverEndpoint = '';
   String _loginUsername = '';
   String _productName = '';
-  String _lastStatsDate = '';
+  int _totalTodayAmount = 0;
+  int _totalYesterdayAmount = 0;
   String _latestVersion = '';
   String _minVersion = '';
   String _updateUrl = '';
@@ -249,11 +250,6 @@ class LocalClientController extends ChangeNotifier {
     } catch (_) {}
     return Platform.operatingSystem;
   }
-
-  static String _formatDateYmd(DateTime dt) =>
-      '${dt.year.toString().padLeft(4, '0')}-'
-      '${dt.month.toString().padLeft(2, '0')}-'
-      '${dt.day.toString().padLeft(2, '0')}';
 
   /// 当前产品以登录会话为准，未登录时回落到已缓存脚本的产品标识。
   String get _activeProductKey {
@@ -358,10 +354,8 @@ class LocalClientController extends ChangeNotifier {
     );
   }
 
-  int get totalTodayAmount =>
-      accounts.fold(0, (sum, item) => sum + item.todayAmount);
-  int get totalYesterdayAmount =>
-      accounts.fold(0, (sum, item) => sum + item.yesterdayAmount);
+  int get totalTodayAmount => _totalTodayAmount;
+  int get totalYesterdayAmount => _totalYesterdayAmount;
 
   void emitNotice(String message, {BadgeTone tone = BadgeTone.info}) {
     final text = message.trim();
@@ -418,7 +412,6 @@ class LocalClientController extends ChangeNotifier {
         ..clear()
         ..addAll(_prefs.loadFingerprints());
 
-      _lastStatsDate = _prefs.loadLastStatsDate() ?? '';
       final savedUpdate = _prefs.loadAppUpdate();
       if (savedUpdate != null) {
         _latestVersion = (savedUpdate['latest_version'] ?? '').toString();
@@ -465,6 +458,8 @@ class LocalClientController extends ChangeNotifier {
 
   void _restoreCache() {
     final cache = _prefs.cache(_cacheScope);
+    _totalTodayAmount = cache['today_amount'] as int? ?? 0;
+    _totalYesterdayAmount = cache['yesterday_amount'] as int? ?? 0;
     for (final row
         in (cache['accounts'] as List? ?? [])
             .whereType<Map<String, dynamic>>()) {
@@ -520,6 +515,8 @@ class LocalClientController extends ChangeNotifier {
     });
     unawaited(
       _prefs.saveCache(_cacheScope, {
+        'today_amount': _totalTodayAmount,
+        'yesterday_amount': _totalYesterdayAmount,
         'accounts': _accounts.map((a) => a.toSyncMap()).toList(),
         'orders': _orders
             .map(
@@ -565,12 +562,33 @@ class LocalClientController extends ChangeNotifier {
     }
   }
 
+  // 全量和增量同步遵循相同的合并规则，避免旧消息回退已支付或已绑定的订单。
+  bool _keepLocalOrder(LocalOrderRecord? local, LocalOrderRecord remote) {
+    if (local == null ||
+        local.tradeNo != remote.tradeNo ||
+        local.accountId != remote.accountId ||
+        local.amount != remote.amount ||
+        local.channel != remote.channel ||
+        (remote.orderNo.isNotEmpty && local.orderNo != remote.orderNo) ||
+        remote.status == OrderRecordStatus.paid) {
+      return false;
+    }
+    if (local.status != OrderRecordStatus.paid &&
+        (local.orderNo.isEmpty || remote.orderNo.isNotEmpty)) {
+      return false;
+    }
+    if (remote.orderNo.isEmpty) onOrderUpsert?.call(local);
+    return true;
+  }
+
   void hydrateFromServer({
     required List<LocalAccount> accounts,
     required List<LocalOrderRecord> orders,
     int? accountsTotal,
+    Map<String, dynamic>? deviceStats,
     Set<String> removedOrderKeys = const {},
   }) {
+    _applyDeviceStats(deviceStats);
     final ids = accounts.map((a) => webSessionId(a.id)).toSet();
     final complete =
         accountsTotal == ids.length && ids.length == accounts.length;
@@ -596,18 +614,7 @@ class LocalClientController extends ChangeNotifier {
     for (final remote in orders) {
       final local = merged[remote.id];
       _confirmedOrders.add(remote.id);
-      if (local != null &&
-          local.tradeNo == remote.tradeNo &&
-          local.accountId == remote.accountId &&
-          local.amount == remote.amount &&
-          local.channel == remote.channel &&
-          (local.orderNo == remote.orderNo || remote.orderNo.isEmpty) &&
-          remote.status != OrderRecordStatus.paid &&
-          (local.status == OrderRecordStatus.paid ||
-              (local.orderNo.isNotEmpty && remote.orderNo.isEmpty))) {
-        if (remote.orderNo.isEmpty) onOrderUpsert?.call(local);
-        continue;
-      }
+      if (_keepLocalOrder(local, remote)) continue;
       merged[remote.id] = remote;
     }
     for (final o in merged.values) {
@@ -619,7 +626,7 @@ class LocalClientController extends ChangeNotifier {
     _orders.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     _reconcileState(syncToServer: true);
     _cacheLists();
-    _pollPendingOrders();
+    _pollPendingOrders(recover: true);
     for (final order in pendingNotifyOrders) {
       if (order.notifyCount < 100) unawaited(retryNotifyServer(order.id));
     }
@@ -629,6 +636,39 @@ class LocalClientController extends ChangeNotifier {
       message: '已从服务端同步账号 ${_accounts.length} 个、订单 ${_orders.length} 笔',
       notify: false,
     );
+    notifyListeners();
+  }
+
+  void _applyDeviceStats(Map<String, dynamic>? stats) {
+    if (stats == null) return;
+    final today = stats['today_amount'] as int;
+    final yesterday = stats['yesterday_amount'] as int;
+    _totalTodayAmount = today;
+    _totalYesterdayAmount = yesterday;
+  }
+
+  // 只替换服务端统计，保留本机正在编辑的账号信息和任务状态。
+  void applyStatsSnapshot(Map<String, dynamic> data) {
+    final rows = {
+      for (final row in (data['accounts'] as List).cast<Map<String, dynamic>>())
+        row['account_key'] as String: row,
+    };
+    final updated = _accounts.map((account) {
+      final row = rows[account.id];
+      if (row == null) return account;
+      return account.copyWith(
+        todayAmount: row['today_amount'] as int,
+        yesterdayAmount: row['yesterday_amount'] as int,
+        todayOrderCount: row['today_order_count'] as int,
+        yesterdayOrderCount: row['yesterday_order_count'] as int,
+        todayPaidCount: row['today_paid_count'] as int,
+        yesterdayPaidCount: row['yesterday_paid_count'] as int,
+        totalAmount: row['total_amount'] as int,
+      );
+    }).toList();
+    _applyDeviceStats(data['device_stats'] as Map<String, dynamic>);
+    _accounts.setAll(0, updated);
+    _cacheLists();
     notifyListeners();
   }
 
@@ -675,16 +715,6 @@ class LocalClientController extends ChangeNotifier {
       }
     }
 
-    final rolledAccounts = _rolloverDailyStatsIfNeeded(now);
-    for (final a in rolledAccounts) {
-      if (!dirtyAccounts.any((d) => d.id == a.id)) {
-        dirtyAccounts.add(a);
-      }
-    }
-
-    if (_lastStatsDate.isNotEmpty) {
-      unawaited(_prefs.saveLastStatsDate(_lastStatsDate));
-    }
     if (syncToServer) {
       for (final a in dirtyAccounts) {
         onAccountUpsert?.call(a);
@@ -695,49 +725,12 @@ class LocalClientController extends ChangeNotifier {
     }
   }
 
-  List<LocalAccount> _rolloverDailyStatsIfNeeded(DateTime now) {
-    final todayStr = _formatDateYmd(now);
-    if (_lastStatsDate.isEmpty) {
-      _lastStatsDate = todayStr;
-      return const [];
-    }
-    if (_lastStatsDate == todayStr) return const [];
-
-    final yesterdayStr = _formatDateYmd(now.subtract(const Duration(days: 1)));
-    final isConsecutiveDay = _lastStatsDate == yesterdayStr;
-    _lastStatsDate = todayStr;
-
-    final updated = <LocalAccount>[];
-    for (var i = 0; i < _accounts.length; i++) {
-      final a = _accounts[i];
-      final next = a.copyWith(
-        yesterdayAmount: isConsecutiveDay ? a.todayAmount : 0,
-        yesterdayOrderCount: isConsecutiveDay ? a.todayOrderCount : 0,
-        yesterdayPaidCount: isConsecutiveDay ? a.todayPaidCount : 0,
-        todayAmount: 0,
-        todayOrderCount: 0,
-        todayPaidCount: 0,
-      );
-      _accounts[i] = next;
-      updated.add(next);
-    }
-    return updated;
-  }
-
   void _startTicker() {
     _tickTimer?.cancel();
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final now = DateTime.now();
       final dirtyAccounts = <LocalAccount>[];
       final dirtyOrders = <LocalOrderRecord>[];
-      String? newStatsDate;
-
-      final todayStr = _formatDateYmd(now);
-      if (_lastStatsDate.isNotEmpty && _lastStatsDate != todayStr) {
-        dirtyAccounts.addAll(_rolloverDailyStatsIfNeeded(now));
-        newStatsDate = _lastStatsDate;
-      }
-
       for (final acc in _accounts) {
         if (onCreateOrderInWebView != null && acc.isDueForAutoRecover(now)) {
           unawaited(testRecoverAccount(acc.id, automatic: true));
@@ -770,9 +763,6 @@ class LocalClientController extends ChangeNotifier {
         _pollPendingOrders();
       }
 
-      if (newStatsDate != null) {
-        unawaited(_prefs.saveLastStatsDate(newStatsDate));
-      }
       for (final a in dirtyAccounts) {
         onAccountUpsert?.call(a);
       }
@@ -780,36 +770,36 @@ class LocalClientController extends ChangeNotifier {
         onOrderUpsert?.call(o);
       }
       _clock.value = now;
-      if (dirtyAccounts.isNotEmpty ||
-          dirtyOrders.isNotEmpty ||
-          newStatsDate != null) {
+      if (dirtyAccounts.isNotEmpty || dirtyOrders.isNotEmpty) {
         _cacheLists();
         notifyListeners();
       }
     });
   }
 
-  /// 自动查单持续窗口：订单创建后 10 分钟内每 20 秒查一次，不设额外迟付补查
-  static const Duration orderQueryWindow = Duration(minutes: 10);
+  static const _latePaymentWindow = Duration(minutes: 5);
 
-  /// 判断该订单当前是否正在执行查单请求
   bool isOrderQueryRunning(String orderId) =>
       _pollingOrderIds.contains(orderId);
 
-  /// 判断该订单是否处于自动查单任务窗口内（未支付、有交易号且创建时间在 10 分钟内）
   bool hasAutoQueryTask(LocalOrderRecord order, {DateTime? now}) =>
       order.status != OrderRecordStatus.paid &&
       order.tradeNo.trim().isNotEmpty &&
-      (now ?? DateTime.now()).isBefore(order.createdAt.add(orderQueryWindow));
+      (now ?? DateTime.now()).isBefore(order.expiresAt.add(_latePaymentWindow));
 
-  /// 按 20 秒一次轮询 10 分钟窗口内的未支付订单。
-  void _pollPendingOrders() {
+  void _pollPendingOrders({bool recover = false}) {
     final now = DateTime.now();
-    _verifyPendingOrders(
-      _orders
-          .where((o) => hasAutoQueryTask(o, now: now))
-          .toList(growable: false),
-    );
+    final targets = <LocalOrderRecord>[];
+    for (final order in _orders) {
+      if (order.status == OrderRecordStatus.paid || order.tradeNo.trim().isEmpty) {
+        continue;
+      }
+      if (hasAutoQueryTask(order, now: now) ||
+          (recover && !_verifiedExpired.contains(order.id))) {
+        targets.add(order);
+      }
+    }
+    _verifyPendingOrders(targets);
   }
 
   /// 对给定订单各补查一次；重启回填后据此找回离线期间已支付的订单。
@@ -821,6 +811,7 @@ class LocalClientController extends ChangeNotifier {
       if (!_pollingOrderIds.add(o.id)) continue;
       startedAny = true;
       final scope = _cacheScope;
+      final finalCheck = !hasAutoQueryTask(o);
       unawaited(
         Future.sync(() => handler(o))
             .then((paid) {
@@ -833,6 +824,8 @@ class LocalClientController extends ChangeNotifier {
               }
               if (paid) {
                 markOrderPaid(o.id);
+              } else if (finalCheck && _verifiedExpired.add(o.id)) {
+                _cacheLists();
               }
             })
             .catchError((Object error) {
@@ -1062,6 +1055,7 @@ class LocalClientController extends ChangeNotifier {
       _ackTimers.remove(order.id)?.cancel();
     }
     final index = _orders.indexWhere((o) => o.id == order.id);
+    if (index >= 0 && _keepLocalOrder(_orders[index], order)) return;
     if (index < 0) {
       _orders.insert(0, order);
     } else {
@@ -1091,6 +1085,8 @@ class LocalClientController extends ChangeNotifier {
     _notifyRetryTimer?.cancel();
     _notifyRetryTimer = null;
     _availableBalance = 0;
+    _totalTodayAmount = 0;
+    _totalYesterdayAmount = 0;
     for (final key in _browsing) {
       WebSession.closeBrowser(webSessionId(key));
     }
@@ -1120,7 +1116,7 @@ class LocalClientController extends ChangeNotifier {
 
   void handleAppResumed() {
     onAppResumed?.call();
-    if (_loggedIn) _pollPendingOrders();
+    if (_loggedIn) _pollPendingOrders(recover: true);
   }
 
   Future<void> setAutostart(bool enabled) async {
@@ -1593,7 +1589,6 @@ class LocalClientController extends ChangeNotifier {
         clearRecoverAt: true,
         lastOrderAt: now,
         activeUnpaidCount: _unpaidFor(acc.id),
-        todayOrderCount: acc.todayOrderCount + 1,
       );
       _accounts[idx] = updatedAcc;
 
@@ -1985,9 +1980,6 @@ class LocalClientController extends ChangeNotifier {
       final acc = _accounts[aIdx];
       final updatedAcc = acc.copyWith(
         activeUnpaidCount: _unpaidFor(order.accountId),
-        todayAmount: acc.todayAmount + order.amount,
-        totalAmount: acc.totalAmount + order.amount,
-        todayPaidCount: acc.todayPaidCount + 1,
       );
       _accounts[aIdx] = updatedAcc;
       onAccountUpsert?.call(updatedAcc);

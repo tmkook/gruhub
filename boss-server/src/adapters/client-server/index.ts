@@ -7,6 +7,7 @@ import {
   AdapterUnsupportedError,
   CallbackVerificationError,
   GatewayRejectedError,
+  type AdapterDefinition,
   type PaymentAdapter,
   type PayinParams,
   type QueryResult,
@@ -20,6 +21,19 @@ const callback = z.object({
   status: z.literal("paid"),
   ptcode,
 });
+
+export const clientServer: AdapterDefinition = {
+  uri: "client-server",
+  create: (payType, input) => new ClientServerAdapter(payType, input),
+  supports: g => g.direction === "payin" && g.currency === "CNY" && ptcode.safeParse(g.pay_type).success,
+  callback: {
+    inspect(raw) {
+      const { order_no, trade_no, amount, status, ptcode } = JSON.parse(raw);
+      return { orderNo: order_no, log: { order_no, trade_no, amount, status, ptcode } };
+    },
+    acknowledge: duplicate => ({ code: 0, message: "ok", data: { duplicate } }),
+  },
+};
 
 export class ClientServerAdapter implements PaymentAdapter {
   readonly uri = "client-server";

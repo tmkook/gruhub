@@ -1,5 +1,16 @@
 import type { PaymentAdapter } from "./types";
-import { ClientServerAdapter } from "./client-server";
+import { pgpay } from "./pgpay";
+import { clientServer } from "./client-server";
+
+const adapters = new Map([clientServer, pgpay].map(adapter => [adapter.uri, adapter]));
+
+export function adapterDefinition(uri: string) {
+  return adapters.get(uri);
+}
+
+export function callbackAdapter(uri?: string) {
+  return uri ? adapters.get(uri) : clientServer;
+}
 
 export class UnsupportedAdapterError extends Error {
   constructor(uri: string) {
@@ -9,6 +20,7 @@ export class UnsupportedAdapterError extends Error {
 }
 
 export function getAdapter(uri: string, payType: string, config: Record<string, unknown> = {}): PaymentAdapter {
-  if (uri === "client-server") return new ClientServerAdapter(payType, config);
-  throw new UnsupportedAdapterError(uri);
+  const definition = adapterDefinition(uri);
+  if (!definition) throw new UnsupportedAdapterError(uri);
+  return definition.create(payType, config);
 }

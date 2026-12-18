@@ -22,6 +22,13 @@
       "when": 1797513090223,
       "tag": "0002_add_order_fail_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797588663275,
+      "tag": "0003_gateway_allowed_ips",
+      "breakpoints": true
     }
   ]
 }

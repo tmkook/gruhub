@@ -91,8 +91,8 @@ export class Funds {
           .query<{ account_key: string }, (number | string)[]>(
             `
         WITH usage AS (
-          SELECT account_key,SUM(amount) total,SUM(CASE WHEN paid_at>=? THEN amount ELSE 0 END) today
-          FROM orders WHERE user_id=? AND status='paid' GROUP BY account_key
+          SELECT account_key,SUM(amount) today
+          FROM orders WHERE paid_at>=? AND user_id=? AND status='paid' GROUP BY account_key
         ), holds AS (
           SELECT account_key,SUM(amount) held FROM user_ledgers WHERE user_id=? AND kind='hold' AND released_at IS NULL AND expires_at>? GROUP BY account_key
         )
@@ -102,7 +102,7 @@ export class Funds {
           AND a.account_key NOT IN (SELECT value FROM json_each(?))
           AND a.accept_status='ready' AND a.account_status='normal'
           AND (a.daily_limit=0 OR COALESCE(p.today,0)+COALESCE(h.held,0)+?<=a.daily_limit)
-          AND (a.total_limit=0 OR COALESCE(p.total,0)+COALESCE(h.held,0)+?<=a.total_limit)
+          AND (a.total_limit=0 OR a.total_amount+COALESCE(h.held,0)+?<=a.total_limit)
         ORDER BY
           EXISTS(SELECT 1 FROM orders o WHERE o.account_key=a.account_key AND o.order_no=''
           AND o.status='pending' AND (o.pay_url!='' OR o.schema_url!='') AND o.expires_at>? AND o.amount=? AND (CASE o.ptcode WHEN 'wx' THEN 'wechat' ELSE o.ptcode END)=?) DESC,

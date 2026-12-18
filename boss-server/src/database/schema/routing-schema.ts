@@ -1,6 +1,7 @@
 import { merchants } from "./core-schema";
 import {
   boolean,
+  cidr,
   integer,
   jsonb,
   pgTable,
@@ -60,6 +61,7 @@ export const gateways = pgTable("gateways", {
   /** 上游固定成本，分 */
   fee_fixed: integer("fee_fixed").notNull().default(0),
   icon_url: varchar("icon_url", { length: 128 }),
+  allowed_ips: cidr("allowed_ips").array(),
   adapter_uri: varchar("adapter_uri", { length: 256 }).notNull(),
   adapter_config: jsonb("adapter_config")
     .$type<Record<string, unknown>>()

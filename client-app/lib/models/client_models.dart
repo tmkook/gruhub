@@ -501,8 +501,8 @@ class LocalAccount {
     );
   }
 
-  /// 转为服务端 WS 同步结构（不含 Cookie）
-  Map<String, dynamic> toSyncMap() => {
+  /// 本地缓存保留统计快照，上报账号时只发送可写字段。
+  Map<String, dynamic> toSyncMap({bool includeStats = true}) => {
     'account_key': id,
     'product_name': product,
     'external_id': externalId,
@@ -521,13 +521,15 @@ class LocalAccount {
     'balance': balance,
     'daily_limit': dailyLimit,
     'total_limit': totalLimit,
-    'today_amount': todayAmount,
-    'yesterday_amount': yesterdayAmount,
-    'total_amount': totalAmount,
-    'today_order_count': todayOrderCount,
-    'today_paid_count': todayPaidCount,
-    'yesterday_order_count': yesterdayOrderCount,
-    'yesterday_paid_count': yesterdayPaidCount,
+    if (includeStats) ...{
+      'today_amount': todayAmount,
+      'yesterday_amount': yesterdayAmount,
+      'total_amount': totalAmount,
+      'today_order_count': todayOrderCount,
+      'today_paid_count': todayPaidCount,
+      'yesterday_order_count': yesterdayOrderCount,
+      'yesterday_paid_count': yesterdayPaidCount,
+    },
     'active_unpaid_count': activeUnpaidCount,
     'accept_status': acceptStatus == AcceptStatus.receiving
         ? 'ready'

@@ -215,6 +215,9 @@ describe('client-server end-to-end', () => {
           account_key: 'acc_dy_001',
           external_id: 'uid_999',
           nickname: '测试抖音号',
+          today_amount: 8888,
+          yesterday_order_count: 30,
+          total_amount: 9999,
           weight: 100,
           accept_status: 'ready',
           account_status: 'normal',
@@ -245,9 +248,21 @@ describe('client-server end-to-end', () => {
     expect(putAccResp.status).toBe(200);
     const synced = await syncPromise;
     expect(synced.weight).toBe(250);
+    expect(synced).toMatchObject({ today_amount: 0, yesterday_order_count: 0, total_amount: 0 });
 
     const uid = dbRef!.getUserByUsername('admin')!.id;
     expect(dbRef!.funds.adjust(uid, 1000)).toBeTrue();
+    const remove = waitMsg('order.remove');
+    ws.send(JSON.stringify({
+      type: 'order.upsert',
+      data: {
+        order_key: 'stale', account_key: 'acc_dy_001', amount: 100, ptcode: 'wechat',
+        created_at: Date.now() - 8 * 86400000, status: 'paid',
+      },
+    }));
+    expect((await remove).order_key).toBe('stale');
+    expect(dbRef!.getOrderByKey('stale')).toBeNull();
+
     // 6. Client pre-creates a pool order (order_no = ''), then upstream POST /api/order claims it in-place
     ws.send(
       JSON.stringify({
@@ -396,6 +411,18 @@ describe('client-server end-to-end', () => {
     expect(dbRef!.getUserById(uid)!.balance).toBe(500);
     expect(dbRef!.funds.list('ORD_E2E_001', 'charge', 10, 0).total).toBe(1);
 
+    for (const endpoint of ['user?keyword=admin', 'device?user_id=' + uid, 'account?device_id=DEV_TEST_01']) {
+      const list = await fetch(baseUrl + '/api/' + endpoint, {
+        headers: { authorization: 'Bearer ' + apiKey },
+      });
+      const { data } = await list.json() as { data: Record<string, unknown>[] };
+      expect(data[0]).toMatchObject({
+        today_amount: 500, today_paid_count: 1, today_order_count: 1,
+        yesterday_amount: 0, yesterday_paid_count: 0, yesterday_order_count: 0,
+      });
+      expect(data[0]).not.toHaveProperty('password_hash');
+    }
+
     // 8. Singular /api/order/:orderNo returns DB status directly
     const qResp = await fetch(`${baseUrl}/api/order/ORD_E2E_001`, {
       headers: { authorization: `Bearer ${apiKey}` },
@@ -436,6 +463,7 @@ describe('client-server end-to-end', () => {
       }),
     );
     const welcome2 = await welcome2Promise;
+    expect(welcome2.device_stats).toMatchObject({ today_amount: 500, today_paid_count: 1 });
     expect((welcome2.accounts as unknown[]).length).toBe(1);
     expect((welcome2.orders as unknown[]).length).toBe(1);
     // 脚本摘要一致时不重复下发源码

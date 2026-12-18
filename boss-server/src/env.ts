@@ -24,6 +24,7 @@ export const env = {
   LOG_LEVEL,
   DATABASE_URL,
   DATABASE_POOL_MAX,
+  CALLBACK_PROXY_IP: process.env.CALLBACK_PROXY_IP?.trim(),
   CLIENT_SERVER_URL: process.env.CLIENT_SERVER_URL ?? "http://127.0.0.1:8787",
   CLIENT_SERVER_API_KEY: process.env.CLIENT_SERVER_API_KEY,
 } as const;

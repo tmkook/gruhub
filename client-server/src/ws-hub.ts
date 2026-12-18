@@ -2,7 +2,8 @@ import type { ServerWebSocket } from 'bun';
 import { randomUUID } from 'node:crypto';
 import { resolveProduct } from './config';
 import { signOrder, verifyOrderSign } from './crypto';
-import { isPtCode, type ClientServerDb, type OrderRow, type PtCode } from './db';
+import { isPtCode, ORDER_RETENTION_MS, type ClientServerDb, type OrderRow, type PtCode } from './db';
+import { shanghaiDayStart } from './funds';
 import type { ReleaseStore } from './releases';
 
 export interface WsClientData {
@@ -12,6 +13,7 @@ export interface WsClientData {
   deviceId: string;
   token: string;
   appPlatform?: string;
+  statsDay?: number;
 }
 
 export interface WsEnvelope<T = Record<string, unknown>> {
@@ -50,6 +52,7 @@ export class WsHub {
   private readonly connections = new Map<string, ServerWebSocket<WsClientData>>();
   private readonly pendingRequests = new Map<string, PendingReq>();
   private readonly wsLogs: WsLogRecord[] = [];
+  private readonly statsPending = new WeakSet<ServerWebSocket<WsClientData>>();
 
   constructor(
     private readonly db: ClientServerDb,
@@ -184,6 +187,7 @@ export class WsHub {
           ready: device.ready === 1,
           accounts,
           accounts_total: total,
+          device_stats: this.db.deviceStats(deviceId),
           orders: orders.map(clientOrder),
           removed_order_keys: removed,
           ...(stale && product
@@ -256,13 +260,6 @@ export class WsHub {
           balance: Number(data.balance ?? 0) || 0,
           dailyLimit: Number(data.daily_limit ?? 0) || 0,
           totalLimit: Number(data.total_limit ?? 0) || 0,
-          todayAmount: Number(data.today_amount ?? 0) || 0,
-          yesterdayAmount: Number(data.yesterday_amount ?? 0) || 0,
-          totalAmount: Number(data.total_amount ?? 0) || 0,
-          todayOrderCount: Number(data.today_order_count ?? 0) || 0,
-          todayPaidCount: Number(data.today_paid_count ?? 0) || 0,
-          yesterdayOrderCount: Number(data.yesterday_order_count ?? 0) || 0,
-          yesterdayPaidCount: Number(data.yesterday_paid_count ?? 0) || 0,
           activeUnpaidCount: Number(data.active_unpaid_count ?? 0) || 0,
           acceptStatus: String(data.accept_status ?? 'paused'),
           accountStatus: String(data.account_status ?? 'normal'),
@@ -293,6 +290,10 @@ export class WsHub {
         if (!isPtCode(ptcode)) return;
         const existing = this.db.getOrderByKey(orderKey);
         if (existing?.order_no || (data.order_no && !data.trade_no)) return;
+        if (!existing && typeof data.created_at === 'number' && data.created_at <= Date.now() - ORDER_RETENTION_MS) {
+          this.sendRaw(ws, 'order.remove', { order_key: orderKey });
+          return;
+        }
         try {
           this.db.upsertClientOrder({
             orderKey,
@@ -304,7 +305,7 @@ export class WsHub {
             accountKey: String(data.account_key ?? ''),
             accountNickname: String(data.account_nickname ?? ''),
             accountUid: String(data.account_uid ?? ''),
-            amount: Number(data.amount ?? 0) || 0,
+            amount: typeof data.amount === 'number' ? data.amount : 0,
             ptcode,
             isTest: Boolean(data.is_test),
             payUrl: String(data.pay_url ?? ''),
@@ -464,6 +465,30 @@ export class WsHub {
     }
   }
 
+  // 以已确认的变更为准，同一设备的连续消息（如批量删除）只取一次快照。
+  private queueStats(ws: ServerWebSocket<WsClientData>) {
+    if (this.statsPending.has(ws)) return;
+    this.statsPending.add(ws);
+    queueMicrotask(() => {
+      if (!this.statsPending.delete(ws) || this.connections.get(ws.data.deviceId) !== ws) return;
+      this.sendStats(ws);
+    });
+  }
+
+  private ensureStatsDay(ws: ServerWebSocket<WsClientData>) {
+    if (ws.data.statsDay === shanghaiDayStart()) return;
+    this.statsPending.delete(ws);
+    this.sendStats(ws);
+  }
+
+  private sendStats(ws: ServerWebSocket<WsClientData>) {
+    const { deviceId } = ws.data;
+    this.sendRaw(ws, 'stats.sync', {
+      device_stats: this.db.deviceStats(deviceId),
+      accounts: this.db.accountStats(deviceId),
+    }, undefined, false);
+  }
+
   sendRaw(
     ws: ServerWebSocket<WsClientData>,
     type: string,
@@ -471,6 +496,11 @@ export class WsHub {
     id?: string,
     recordLog = true,
   ): string {
+    if (type === 'server.welcome' || type === 'stats.sync') {
+      ws.data.statsDay = shanghaiDayStart();
+    } else if (type === 'order.create.req' || type === 'pool.prepull') {
+      this.ensureStatsDay(ws);
+    }
     const msgId = id ?? `srv_${randomUUID().slice(0, 10)}`;
     const envelope: WsEnvelope = {
       id: msgId,
@@ -479,6 +509,9 @@ export class WsHub {
       data,
     };
     ws.send(JSON.stringify(envelope));
+    if (['order.saved', 'order.sync', 'order.remove', 'account.saved', 'account.sync', 'account.remove'].includes(type)) {
+      this.queueStats(ws);
+    }
     if (recordLog) {
       this.pushLog('OUT', ws.data.deviceId, type, data);
     }
@@ -624,7 +657,7 @@ export class WsHub {
     this.expire();
     const totalTimeoutMs = Math.min(Math.max(input.timeoutMs ?? 60_000, 1_000), 60_000);
     const perDeviceTimeoutMs = Math.min(30_000, totalTimeoutMs);
-    const perAttemptTimeoutMs = 10_000;
+    const perAttemptTimeoutMs = 15_000;
     const deadline = Date.now() + totalTimeoutMs;
     const excluded: string[] = [];
     const excludedDevices = new Set<string>();
@@ -683,7 +716,8 @@ export class WsHub {
             amount: input.amount,
             ptcode: input.ptcode,
             extract_schema: input.extractSchema,
-            timeout_ms: attemptTimeoutMs,
+            // 给 WS 回执留出传输时间，短请求仍遵守客户端 1 秒下限。
+            timeout_ms: Math.max(1_000, attemptTimeoutMs - 500),
           },
           attemptTimeoutMs,
         );
@@ -754,7 +788,8 @@ export class WsHub {
 
       this.db.clearDispatchFailure(deviceId, accountKey);
       const orderKey = String(ack.order_key || input.orderNo).trim();
-      return this.db.upsertClientOrder({
+      const alreadySaved = !!this.db.getOrderByKey(orderKey);
+      const saved = this.db.upsertClientOrder({
         orderKey,
         orderNo: input.orderNo,
         tradeNo: String(ack.trade_no ?? ''),
@@ -773,6 +808,9 @@ export class WsHub {
         notifyUrl: input.notifyUrl,
         expiresAt: typeof ack.expires_at === 'number' ? ack.expires_at : defaultExpiresAt,
       });
+      // 未先发送 order.upsert 的客户端也需要入库确认。
+      if (!alreadySaved) this.sendRaw(ws, 'order.saved', { order_key: saved.order_key });
+      return saved;
     }
   }
 
@@ -917,9 +955,14 @@ export class WsHub {
     const byProduct = new Map<string, ReturnType<ClientServerDb['listDevices']>>();
     for (const d of this.db.listDevices()) {
       if (targetDeviceId && d.device_id !== targetDeviceId) continue;
-      if (d.online !== 1 || d.ready !== 1 || d.free_slots <= 0) continue;
-      if (!this.db.isDispatchEnabled(d.user_id)) continue;
-      if (!this.connections.has(d.device_id)) continue;
+      if (d.online !== 1 || d.ready !== 1 || !this.db.isDispatchEnabled(d.user_id)) continue;
+      const ws = this.connections.get(d.device_id);
+      if (!ws) continue;
+      // 昨日满额的设备会持续上报零空位，先同步新一天的限额，等下一次容量回报再分配。
+      if (d.free_slots <= 0) {
+        this.ensureStatsDay(ws);
+        continue;
+      }
       const list = byProduct.get(d.product_name);
       if (list) list.push(d);
       else byProduct.set(d.product_name, [d]);

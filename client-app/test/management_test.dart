@@ -123,6 +123,10 @@ void main() {
 
     await recover();
     expect(ctrl.poolAvailableCount, 1);
+    await waitFor(() => ctrl.accounts.single.todayOrderCount == 1);
+    final accountMessage = ctrl.logs.firstWhere((l) => l.action == 'ws.out.account.upsert');
+    expect(accountMessage.payload, isNot(contains('today_amount')));
+    expect(accountMessage.payload, isNot(contains('total_amount')));
     final candidate = ctrl.orders.single;
     expect(
       await ctrl.dispatchOrMatchPool(
@@ -163,6 +167,7 @@ void main() {
           ctrl.orders.single.status == OrderRecordStatus.paid &&
           callbacks.isNotEmpty,
     );
+    await waitFor(() => ctrl.totalTodayAmount == 100);
     expect(ctrl.accounts.single.todayAmount, 100);
     await api('order/M001/mark-paid', 'POST');
     expect(callbacks.length, 1);
@@ -184,10 +189,14 @@ void main() {
     await waitFor(
       () => ctrl.orders.every((o) => o.status == OrderRecordStatus.paid),
     );
+    await waitFor(() => ctrl.totalTodayAmount == 200);
     expect(ctrl.accounts.single.totalAmount, 200);
     expect((await api('order?limit=1&offset=1'))['total'], 2);
     await api('order/${pool.id}', 'DELETE');
-    await waitFor(() => ctrl.orders.length == 1);
+    await waitFor(() => ctrl.orders.length == 1 && ctrl.totalTodayAmount == 100);
+    expect(ctrl.accounts.single.todayOrderCount, 1);
+    expect(ctrl.accounts.single.todayPaidCount, 1);
+    expect(ctrl.accounts.single.totalAmount, 200);
     final deleted = <String>[];
     ctrl.onDeleteWebSession = (id) async {
       deleted.add(id);
@@ -195,7 +204,7 @@ void main() {
     final session = ctrl.webSessionId(key);
     await api('account/$key', 'DELETE');
     await waitFor(() => ctrl.accounts.isEmpty && ctrl.orders.isEmpty);
-    await waitFor(() => deleted.isNotEmpty);
+    await waitFor(() => deleted.isNotEmpty && ctrl.totalTodayAmount == 0);
     expect(deleted, [session]);
     expect((await api('order'))['total'], 0);
     ctrl.saveLoggedInAccount(externalId: '43', nickname: 'Local', balance: 0);

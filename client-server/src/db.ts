@@ -17,6 +17,17 @@ function readChannel<T extends OrderRow | null>(row: T): T {
   return row;
 }
 
+const DAY_MS = 86_400_000;
+export const ORDER_RETENTION_MS = 7 * DAY_MS;
+const LEDGER_RETENTION_MS = 30 * DAY_MS;
+const CLEANUP_BATCH = 500;
+const emptyStats = {
+  today_amount: 0, yesterday_amount: 0,
+  today_order_count: 0, yesterday_order_count: 0,
+  today_paid_count: 0, yesterday_paid_count: 0,
+};
+export type DailyStats = typeof emptyStats;
+
 export interface UserRow {
   id: number;
   username: string;
@@ -51,7 +62,7 @@ export interface DeviceListRow extends DeviceRow {
   username: string;
 }
 
-export interface AccountRow {
+interface StoredAccount {
   id: number;
   account_key: string;
   device_id: string;
@@ -74,13 +85,7 @@ export interface AccountRow {
   balance: number;
   daily_limit: number;
   total_limit: number;
-  today_amount: number;
-  yesterday_amount: number;
   total_amount: number;
-  today_order_count: number;
-  today_paid_count: number;
-  yesterday_order_count: number;
-  yesterday_paid_count: number;
   active_unpaid_count: number;
   accept_status: string;
   account_status: string;
@@ -91,7 +96,9 @@ export interface AccountRow {
   created_at: number;
 }
 
-export interface AccountListRow extends AccountRow {
+export type AccountRow = StoredAccount & DailyStats;
+
+export interface AccountListRow extends StoredAccount {
   username: string;
   device_name: string;
 }
@@ -175,7 +182,10 @@ export class ClientServerDb {
     });
   }
 
+  private cleanupTimer?: ReturnType<typeof setTimeout>;
+
   close(): void {
+    clearTimeout(this.cleanupTimer);
     this.sqlite.close();
   }
 
@@ -218,13 +228,55 @@ export class ClientServerDb {
     );
   }
 
+  // 只统计当前页。创建与支付分开走时间索引，跨日支付按各自日期计入。
+  private withDailyStats<T>(
+    rows: T[],
+    column: 'user_id' | 'device_id' | 'account_key',
+    key: (row: T) => string | number,
+  ): (T & DailyStats)[] {
+    if (!rows.length) return [];
+    const today = shanghaiDayStart();
+    const ids = JSON.stringify(rows.map(key));
+    const stats = this.sqlite.query<DailyStats & { owner: string | number }, (number | string)[]>(
+      `WITH events AS (
+        SELECT ${column} owner, created_at ts, 0 paid, 0 amount FROM orders
+        WHERE ${column} IN (SELECT value FROM json_each(?)) AND created_at>=? AND created_at<?
+        UNION ALL
+        SELECT ${column}, paid_at, 1, amount FROM orders
+        WHERE ${column} IN (SELECT value FROM json_each(?)) AND status='paid' AND paid_at>=? AND paid_at<?
+      )
+      SELECT owner,
+        COUNT(*) FILTER(WHERE paid=0 AND ts>=?) today_order_count,
+        COUNT(*) FILTER(WHERE paid=0 AND ts<?) yesterday_order_count,
+        COUNT(*) FILTER(WHERE paid=1 AND ts>=?) today_paid_count,
+        COUNT(*) FILTER(WHERE paid=1 AND ts<?) yesterday_paid_count,
+        COALESCE(SUM(amount) FILTER(WHERE ts>=?),0) today_amount,
+        COALESCE(SUM(amount) FILTER(WHERE ts<?),0) yesterday_amount
+      FROM events GROUP BY owner`,
+    ).all(ids, today - DAY_MS, today + DAY_MS, ids, today - DAY_MS, today + DAY_MS,
+      today, today, today, today, today, today);
+    const byOwner = new Map(stats.map(({ owner, ...values }) => [owner, values]));
+    return rows.map(row => ({ ...row, ...(byOwner.get(key(row)) ?? emptyStats) }));
+  }
+
+  deviceStats(deviceId: string): DailyStats {
+    return this.withDailyStats([{}], 'device_id', () => deviceId)[0]!;
+  }
+
+  accountStats(deviceId: string) {
+    const rows = this.sqlite.query<Pick<AccountRow, 'account_key' | 'total_amount'>, [string]>(
+      'SELECT account_key,total_amount FROM accounts WHERE device_id=?',
+    ).all(deviceId);
+    return this.withDailyStats(rows, 'account_key', row => row.account_key);
+  }
+
   queryUsers(filter?: {
     status?: string;
     productName?: string;
     keyword?: string;
     limit?: number;
     offset?: number;
-  }): { items: UserRow[]; total: number } {
+  }): { items: (UserRow & DailyStats)[]; total: number } {
     const clauses: string[] = [];
     const params: (string | number)[] = [];
     if (filter?.status) {
@@ -251,7 +303,7 @@ export class ClientServerDb {
         `SELECT * FROM users ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset);
-    return { items, total };
+    return { items: this.withDailyStats(items, 'user_id', row => row.id), total };
   }
 
   updateUserStatus(id: number, status: 'active' | 'disabled'): UserRow | null {
@@ -445,7 +497,7 @@ export class ClientServerDb {
     online?: number;
     limit?: number;
     offset?: number;
-  }): { items: DeviceListRow[]; total: number } {
+  }): { items: (DeviceListRow & DailyStats)[]; total: number } {
     const clauses: string[] = [];
     const params: (string | number)[] = [];
     if (typeof filter?.userId === 'number' && Number.isFinite(filter.userId)) {
@@ -473,7 +525,7 @@ export class ClientServerDb {
         `SELECT d.*, u.username ${from} ${where} ORDER BY d.online DESC, d.last_seen_at DESC, d.id DESC LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset);
-    return { items, total };
+    return { items: this.withDailyStats(items, 'device_id', row => row.device_id), total };
   }
 
   deleteDevice(deviceId: string): boolean {
@@ -504,13 +556,6 @@ export class ClientServerDb {
     balance?: number;
     dailyLimit?: number;
     totalLimit?: number;
-    todayAmount?: number;
-    yesterdayAmount?: number;
-    totalAmount?: number;
-    todayOrderCount?: number;
-    todayPaidCount?: number;
-    yesterdayOrderCount?: number;
-    yesterdayPaidCount?: number;
     activeUnpaidCount?: number;
     acceptStatus?: string;
     accountStatus?: string;
@@ -521,7 +566,7 @@ export class ClientServerDb {
     createdAt?: number;
   }): AccountRow {
     const now = Date.now();
-    const existing = this.getAccountByKey(input.accountKey);
+    const existing = this.storedAccount(input.accountKey);
     if (!existing) {
       this.sqlite
         .query(
@@ -530,11 +575,9 @@ export class ClientServerDb {
             avatar_url, device_profile_id, device_profile_name, screen_width, screen_height, dpr,
             platform, max_touch_points, user_agent, recharge_target, weight, balance,
             daily_limit, total_limit,
-            today_amount, yesterday_amount, total_amount,
-            today_order_count, today_paid_count, yesterday_order_count, yesterday_paid_count,
             active_unpaid_count, accept_status, account_status, abnormal_type, abnormal_reason,
             recover_at, last_order_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           input.accountKey,
@@ -557,13 +600,6 @@ export class ClientServerDb {
           input.balance ?? 0,
           input.dailyLimit ?? 0,
           input.totalLimit ?? 0,
-          input.todayAmount ?? 0,
-          input.yesterdayAmount ?? 0,
-          input.totalAmount ?? 0,
-          input.todayOrderCount ?? 0,
-          input.todayPaidCount ?? 0,
-          input.yesterdayOrderCount ?? 0,
-          input.yesterdayPaidCount ?? 0,
           input.activeUnpaidCount ?? 0,
           input.acceptStatus ?? 'paused',
           input.accountStatus ?? 'normal',
@@ -582,9 +618,6 @@ export class ClientServerDb {
             platform = ?, max_touch_points = ?,
             user_agent = ?, recharge_target = ?, weight = ?, balance = ?,
             daily_limit = ?, total_limit = ?,
-            today_amount = ?, yesterday_amount = ?, total_amount = ?,
-            today_order_count = ?, today_paid_count = ?,
-            yesterday_order_count = ?, yesterday_paid_count = ?,
             active_unpaid_count = ?, accept_status = ?, account_status = ?,
             abnormal_type = ?, abnormal_reason = ?, recover_at = ?, last_order_at = ?
           WHERE account_key = ?`,
@@ -606,13 +639,6 @@ export class ClientServerDb {
           input.balance ?? existing.balance,
           input.dailyLimit ?? existing.daily_limit,
           input.totalLimit ?? existing.total_limit,
-          input.todayAmount ?? existing.today_amount,
-          input.yesterdayAmount ?? existing.yesterday_amount,
-          input.totalAmount ?? existing.total_amount,
-          input.todayOrderCount ?? existing.today_order_count,
-          input.todayPaidCount ?? existing.today_paid_count,
-          input.yesterdayOrderCount ?? existing.yesterday_order_count,
-          input.yesterdayPaidCount ?? existing.yesterday_paid_count,
           input.activeUnpaidCount ?? existing.active_unpaid_count,
           input.acceptStatus ?? existing.accept_status,
           input.accountStatus ?? existing.account_status,
@@ -627,9 +653,14 @@ export class ClientServerDb {
   }
 
   getAccountByKey(accountKey: string): AccountRow | null {
+    const row = this.storedAccount(accountKey);
+    return row ? this.withDailyStats([row], 'account_key', a => a.account_key)[0]! : null;
+  }
+
+  private storedAccount(accountKey: string): StoredAccount | null {
     return (
       this.sqlite
-        .query<AccountRow, [string]>('SELECT * FROM accounts WHERE account_key = ? LIMIT 1')
+        .query<StoredAccount, [string]>('SELECT * FROM accounts WHERE account_key = ? LIMIT 1')
         .get(accountKey) ?? null
     );
   }
@@ -647,7 +678,7 @@ export class ClientServerDb {
     keyword?: string;
     limit?: number;
     offset?: number;
-  }): { items: AccountListRow[]; total: number } {
+  }): { items: (AccountListRow & DailyStats)[]; total: number } {
     const clauses: string[] = [];
     const params: (string | number)[] = [];
     if (filter?.deviceId) {
@@ -733,7 +764,7 @@ export class ClientServerDb {
          LIMIT ? OFFSET ?`,
       )
       .all(now, ...params, limit, offset);
-    return { items, total };
+    return { items: this.withDailyStats(items, 'account_key', row => row.account_key), total };
   }
 
   // ---- Orders (Single Source of Truth: pool + upstream) ----
@@ -741,9 +772,15 @@ export class ClientServerDb {
   upsertClientOrder(input: OrderInput): OrderRow {
     return this.sqlite
       .transaction(() => {
+        if (!Number.isSafeInteger(input.amount) || input.amount <= 0) throw new Error('订单金额必须为正整数分');
         const existing = this.getOrderByKey(input.orderKey);
+        if (existing && existing.amount !== input.amount) throw new Error('订单金额不匹配');
         if (existing?.order_no && !input.orderNo) throw new Error('已绑定订单不可改回码池');
-        if (!input.orderNo) return this.saveOrder(input, existing);
+        if (!input.orderNo) {
+          if (input.status !== 'paid') return this.saveOrder(input, existing);
+          const order = this.saveOrder({ ...input, status: 'pending' }, existing);
+          return this.markOrderPaid(order, order.trade_no);
+        }
         if (
           existing &&
           !existing.order_no &&
@@ -792,7 +829,7 @@ export class ClientServerDb {
       throw new Error('订单归属或编号不匹配');
     }
     const fkAccountKey = input.accountKey?.trim() || null;
-    if (fkAccountKey && this.getAccountByKey(fkAccountKey)?.device_id !== input.deviceId) {
+    if (fkAccountKey && this.storedAccount(fkAccountKey)?.device_id !== input.deviceId) {
       throw new Error('订单账号不存在或不属于此设备');
     }
     if (existing?.status === 'paid') return existing;
@@ -877,6 +914,7 @@ export class ClientServerDb {
         const current = this.getOrderByKey(order.order_key);
         if (!current || order.id !== current.id) throw new Error('订单已删除');
         if (current.status === 'paid') return current;
+        if (!Number.isSafeInteger(current.amount) || current.amount <= 0) throw new Error('订单金额必须为正整数分');
         const paid = this.sqlite
           .query<OrderRow, [string, number, number]>(
             `UPDATE orders SET status='paid',
@@ -888,16 +926,12 @@ export class ClientServerDb {
         readChannel(paid);
         this.funds.charge(paid);
         if (paid.account_key) {
-          const day = shanghaiDayStart();
           this.sqlite.run(
-            `UPDATE accounts SET
-        (today_amount,total_amount,today_paid_count,active_unpaid_count)=(
-          SELECT COALESCE(SUM(amount) FILTER(WHERE status='paid' AND paid_at>=?),0),
-            COALESCE(SUM(amount) FILTER(WHERE status='paid'),0),
-            COUNT(*) FILTER(WHERE status='paid' AND paid_at>=?), COUNT(*) FILTER(WHERE status='pending')
-          FROM orders WHERE account_key=accounts.account_key)
-        WHERE account_key=?`,
-            [day, day, paid.account_key],
+            `UPDATE accounts SET total_amount=total_amount+?,
+              active_unpaid_count=(SELECT COUNT(*) FROM orders
+                WHERE account_key=accounts.account_key AND status='pending')
+            WHERE account_key=?`,
+            [paid.amount, paid.account_key],
           );
         }
         return paid;
@@ -958,6 +992,65 @@ export class ClientServerDb {
     const trimmed = keyOrNo.trim();
     if (!trimmed) return null;
     return this.getOrderByNo(trimmed) ?? this.getOrderByKey(trimmed);
+  }
+
+  // 分批清理，先在同一事务解除流水外键，避免级联删除历史扣款。
+  pruneOrders(now = Date.now()) {
+    return this.sqlite.transaction(() => {
+      const rows = this.sqlite.query<Pick<OrderRow, 'id' | 'device_id' | 'order_key' | 'account_key'>, number[]>(
+        `SELECT id,device_id,order_key,account_key FROM orders
+         WHERE created_at<=? ORDER BY created_at LIMIT ?`,
+      ).all(now - ORDER_RETENTION_MS, CLEANUP_BATCH);
+      if (!rows.length) return rows;
+      const ids = JSON.stringify(rows.map(row => row.id));
+      this.sqlite.run(
+        `UPDATE user_ledgers SET order_id=NULL,
+           released_at=CASE WHEN kind='hold' AND released_at IS NULL THEN ? ELSE released_at END,
+           expires_at=CASE WHEN kind='hold' AND expires_at>? THEN ? ELSE expires_at END
+         WHERE order_id IN (SELECT value FROM json_each(?))`,
+        [now, now, now, ids],
+      );
+      this.sqlite.run('DELETE FROM orders WHERE id IN (SELECT value FROM json_each(?))', [ids]);
+      const accounts = new Set(rows.map(row => row.account_key).filter(Boolean));
+      if (accounts.size) {
+        this.sqlite.run(
+          `UPDATE accounts SET active_unpaid_count=(
+             SELECT COUNT(*) FROM orders WHERE account_key=accounts.account_key AND status='pending'
+           ) WHERE account_key IN (SELECT value FROM json_each(?))`,
+          [JSON.stringify([...accounts])],
+        );
+      }
+      return rows;
+    }).immediate();
+  }
+
+  pruneLedgers(now = Date.now()) {
+    return this.sqlite.run(
+      `DELETE FROM user_ledgers WHERE id IN (
+         SELECT id FROM user_ledgers WHERE created_at<=? ORDER BY created_at LIMIT ?
+       )`,
+      [now - LEDGER_RETENTION_MS, CLEANUP_BATCH],
+    ).changes;
+  }
+
+  startCleanup(onRemove: (deviceId: string, orderKey: string) => void) {
+    const run = () => {
+      const now = Date.now();
+      let delay = shanghaiDayStart(now) + DAY_MS - now;
+      try {
+        const rows = this.pruneOrders(now);
+        for (const row of rows) onRemove(row.device_id, row.order_key);
+        const deleted = this.pruneLedgers(now);
+        if (rows.length === CLEANUP_BATCH || deleted === CLEANUP_BATCH) delay = 10;
+      } catch (err) {
+        console.error('订单或流水清理失败', err);
+        delay = 60_000;
+      }
+      this.cleanupTimer = setTimeout(run, delay);
+      this.cleanupTimer.unref();
+    };
+    clearTimeout(this.cleanupTimer);
+    run();
   }
 
   deleteOrderByKeyOrNo(keyOrNo: string): OrderRow | null {

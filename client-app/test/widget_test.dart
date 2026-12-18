@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:grupay_client/services/browser_fingerprint.dart';
 import 'package:grupay_client/services/site_script_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grupay_client/main.dart';
@@ -194,6 +195,34 @@ void main() {
         ),
       );
       ctrl.markOrderPaid(ord!.id);
+      expect(ctrl.accounts.first.todayAmount, 0);
+      expect(ctrl.accounts.first.totalAmount, 0);
+      expect(ctrl.accounts.first.todayOrderCount, 0);
+      expect(ctrl.totalTodayAmount, 0);
+      void sync(int amount, int count, {int? total}) {
+        ctrl.applyStatsSnapshot({
+          'device_stats': {'today_amount': amount + 100, 'yesterday_amount': 40},
+          'accounts': [
+            {
+              'account_key': accId,
+              'today_amount': amount,
+              'today_order_count': count,
+              'today_paid_count': count,
+              'yesterday_amount': 25,
+              'yesterday_order_count': 2,
+              'yesterday_paid_count': 1,
+              'total_amount': total ?? amount,
+            },
+          ],
+        });
+      }
+
+      sync(600, 1);
+      sync(600, 1);
+      expect(ctrl.totalTodayAmount, 700);
+      expect(ctrl.totalYesterdayAmount, 40);
+      expect(ctrl.accounts.first.todayPaidCount, 1);
+      expect(ctrl.accounts.first.yesterdayOrderCount, 2);
       expect(ctrl.accounts.first.todayAmount, 600);
       expect(ctrl.accounts.first.totalAmount, 600);
 
@@ -211,8 +240,22 @@ void main() {
         ),
       );
       ctrl.markOrderPaid(ord2!.id);
+      expect(ctrl.accounts.first.todayAmount, 600);
+      sync(1000, 2);
       expect(ctrl.accounts.first.isDailyLimitReached, true);
       expect(ctrl.capacity.readyAccountCount, 0);
+      expect(
+        () => ctrl.applyStatsSnapshot({
+          'device_stats': {'today_amount': 0, 'yesterday_amount': 1000},
+          'accounts': [{'account_key': accId, 'today_amount': 0}],
+        }),
+        throwsA(isA<TypeError>()),
+      );
+      expect(ctrl.totalTodayAmount, 1100);
+      expect(ctrl.accounts.first.todayAmount, 1000);
+      sync(0, 0, total: 1000);
+      expect(ctrl.pickAccountForDispatch(amount: 500), isNotNull);
+      expect(ctrl.pickAccountForDispatch(amount: 501), isNull);
       ctrl.dispose();
     });
 
@@ -275,12 +318,12 @@ void main() {
     test('pool-first dispatch matches existing unexpired order before creating new one', () async {
       final ctrl = LocalClientController(prefs: LocalPrefsStore.memory());
       await ctrl.init();
-      expect(ctrl.devices.length, 5);
+      expect(ctrl.devices.map((d) => d.id), contains('builtin_pwa'));
       ctrl.updateConfig(
         const SchedulerConfig(minCooldownSeconds: 0, maxUnpaidPerAccount: 3),
       );
 
-      final iosDevice = ctrl.devices.firstWhere((p) => p.name == 'iOS');
+      final iosDevice = ctrl.devices.firstWhere((p) => p.id == 'builtin_ios');
       ctrl.saveLoggedInAccount(
         device: iosDevice,
         externalId: '100003',
@@ -288,7 +331,7 @@ void main() {
         balance: 0,
       );
       final acc = ctrl.accounts.first;
-      expect(acc.deviceName, 'iOS');
+      expect(acc.deviceName, iosDevice.name);
       expect(acc.screenWidth, 390);
       expect(acc.screenHeight, 844);
 
@@ -359,8 +402,11 @@ void main() {
         ctrl1.onOrderUpsert = (o) => syncedOrders.add(o.toSyncMap());
         ctrl1.onAccountDelete = deletedAccountKeys.add;
 
-        ctrl1.addDevice(
-          name: 'iPhone 16 Pro',
+        final fingerprint = FingerprintGenerator.generate(
+          ctrl1.devices.firstWhere((d) => d.id == 'builtin_pwa'),
+          seed: 42,
+        ).copyWith(
+          profileName: 'iPhone 16 Pro',
           userAgent: 'TestUA/1.0',
           screenWidth: 402,
           screenHeight: 874,
@@ -373,6 +419,7 @@ void main() {
           ),
         );
         ctrl1.saveLoggedInAccount(
+          fingerprint: fingerprint,
           externalId: '88880001',
           nickname: '云同步账号',
           balance: 0,
@@ -413,7 +460,10 @@ void main() {
         );
         await ctrl2.init();
         expect(ctrl2.deviceId, savedDeviceId);
-        expect(ctrl2.devices.any((d) => d.name == 'iPhone 16 Pro'), true);
+        final restored = ctrl2.savedFingerprint(ctrl2.webSessionId(accId));
+        expect(restored?.profileName, 'iPhone 16 Pro');
+        expect(restored?.standalone, isTrue);
+        expect(restored?.userAgent, 'TestUA/1.0');
         expect(ctrl2.config.minCooldownSeconds, 45);
         expect(ctrl2.accounts.isEmpty, true);
 

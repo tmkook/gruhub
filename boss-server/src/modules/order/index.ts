@@ -1,5 +1,5 @@
 import { createPayin, createPayout, retryReturned } from "./create";
-import { handleCallback } from "./callback";
+import { handleCallback, syncPayment } from "./callback";
 import { findForMerchant, getByMerchantNo } from "./lookup";
 import { expire, close, canClose } from "./query";
 import { reverse, canConfirmPayin } from "./transition";
@@ -10,6 +10,7 @@ export const ordersService = {
   createPayout,
   retryReturned,
   handleCallback,
+  syncPayment,
   findForMerchant,
   getByMerchantNo,
   expire,

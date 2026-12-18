@@ -11,6 +11,7 @@ import {
   TableWrap,
   TextField,
   FormDialog,
+  ContentDialog,
   OpenDialogButton,
   Pager,
   RowActions,
@@ -66,7 +67,6 @@ const columns: Record<Resource, Record<string, string>> = {
     account_status: "状态",
     daily_limit: "日限额",
     total_limit: "总限额",
-    today_amount: "今日金额",
   },
   order: {
     order_no: "平台请求号",
@@ -112,11 +112,41 @@ function cell(key: string, value: Row[string] | undefined) {
   if (key.endsWith("_at")) return fmtTime(new Date(Number(value)));
   if (["online", "ready", "dispatch_enabled"].includes(key)) return value ? "是" : "否";
   if (key.endsWith("limit") && !value) return "不限";
-  if (["balance_after", "amount", "today_amount", "balance", "daily_limit", "total_limit"].includes(key))
+  if (["balance_after", "amount", "balance", "daily_limit", "total_limit"].includes(key))
     return fmtAmount(Number(value));
   return ["kind", "status", "account_status", "accept_status", "notify_status"].includes(key)
     ? (labels[String(value)] ?? String(value))
     : String(value);
+}
+
+function DailyStats({ row, id, label }: { row: Row; id: string; label: string }) {
+  return (
+    <ContentDialog id={id} label={label} description="北京时间 · 建单按创建时间统计，支付按支付时间统计">
+      <div class="grid grid-cols-2 gap-4">
+        {(["today", "yesterday"] as const).map((day) => {
+          const amount = row[day + "_amount"];
+          return (
+            <div class="space-y-3">
+              <StatCard
+                label={day === "today" ? "今日支付金额" : "昨日支付金额"}
+                value={typeof amount === "number" ? "¥" + fmtAmount(amount) : "—"}
+              />
+              <dl class="space-y-2 text-sm tabular-nums">
+                <div class="flex justify-between">
+                  <dt>建单数</dt>
+                  <dd>{row[day + "_order_count"] ?? "—"}</dd>
+                </div>
+                <div class="flex justify-between">
+                  <dt>支付笔数</dt>
+                  <dd>{row[day + "_paid_count"] ?? "—"}</dd>
+                </div>
+              </dl>
+            </div>
+          );
+        })}
+      </div>
+    </ContentDialog>
+  );
 }
 
 type Props = {
@@ -134,6 +164,7 @@ export function VerificationPage({ kind, page, limit, write, balance, query, res
   const { title, search, filters: fields, key } = resources[kind];
   const create = kind === "user" && write;
   const cols = columns[kind];
+  const statsName = kind === "user" ? "username" : kind === "device" ? "name" : kind === "account" ? "nickname" : null;
   const rows = result?.rows ?? [];
   function operations(row: Row, i: number) {
     const id = "verify-" + i;
@@ -230,7 +261,14 @@ export function VerificationPage({ kind, page, limit, write, balance, query, res
               {rows.map((row, i) => (
                 <tr>
                   {Object.keys(cols).map((k) => (
-                    <td>{cell(k, row[k])}</td>
+                    <td>
+                      {cell(k, row[k])}
+                      {k === statsName && (
+                        <OpenDialogButton dialogId={`stats-${i}`} size="sm" variant="ghost" hideIcon>
+                          统计
+                        </OpenDialogButton>
+                      )}
+                    </td>
                   ))}
                   {(write || balance) && (
                     <td>
@@ -252,6 +290,9 @@ export function VerificationPage({ kind, page, limit, write, balance, query, res
           hrefTemplate={hrefTemplate(base, { ...result?.params, offset: undefined, limit: undefined })}
         />
       </ListPanel>
+      {statsName && rows.map((row, i) => (
+        <DailyStats id={`stats-${i}`} row={row} label={`${title} · ${cell(statsName, row[statsName])}`} />
+      ))}
       {create && (
         <FormDialog id="new-user" label="新增核销用户" action={base + "/create"}>
           <TextField name="username" label="用户名" required />

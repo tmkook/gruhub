@@ -125,7 +125,7 @@ function applyPreset() {
   const t = $('wsPreset').value;
   $('wsType').value = t;
   const presets = {
-    'order.create.req': { req_id: 'dbg_' + Date.now(), order_no: 'P' + Date.now(), product_name: 'douyin', amount: 100, ptcode: 'wechat', extract_schema: false, timeout_ms: 45000 },
+    'order.create.req': { req_id: 'dbg_' + Date.now(), order_no: 'P' + Date.now(), product_name: 'douyin', amount: 100, ptcode: 'wechat', extract_schema: false, timeout_ms: 14500 },
     'server.balance.sync': { available_balance: 12345 },
     'client.kick': { reason: '调试页面手动踢下线' }
   };

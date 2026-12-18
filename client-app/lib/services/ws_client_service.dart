@@ -44,7 +44,7 @@ class WsClientService {
 
   void _handleAccountUpsert(LocalAccount account) {
     if (_channel == null) return;
-    _send('account.upsert', account.toSyncMap());
+    _send('account.upsert', account.toSyncMap(includeStats: false));
   }
 
   void _handleAccountDelete(String accountKey) {
@@ -228,8 +228,10 @@ class WsClientService {
 
       _channel = channel;
 
-      _sub = channel.stream.listen(
-        _onRawMessage,
+      _sub = channel.stream.asyncMap<void>(
+        (raw) => _onRawMessage(channel, raw),
+      ).listen(
+        null,
         onDone: disconnected,
         onError: (_) => disconnected(),
         cancelOnError: true,
@@ -363,9 +365,10 @@ class WsClientService {
     return msgId;
   }
 
-  void _onRawMessage(dynamic raw) {
+  Future<void> _onRawMessage(WebSocketChannel channel, dynamic raw) async {
+    if (_channel != channel) return;
     try {
-      _handleRawMessage(raw);
+      await _handleRawMessage(channel, raw);
     } catch (e) {
       controller.logWsMessage(
         direction: 'IN',
@@ -376,7 +379,7 @@ class WsClientService {
     }
   }
 
-  Future<void> _handleRawMessage(dynamic raw) async {
+  Future<void> _handleRawMessage(WebSocketChannel channel, dynamic raw) async {
     final text = raw is String ? raw : utf8.decode(raw as List<int>);
     Map<String, dynamic> msg;
     try {
@@ -389,7 +392,7 @@ class WsClientService {
 
     final type = msg['type']?.toString() ?? '';
     final data = (msg['data'] as Map<String, dynamic>?) ?? const {};
-    if (type != 'server.pong') {
+    if (type != 'server.pong' && type != 'stats.sync') {
       controller.logWsMessage(
         direction: 'IN',
         type: type,
@@ -420,6 +423,7 @@ class WsClientService {
             );
             controller.scriptManager.activeProduct = prodName;
             await controller.cacheActiveScript();
+            if (_channel != channel) return;
             controller.logWsMessage(
               direction: 'IN',
               type: 'script.refresh',
@@ -427,6 +431,7 @@ class WsClientService {
               level: LogLevel.info,
             );
           } on FormatException catch (e) {
+            if (_channel != channel) return;
             controller.logWsMessage(
               direction: 'IN',
               type: 'script.refresh',
@@ -465,6 +470,7 @@ class WsClientService {
             }
           }
           controller.hydrateFromServer(
+            deviceStats: data['device_stats'] as Map<String, dynamic>?,
             accounts: accounts,
             orders: orders,
             removedOrderKeys: (data['removed_order_keys'] as List? ?? [])
@@ -515,6 +521,9 @@ class WsClientService {
       case 'account.test.req':
       case 'order.query.req':
         unawaited(_handleManagementRequest(type, data));
+        break;
+      case 'stats.sync':
+        controller.applyStatsSnapshot(data);
         break;
       case 'account.sync':
         final remoteAcc = LocalAccount.fromSyncMap(data);
@@ -639,10 +648,9 @@ class WsClientService {
       return;
     }
     final extractSchema = data['extract_schema'] == true;
-    final timeoutMs = ((data['timeout_ms'] as num?)?.toInt() ?? 10000).clamp(
-      1000,
-      10000,
-    );
+    const maxTimeoutMs = 15000;
+    final timeoutMs = ((data['timeout_ms'] as num?)?.toInt() ?? maxTimeoutMs)
+        .clamp(1000, maxTimeoutMs);
     final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs));
 
     var unsupportedPtcode = false;

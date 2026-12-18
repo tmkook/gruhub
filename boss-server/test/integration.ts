@@ -104,7 +104,7 @@ try {
     "核销流水",
   );
   const { app } = await import("../src/app");
-  handler = (req) => app.fetch(req);
+  handler = (req) => app.fetch(req, platform);
   const { client } = await import("../src/database");
   const { settlementService } = await import("../src/modules/settlement");
   const [appRow] = await sql`select * from merchant_apps limit 1`;
@@ -165,11 +165,13 @@ try {
   assert.deepEqual(await saveGateway(15000, true), { timeout: 15000, scheme: true });
   const editedPage = await (await fetch(origin + "/admin/gateways", { headers: { cookie } })).text();
   assert(/<img[^>]*src="https:\/\/example\.test\/icon\.png"/.test(editedPage));
+  assert(editedPage.includes("建单超时 60 秒"));
+  assert.deepEqual(await saveGateway(25000, false), { timeout: 25000 });
   const additionalTypes = ["bank", "card", "unionpay", "transfer", "crypto", "other", "wallet", "ecny"];
   for (const type of additionalTypes) {
-    assert.deepEqual(await saveGateway(25000, false, type), {});
+    assert.deepEqual(await saveGateway(60000, false, type), {});
   }
-  assert.deepEqual(await saveGateway(25000, false), {});
+  assert.deepEqual(await saveGateway(60000, false), {});
   const merchantLogin = await fetch(origin + "/merchant/login", {
     method: "POST",
     body: new URLSearchParams({ email: "merchant@demo.com", password: "123456" }),
@@ -299,6 +301,7 @@ try {
       } else if (type === "server.pong") resolve();
       else if (type === "order.create.req") {
         creates++;
+        assert.equal(data.timeout_ms, creates === 3 ? 1000 : 14500);
         if (creates === 3) return;
         ws.send(
           JSON.stringify({
@@ -382,6 +385,15 @@ try {
   }
   // 管理端不再提供补单：直接模拟上游已支付，回调校验通过后由回调确认。
   upstream.db.markOrderPaid(order, order.trade_no, Date.now());
+  for (const kind of ["user", "device", "account"]) {
+    const page = await fetch(origin + "/admin/verification/" + kind, { headers: { cookie } });
+    const html = await page.text();
+    assert.equal(page.status, 200);
+    assert(html.includes("今日支付金额") && html.includes("昨日支付金额"), kind);
+    assert(html.includes("¥10.00") && html.includes("¥0.00"), kind);
+    assert(html.includes("建单数") && html.includes("支付笔数"), kind);
+    assert(html.includes('id="stats-0"') && !html.includes(apiKey), kind);
+  }
   assert.equal((await callback({ ...event, amount: 1 })).status, 400);
   await Promise.all([callback(event), callback(event)]);
   for (let i = 0; i < 30 && !received; i++) await Bun.sleep(30);
@@ -425,6 +437,7 @@ try {
   body.merchant_no = "TIMEOUT";
   const inflight = payin();
   for (let i = 0; i < 100 && creates < 3; i++) await Bun.sleep(5);
+  assert.equal(upstream.db.funds.available(uid), 0);
   const blocked = await fetch(base + "/api/order", {
     method: "POST",
     headers: apiHeaders,
@@ -438,7 +451,9 @@ try {
     (await sql`select pay_status from orders where merchant_no='TIMEOUT'`)[0]?.pay_status,
     "processing",
   );
-  assert.equal(upstream.db.funds.available(uid), 0);
+  // 平台保留超时请求号，核销端在派单超时后释放未绑定占用。
+  for (let i = 0; i < 100 && upstream.db.funds.available(uid) === 0; i++) await Bun.sleep(5);
+  assert.equal(upstream.db.funds.available(uid), 1000);
   assert.equal(upstream.db.getUserById(uid)!.balance, 1000);
   const ledger = await fetch(origin + "/admin/verification/ledger?kind=charge", { headers: { cookie } });
   assert((await ledger.text()).includes("tester"));
@@ -473,7 +488,7 @@ try {
     assert.deepEqual(closed, { pay_status: "closed", notify_status: "success", notify_count: 1 });
     assert.equal(received, 2);
     assert.equal(queries, 0);
-    assert.equal(upstream.db.funds.available(uid), 0);
+    assert.equal(upstream.db.funds.available(uid), 1000);
     await sql`update orders set created_at=now()-interval '6 minutes' where id=${missing.id}`;
   } finally {
     routingService.queryGateway = queryGateway;
@@ -708,7 +723,7 @@ try {
   console.log("PASS manual order / error details / duplicate submission / signed manual notify");
   const { analyticsService, dailyStats } = await import("../src/modules/statistics/analytics");
   const { statsService } = await import("../src/modules/statistics");
-  const { yesterdayStatDate, tzDayStart } = await import("../src/library/timezone");
+  const { formatStatDate, yesterdayStatDate, tzDayStart } = await import("../src/library/timezone");
   const yesterday = yesterdayStatDate();
   const prior = tzDayStart(-1);
   // 昨日创建、今日支付的订单只计入今日，昨日支付的计入日汇总。
@@ -755,6 +770,117 @@ try {
     assert.equal(report.rows[0]?.settlement, 1010);
   }
   console.log("PASS today metrics / cross-day payment / history tables / dashboard trends");
+  const { cleanupService } = await import("../src/modules/system/cleanup");
+  await sql`update orders set created_at=now()-interval '7 days',deleted_at=null
+    where merchant_no in ('M1','M2','M3')`;
+  await sql`update orders set created_at=now()-interval '6 days' where id=${missing.id}`;
+  const cleaned = await cleanupService.run(2);
+  assert.equal(cleaned.soft_deleted_orders, 3);
+  assert.equal(cleaned.orders, 0);
+  assert.equal((await sql`select id from orders where deleted_at is not null`).length, 3);
+  assert.equal((await sql`select id from orders where id=${missing.id} and deleted_at is null`).length, 1);
+  await statsService.rebuild(yesterday);
+  for (const gateway of [false, true]) {
+    const report = await dailyStats({ gateway, from: yesterday, to: yesterday, page: 1, limit: 10 });
+    assert.equal(report.rows[0]?.stat.success_amount, 1000);
+  }
+  const archivedDay = formatStatDate(tzDayStart(-100));
+  await sql`update gateway_daily_stats set stat_date=${archivedDay} where stat_date=${yesterday}`;
+  await assert.rejects(statsService.rebuild(archivedDay), /超出订单归档保留期/);
+  assert.equal((await sql`select max(success_amount)::int n from gateway_daily_stats where stat_date=${archivedDay}`)[0]?.n, 1000);
+  console.log("PASS rebuilding archived orders / protecting out-of-range daily stats");
+  await sql`update orders set deleted_at=now()-interval '91 days',
+    pay_status=case when merchant_no='M1' then 'closed' else 'paid' end,
+    settlement_status='pending' where merchant_no in ('M1','M2')`;
+  await sql`update orders set deleted_at=now()-interval '89 days',pay_status='closed' where merchant_no='M3'`;
+  const archived = await cleanupService.run(2);
+  assert.equal(archived.soft_deleted_orders, 0);
+  assert.equal(archived.orders, 1);
+  assert.deepEqual((await sql`select merchant_no from orders where deleted_at is not null order by merchant_no`)
+    .map(row => row.merchant_no), ['M2','M3']);
+  console.log("PASS 7 day soft deletion / original order retention and settlement checks");
+  const { signPgpay } = await import("../src/adapters/pgpay");
+  const [pg] = await sql`insert into gateways(name,currency,pay_type,adapter_uri,adapter_config)
+    values ('pgpay','CNY','cashier','pgpay','{"channel":"8008","key":"test-access","secret":"test-secret"}') returning id`;
+  const [pgOrder] = await sql`insert into orders(merchant_id,gateway_id,merchant_no,order_no,
+    gateway_request_no,gateway_no,currency,amount,pay_status)
+    select merchant_id,${pg!.id},'PG1','PG1','PG-REQ','PG-UP','CNY',1000,'processing'
+    from orders where id=${missing.id} returning id`;
+  const setRules = async (allowed_ips: string) => {
+    const res = await fetch(origin + "/admin/gateways/" + pg!.id + "/update", {
+      method: "POST", headers: { cookie }, redirect: "manual",
+      body: new URLSearchParams({
+        name: "pgpay", currency: "CNY", direction: "payin", pay_type: "cashier",
+        fee_rate: "0", fee_fixed: "0", enabled: "true", adapter_uri: "pgpay",
+        adapter_config: '{"key":"","secret":"","channel":"8008"}', allowed_ips,
+      }),
+    });
+    return new URL(res.headers.get("location")!, origin).searchParams;
+  };
+  assert((await setRules("invalid-ip")).has("error"));
+  assert((await setRules("192.0.2.10, 2001:db8::/32")).has("notice"));
+  const pgGateways = await (await fetch(origin + "/admin/gateways", { headers: { cookie } })).text();
+  assert(pgGateways.includes("192.0.2.10") && pgGateways.includes("2001:db8::/32"));
+  assert(!pgGateways.includes("test-access") && !pgGateways.includes("test-secret"));
+  const updateConfig = async (config: object) => {
+    const response = await fetch(origin + "/admin/gateways/" + pg!.id + "/adapter", {
+      method: "POST", headers: { cookie }, redirect: "manual",
+      body: new URLSearchParams({ adapter_uri: "pgpay", adapter_config: JSON.stringify(config) }),
+    });
+    return new URL(response.headers.get("location")!, origin).searchParams;
+  };
+  assert((await updateConfig({ channel: "8008", key: "", secret: "" })).has("notice"));
+  assert((await updateConfig({ key: "another", secret: "" })).has("error"));
+  const blockedChange = await updateConfig({ key: "new-access", secret: "new-secret" });
+  assert(blockedChange.get("error")?.includes("回调"));
+  assert(!blockedChange.toString().includes("new-secret"));
+  assert(pgGateways.includes(`/admin/gateways/${pg!.id}/balance`));
+  assert(!pgGateways.includes(`/admin/gateways/${localGateway.id}/balance`));
+  const pgOrders = await (await fetch(origin + "/admin/orders?direction=payin&merchant_no=PG1", { headers: { cookie } })).text();
+  assert(pgOrders.includes(`/admin/orders/${pgOrder!.id}/sync`));
+  const pgEvent = (Status: number) => {
+    const fields = { Timestamp: Math.floor(Date.now()/1000), AccessKey: "test-access", Status,
+      OrderNo: "PG-REQ", Amount: 10, Comment: "private", Ext: null };
+    return JSON.stringify({ ...fields, Sign: signPgpay(fields, "test-secret") });
+  };
+  const deliver = (raw: string) => fetch(origin + "/api/callback/pgpay", { method: "POST", body: raw });
+  const denied = await fetch(origin + "/api/callback/pgpay", {
+    method: "POST", body: pgEvent(4), headers: { "x-real-ip": "192.0.2.10", "x-forwarded-for": "192.0.2.10" },
+  });
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json() as { code: number }).code, 40005);
+  assert((await setRules("127.0.0.0/8")).has("notice"));
+  assert.equal((await deliver(pgEvent(4).replace("private", "changed"))).status, 400);
+  assert.equal((await callback({ order_no: "PG-REQ" })).status, 400);
+  const originalQuery = routingService.queryGateway;
+  let pgStatus: "paid" | "reversed" = "paid";
+  let pgAmount = 999;
+  routingService.queryGateway = async (gateway, no) => {
+    assert.equal(gateway.id, pg!.id);
+    assert.equal(no, "PG-REQ");
+    return { status: pgStatus, amount: pgAmount };
+  };
+  try {
+    assert.equal((await deliver(pgEvent(4))).status, 400);
+    pgAmount = 1000;
+    for (const status of [4, 4, 16, 16]) {
+      if (status === 16) assert((await setRules("")).has("notice"));
+      pgStatus = status === 4 ? "paid" : "reversed";
+      const res = await deliver(pgEvent(status));
+      assert.equal(await res.text(), "ok");
+      const [row] = await sql`select pay_status,gateway_no from orders where id=${pgOrder!.id}`;
+      assert.equal(row?.pay_status, pgStatus);
+      assert.equal(row?.gateway_no, "PG-UP");
+    }
+    await drainNotifications();
+    const logs = await sql`select log_type,request_body from order_request_logs where order_id=${pgOrder!.id}`;
+    assert.equal(logs.filter(row => row.log_type === "correction").length, 1);
+    assert(!JSON.stringify(logs).includes("private"));
+    assert((await updateConfig({ key: "new-access", secret: "new-secret" })).has("notice"));
+    console.log("PASS pgpay callback isolation / signature / verification / idempotent reversal");
+  } finally {
+    routingService.queryGateway = originalQuery;
+  }
   await client.end();
 } finally {
   platform.stop(true);

@@ -1,6 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "#database";
-import { DIRECTION, PAY_STATUS, orders } from "#database/schema";
+import { DIRECTION, PAY_STATUS, gateways, orders } from "#database/schema";
 import type { Order } from "#database/schema";
 import { generateOrderNo } from "#library/random-ids";
 import { calcFee } from "#library/precision";
@@ -82,10 +82,18 @@ export async function dispatchOrder(order: Order, routes: RouteMatch[]): Promise
       payload: order.payload ?? {},
     };
     try {
+      // 路由候选可能在前一网关等待期间被编辑。绑定订单后再读取凭证，
+      // 后续修改由网关更新事务中的在途订单检查拦截。
+      const [current] = await db.select().from(gateways)
+        .where(and(eq(gateways.id, route.gateway.id), isNull(gateways.deleted_at)));
+      if (!current?.enabled || current.adapter_uri !== route.gateway.adapter_uri ||
+          current.pay_type !== route.gateway.pay_type || current.direction !== order.direction ||
+          current.currency !== order.currency)
+        throw new GatewayRejectedError("网关配置已变化，未提交订单");
       const response =
         order.direction === DIRECTION.PAYIN
-          ? await routingService.requestPayin(route.gateway, params)
-          : await routingService.requestPayout(route.gateway, params);
+          ? await routingService.requestPayin(current, params)
+          : await routingService.requestPayout(current, params);
       const [updated] = await db
         .update(orders)
         .set({

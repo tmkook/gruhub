@@ -222,6 +222,19 @@ void main() {
 
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
+  test('Windows 新窗口只由插件加载，其他平台只手动打开 HTTPS', () async {
+    final web = _Browser(WebUri('https://example.test'));
+    final target = WebUri('https://example.test/pay');
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    expect(await WebSession.openPopup(web, target), isFalse);
+    expect(web.loads, 0);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    await WebSession.openPopup(web, WebUri('http://example.test'));
+    expect(web.loads, 0);
+    await WebSession.openPopup(web, target);
+    expect(web.loads, 1);
+  });
+
   test('Windows 抖音传感器权限请求返回原生可解析的拒绝响应', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final request = PermissionRequest.fromMap({

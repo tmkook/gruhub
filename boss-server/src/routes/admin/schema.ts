@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseIpList } from "./utils";
 import { gatewayPayTypes } from "../../adapters/types";
 
 const enabledField = z
@@ -53,7 +54,12 @@ export const gatewayAdapterSchema = z.strictObject({
   }),
 });
 
+const ipRule = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()]);
+
 export const gatewayCreateSchema = gatewayAdapterSchema.extend({
+  allowed_ips: z.string().max(1024).transform(parseIpList)
+    .refine(rules => rules.every(rule => ipRule.safeParse(rule).success), "请填写有效的回调 IP 地址或 CIDR 网段")
+    .optional(),
   name: z.string().min(1).max(128),
   currency: z.string().length(3),
   direction: z.enum(["payin", "payout"]),

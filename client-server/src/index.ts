@@ -98,6 +98,10 @@ export function startServer(options?: {
     },
   });
 
+  db.startCleanup((deviceId, orderKey) => {
+    hub.sendToDevice(deviceId, 'order.remove', { order_key: orderKey });
+  });
+
   const prepullTimer = poolPrepullEnabled
     ? setInterval(() => {
         hub.pushPoolPrepull();

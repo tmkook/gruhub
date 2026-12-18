@@ -237,6 +237,10 @@ export function GatewaysPage(props: {
                               label: "编辑",
                               dialog: `edit-gateway-${row.id}`,
                             },
+                            ...(row.canQueryBalance ? [{
+                              label: "查询余额",
+                              action: `/admin/gateways/${row.id}/balance`,
+                            }] : []),
                             {
                               label: row.enabled ? "停用" : "启用",
                               action: `/admin/gateways/${row.id}/toggle`,
@@ -281,7 +285,7 @@ export function GatewaysPage(props: {
           <FormDialog
             id="create-gateway"
             label="新建网关"
-            description="核销服务支持人民币代收。默认使用抖音，建单超时 25 秒。"
+            description="核销服务支持人民币代收。默认使用抖音，建单超时 60 秒。"
             action="/admin/gateways"
             submitLabel="创建"
           >
@@ -355,7 +359,7 @@ function GatewayFormFields(props: {
         label="适配器（adapter_uri）"
         name="adapter_uri"
         value={row?.adapter_uri ?? ""}
-        placeholder="client-server"
+        placeholder="填写适配器标识"
         maxlength={256}
         required
       />
@@ -370,6 +374,13 @@ function GatewayFormFields(props: {
       />
       <TextField label="图标 URL" name="icon_url" value={row?.icon_url ?? ""} maxlength={128} />
       <TextField label="备注" name="remark" value={row?.remark ?? ""} maxlength={255} />
+      <TextareaField
+        label="回调 IP 白名单（IP 或 CIDR，逗号或换行分隔，留空不限制）"
+        name="allowed_ips"
+        value={row?.allowed_ips?.join(", ") ?? ""}
+        rows={2}
+        class="md:col-span-2"
+      />
       <TextareaField
         label="适配器配置（adapter_config，JSON）"
         name="adapter_config"

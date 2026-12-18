@@ -280,7 +280,45 @@ class WebViewOrderExecutor {
     required int amount,
     required PayChannel ptcode,
     required bool extractSchema,
+    int? deadlineMs,
   }) async {
+    bool expired() => deadlineMs != null &&
+        DateTime.now().millisecondsSinceEpoch >= deadlineMs;
+    if (expired()) return _expiredBeforeCreate;
+    // 派单超时后仍接收已开始的建单结果，由控制器处理迟到订单。
+    var timedOut = false;
+    return _executeOnPage(
+      web,
+      amount,
+      ptcode,
+      extractSchema,
+      () => timedOut || expired(),
+      () => timedOut,
+    ).timeout(const Duration(seconds: 15), onTimeout: () {
+      timedOut = true;
+      return const WebViewCreateResult(
+        ok: false,
+        reason: '建单超时，请先核对站点订单',
+        localError: true,
+      );
+    });
+  }
+
+  static const _expiredBeforeCreate = WebViewCreateResult(
+    ok: false,
+    localError: true,
+    notStarted: true,
+    reason: '建单前已超时，未发起站点下单',
+  );
+
+  static Future<WebViewCreateResult> _executeOnPage(
+    InAppWebViewController web,
+    int amount,
+    PayChannel ptcode,
+    bool extractSchema,
+    bool Function() expired,
+    bool Function() timedOut,
+  ) async {
     final hasNative = await web.evaluateJavascript(
       source: "typeof window.nativeFetch === 'function'",
     );
@@ -288,6 +326,7 @@ class WebViewOrderExecutor {
       await web.evaluateJavascript(source: NativeFetchBridge.injectionScript);
     }
 
+    if (expired()) return _expiredBeforeCreate;
     final res = await web.callAsyncJavaScript(
       functionBody: r'''
         const adapter = window.__GRUPAY_ADAPTER__;
@@ -330,18 +369,28 @@ class WebViewOrderExecutor {
           unsupportedPtcode: true,
         );
       }
-      return WebViewCreateResult(
-        ok: false,
-        reason: reason,
-        abnormalType:
-            AccountAbnormalType.values.asNameMap()[v['abnormalType']] ??
-            AccountAbnormalType.risk,
-      );
+      final type = AccountAbnormalType.values.asNameMap()[v['abnormalType']];
+      if (type == null || type == AccountAbnormalType.none) {
+        final stage = tradeNo.isEmpty ? '建单结果未确认' : '已返回订单号，支付链接未就绪';
+        return WebViewCreateResult(
+          ok: false,
+          localError: true,
+          reason: '$stage：$reason，请先核对站点订单',
+        );
+      }
+      return WebViewCreateResult(ok: false, reason: reason, abnormalType: type);
     }
 
     // 兜底：若脚本返回 needsConfirm: true（例如脚本未在 createOrder 内自动确认），
     // 在当前页直接调用 adapter.confirmOrder，绝不静默返回未确认的收银台地址。
     if (v['needsConfirm'] == true) {
+      if (timedOut()) {
+        return const WebViewCreateResult(
+          ok: false,
+          localError: true,
+          reason: '收银台确认前已超时，请先核对站点订单',
+        );
+      }
       final confirmRes = await web.callAsyncJavaScript(
         functionBody: r'''
           const adapter = window.__GRUPAY_ADAPTER__;
@@ -360,9 +409,17 @@ class WebViewOrderExecutor {
           cv['needsConfirm'] == true) {
         final rawReason = cv is Map ? (cv['reason']?.toString() ?? '') : '';
         final reason = rawReason.isNotEmpty
-            ? '收银台确认失败：$rawReason（若刚更新脚本请先重启服务端）'
-            : '收银台未完成确认，请确认服务端已重启并更新产品脚本';
-        return WebViewCreateResult(ok: false, localError: true, reason: reason);
+            ? '收银台确认失败：$rawReason，请先核对站点订单'
+            : '收银台未完成确认，请先核对站点订单';
+        final type = cv is Map
+            ? AccountAbnormalType.values.asNameMap()[cv['abnormalType']]
+            : null;
+        return WebViewCreateResult(
+          ok: false,
+          localError: type == null || type == AccountAbnormalType.none,
+          abnormalType: type,
+          reason: reason,
+        );
       }
       payUrl = confirmedUrl;
       final confirmedSchema = cv['schemaUrl']?.toString() ?? '';
@@ -499,13 +556,7 @@ class WebViewOrderExecutor {
         amount: amount,
         ptcode: ptcode,
         extractSchema: extractSchema,
-      ).timeout(
-        const Duration(seconds: 15),
-        onTimeout: () => const WebViewCreateResult(
-          ok: false,
-          reason: '站点建单执行超过 15 秒超时',
-          localError: true,
-        ),
+        deadlineMs: deadlineMs,
       );
     } catch (e) {
       return WebViewCreateResult(

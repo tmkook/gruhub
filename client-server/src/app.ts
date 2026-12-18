@@ -1,13 +1,13 @@
 import { resolveProduct } from './config';
 import { Hono } from 'hono';
 import { decryptUserToken, encryptUserToken, verifyPassword } from './crypto';
-import { isPtCode, paymentChannels, type ClientServerDb, type UserRow } from './db';
+import { isPtCode, paymentChannels, type ClientServerDb, type DailyStats, type UserRow } from './db';
 import { renderDebugPage } from './debug-page';
 import { NoAvailableDeviceError, UnsupportedPtcodeError, type WsHub } from './ws-hub';
 
 const DEFAULT_RESET_PASSWORD = '123456';
 
-function sanitizeUser(u: UserRow) {
+function sanitizeUser(u: UserRow & Partial<DailyStats>) {
   return {
     id: u.id,
     username: u.username,
@@ -16,6 +16,12 @@ function sanitizeUser(u: UserRow) {
     status: u.status,
     dispatch_enabled: u.dispatch_enabled === 1,
     created_at: u.created_at,
+    today_amount: u.today_amount,
+    yesterday_amount: u.yesterday_amount,
+    today_order_count: u.today_order_count,
+    yesterday_order_count: u.yesterday_order_count,
+    today_paid_count: u.today_paid_count,
+    yesterday_paid_count: u.yesterday_paid_count,
   };
 }
 

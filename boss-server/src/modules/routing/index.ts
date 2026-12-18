@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "#database";
 import {
   channel_gateways,
@@ -23,8 +23,7 @@ import type {
   RefundResult,
 } from "../../adapters/types";
 import { CallbackVerificationError } from "../../adapters/types";
-import { ptcode } from "../../clients/client-server";
-import { getAdapter } from "../../adapters/registry";
+import { adapterDefinition, getAdapter } from "../../adapters/registry";
 import { formatStatDate, tzDayStart } from "#library/timezone";
 
 export class ProductNotAuthorizedError extends Error {
@@ -157,13 +156,13 @@ export const routingService = {
             eq(gateways.currency, input.currency),
             eq(gateways.direction, input.direction),
             input.pay_type ? eq(gateways.pay_type, input.pay_type) : undefined,
-            // 历史或手工写入的异常网关也不能进入自动路由或降级列表。
-            or(ne(gateways.adapter_uri, "client-server"), inArray(gateways.pay_type, ptcode.options)),
             isNull(gateways.deleted_at),
           ),
         );
 
-      const candidates = gatewayRows.filter((candidate) => isAmountAllowed(candidate, input.amount));
+      const candidates = gatewayRows.filter(candidate =>
+        adapterDefinition(candidate.g.adapter_uri)?.supports(candidate.g) && isAmountAllowed(candidate, input.amount),
+      );
       if (candidates.length === 0) continue;
       for (const candidate of candidates) gatewayIds.add(candidate.g.id);
       candidatesByChannel.push({ row, candidates });

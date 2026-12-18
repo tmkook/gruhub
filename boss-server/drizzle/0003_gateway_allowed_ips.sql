@@ -1,0 +1,1 @@
+ALTER TABLE "gateways" ADD COLUMN "allowed_ips" "cidr"[];

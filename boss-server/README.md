@@ -26,6 +26,14 @@ cp -n .env.example .env
 3. 探活 `GET /healthz`，后台入口 `/admin/login`、`/merchant/login`。配置 CNY 代收网关，手填适配器 `client-server` 和 JSON 配置 `{}`，使用默认抖音产品和 60 秒建单超时，按需开启拉起支付 App。绑定通道、产品和商户授权。演示产品 888 仍需关联网关和在线设备。
 4. 两端「手动建单」默认 100 分，会真实结算。通知发往 `APP_URL/test/notify`，该测试地址对 GET 和 POST 固定返回 `success`，不验签、不修改订单。测试商户实际接收端请走商户 API。
 
+## 网关回调 IP 白名单
+
+升级先运行 `bun run db:migrate`。存量网关默认不限制来源。直接连接按对端 IP 判断。使用反向代理时，将 `CALLBACK_PROXY_IP` 设置为直连 Boss 的代理 IP，代理必须用真实来源覆盖 X-Real-IP。仅信任这个代理传来的单一 IP，头缺失或无效时，配置白名单的网关拒绝回调。其他连接忽略转发头。
+
+## pgpay
+
+配置公网 HTTPS 的 APP_URL，在后台网关 adapter_config 中填写 key、secret 和 channel。凭证存放在网关 JSON 配置中，限制数据库及备份访问权限。将出口 IP 交运营加白，获取 PayChannelId。开放 POST /api/callback/pgpay。回调遵循网关公共白名单，按商户凭证验签后查单确认。
+
 ## 计划任务与排障
 
 周期见 [schedules.json](schedules.json)。开发进程每秒检查一次，到点开启子进程，同任务避免重叠，启动不补跑。会真实写库和发送通知，开发环境避免再装 cron。
@@ -38,7 +46,7 @@ cp -n .env.example .env
 | 每分钟 | notify-retry | 仅重试商户通知。核销回调另见 [核销服务](../client-server/README.md) |
 | 每小时整点 | settlement | 检查订单是否已付、是否到结算时点及钱包流水 |
 | 每日 00:10 | stats-daily | 汇总昨天。补算缺失日期或跨日冲正用 `STAT_DATE=YYYYMMDD bun run job stats-daily` |
-| 每日 03:00 | cleanup | 排查历史数据时先确认保留期 |
+| 每日 03:00 | cleanup | 创建满 7 天的订单软删除，物理删除仍按软删除时间、归档配置和订单状态执行 |
 
 ## 升级与资料下载
 

@@ -82,6 +82,8 @@ void main() {
           2,
       '重复通知确认',
     );
+    await until(() => controller.totalTodayAmount == 1000, '设备统计同步');
+    expect(controller.accounts.single.todayPaidCount, 1);
     expect(controller.accounts.single.totalAmount, 1000);
     expect(controller.availableBalance, 0);
   });

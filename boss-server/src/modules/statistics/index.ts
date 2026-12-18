@@ -1,3 +1,4 @@
+import { getRetentionDays } from "../system/cleanup";
 import { acquireJobLock } from "#library/job-lock";
 import { parseStatDateRange, yesterdayStatDate } from "#library/timezone";
 import { eq, sql } from "drizzle-orm";
@@ -77,6 +78,9 @@ export const statsService = {
 
     try {
       const { start, end } = parseStatDateRange(target);
+      const retentionDays = await getRetentionDays();
+      if (end.getTime() <= Date.now() - retentionDays * 86_400_000)
+        throw new Error("统计日期超出订单归档保留期，已保留原日表");
       const leafRows = await queryLeafRows(start, end);
 
       const merchantRows = buildMerchantRows(leafRows, target);
@@ -121,8 +125,12 @@ export const orderMetrics = sql`
       coalesce(sum(cost_amount) filter (where pay_status = 'paid'), 0)::bigint as success_cost_amount`;
 
 export function orderWindow(start: Date, end: Date) {
-  return sql`deleted_at is null
-    and coalesce(paid_at, failed_at, created_at) >= ${start.toISOString()}::timestamptz
+  return sql`deleted_at is null and ${statWindow(start, end)}`;
+}
+
+// 历史日报按交易发生时间重算，不受订单列表的软删除影响。
+function statWindow(start: Date, end: Date) {
+  return sql`coalesce(paid_at, failed_at, created_at) >= ${start.toISOString()}::timestamptz
     and coalesce(paid_at, failed_at, created_at) < ${end.toISOString()}::timestamptz`;
 }
 
@@ -137,7 +145,7 @@ async function queryLeafRows(start: Date, end: Date): Promise<LeafRow[]> {
       direction,
       ${orderMetrics}
     from orders
-    where ${orderWindow(start, end)}
+    where ${statWindow(start, end)}
     group by merchant_id, main_channel_id, sub_channel_id, gateway_id, currency, direction
   `);
   return (rows as unknown as LeafRow[]).map(normalizeLeafRow);

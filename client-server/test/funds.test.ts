@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { ClientServerDb } from '../src/db';
+import { shanghaiDayStart } from '../src/funds';
 import { migrate } from '../src/migrations';
 
 let db: ClientServerDb;
@@ -723,4 +724,190 @@ test('核销账号列表按派单顺序排序：可派单优先，再按设备�
     'a_failed',
   ]);
   expect(new Set(keys.slice(5))).toEqual(new Set(['a_paused', 'off_acct']));
+});
+
+test('北京时间跨日建单和迟付按订单聚合，区分设备、用户和无账号订单', () => {
+  const today = shanghaiDayStart();
+  const day = 86400000;
+  const create = (orderKey: string, createdAt: number, accountKey: string | undefined = 'acct') =>
+    db.upsertClientOrder({
+      ...owner, orderKey, createdAt, accountKey, amount: 50, ptcode: 'wechat', expiresAt: today + day,
+    });
+  db.markOrderPaid(create('late', today - 1), 'late', today);
+  db.markOrderPaid(create('earlier', today - day - 1), 'earlier', today - 1);
+  create('yesterday', today - day);
+  create('today', today);
+  create('no-account', today, '');
+  const other = db.createUser({ username: 'other', password: 'local' });
+  db.upsertDevice({ name: 'other', deviceId: 'other', userId: other.id, productName: 'douyin' });
+  db.upsertDevice({ ...owner, name: 'dev2', deviceId: 'dev2' });
+  db.upsertClientOrder({
+    ...owner, deviceId: 'dev2', accountKey: '', orderKey: 'dev2', createdAt: today,
+    amount: 75, ptcode: 'wechat', expiresAt: today + day,
+  });
+  const stats = {
+    today_amount: 50, today_order_count: 1, today_paid_count: 1,
+    yesterday_amount: 50, yesterday_order_count: 2, yesterday_paid_count: 1,
+  };
+  expect(db.queryAccounts().items[0]).toMatchObject(stats);
+  expect(db.getAccountByKey('acct')).toMatchObject(stats);
+  expect(db.queryDevices().items.find(d => d.device_id === 'dev')).toMatchObject({ ...stats, today_order_count: 2 });
+  expect(db.queryUsers({ offset: 1, limit: 1 }).items[0]).toMatchObject({ ...stats, today_order_count: 3 });
+  expect(db.queryUsers({ limit: 1 }).items[0]).toMatchObject({ today_amount: 0, yesterday_paid_count: 0 });
+  expect(db.queryDevices({ userId: other.id }).items[0].today_order_count).toBe(0);
+});
+
+test('旧库移除六列，累计支付回填且重启、清理和重复确认不影响历史用量与流水', () => {
+  const now = shanghaiDayStart();
+  const cutoff = now - 7 * 86400000;
+  reserve('past', 600);
+  const paid = bind('past', 600);
+  db.markOrderPaid(paid, 'tpast', cutoff);
+  db.sqlite.run('UPDATE orders SET created_at=?', [cutoff]);
+  db.sqlite.run('UPDATE accounts SET total_amount=0,total_limit=700');
+  const fields = ['today_amount','today_order_count','today_paid_count','yesterday_amount','yesterday_order_count','yesterday_paid_count'];
+  for (const field of fields) db.sqlite.run('ALTER TABLE accounts ADD COLUMN ' + field + ' INTEGER DEFAULT 999');
+  migrate(db.sqlite);
+  for (const table of ['accounts','devices','users']) {
+    const cols = db.sqlite.query<{ name: string }, []>('PRAGMA table_info(' + table + ')').all();
+    expect(cols.filter(c => fields.includes(c.name))).toHaveLength(0);
+  }
+  db.markOrderPaid(paid, 'tpast');
+  expect(db.getAccountByKey('acct')?.total_amount).toBe(600);
+  expect(db.pruneOrders(now - 1)).toHaveLength(0);
+  expect(db.pruneOrders(now)).toHaveLength(1);
+  expect(db.pruneOrders(now)).toHaveLength(0);
+  migrate(db.sqlite);
+  expect(db.funds.list('past', 'charge', 10, 0).total).toBe(1);
+  expect(db.funds.hold('past')?.order_id).toBeNull();
+  expect(db.getUserById(1)?.balance).toBe(400);
+  expect(db.welcomeOrders('dev', 'douyin', ['keypast']).removed).toEqual(['keypast']);
+  expect(db.sqlite.query('PRAGMA foreign_key_check').all()).toEqual([]);
+  expect(db.getAccountByKey('acct')?.total_amount).toBe(600);
+  expect(reserve('over', 101)).toBeNull();
+  expect(reserve('within', 100)).toBe('acct');
+});
+
+test('启动补清全部满七天订单，包括未结、未完成通知与近期迟付，通知设备并保留累计', () => {
+  const now = Date.now();
+  const old = now - 8 * 86400000;
+  for (const key of ['open', 'done', 'pending', 'failed', 'late']) {
+    const order = db.upsertClientOrder({
+      ...owner, orderKey: key, createdAt: old, expiresAt: key === 'open' ? now + 60000 : old + 60000,
+      amount: 10, ptcode: 'wechat', status: key === 'done' ? 'expired' : 'pending',
+      notifyUrl: ['pending', 'failed'].includes(key) ? 'https://example.test' : '',
+    });
+    if (key === 'open' || key === 'done') continue;
+    db.markOrderPaid(order, key, key === 'late' ? now : old);
+    if (key === 'failed') db.updateOrderNotifyResultById(order.id, false);
+  }
+  reserve('held', 100);
+  const held = bind('held', 100);
+  db.sqlite.run('UPDATE orders SET created_at=? WHERE id=?', [old, held.id]);
+  expect(db.funds.available(1)).toBe(900);
+  expect(db.getAccountByKey('acct')?.today_amount).toBe(10);
+  db.sqlite.run('UPDATE accounts SET active_unpaid_count=2');
+  const removed: string[] = [];
+  db.startCleanup((device, key) => removed.push(device + '/' + key));
+  expect(removed.sort()).toEqual(['dev/done','dev/failed','dev/keyheld','dev/late','dev/open','dev/pending']);
+  expect(db.queryOrders().total).toBe(0);
+  expect(db.pendingNotifications()).toHaveLength(0);
+  expect(db.getAccountByKey('acct')).toMatchObject({ today_amount: 0, total_amount: 30, active_unpaid_count: 0 });
+  expect(db.funds.available(1)).toBe(1000);
+  expect(db.funds.hold('held')?.order_id).toBeNull();
+  expect(() => bind('held', 100)).toThrow();
+});
+
+test('本地订单拒绝非正整数和变更金额，不污染日统计及累计限额', () => {
+  const input = { ...owner, orderKey: 'bad', ptcode: 'wechat' as const,
+    status: 'paid', expiresAt: Date.now() + 60000 };
+  for (const amount of [0, -10, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => db.upsertClientOrder({ ...input, amount })).toThrow('正整数');
+  }
+  expect(db.queryOrders().total).toBe(0);
+  db.upsertClientOrder({ ...input, status: 'pending', amount: 100 });
+  expect(() => db.upsertClientOrder({ ...input, amount: 200 })).toThrow('金额不匹配');
+  expect(db.getAccountByKey('acct')).toMatchObject({ total_amount: 0, today_amount: 0 });
+});
+
+test('本地已付订单首次上报写入支付时间，重复上报不重复累计', () => {
+  const input = { ...owner, orderKey: 'local', amount: 120, ptcode: 'wechat' as const,
+    status: 'paid', expiresAt: Date.now() + 60000 };
+  const paid = db.upsertClientOrder(input);
+  expect(paid.paid_at).toBeNumber();
+  expect(db.upsertClientOrder(input).paid_at).toBe(paid.paid_at);
+  expect(db.getAccountByKey('acct')).toMatchObject({ today_amount: 120, total_amount: 120, today_paid_count: 1 });
+});
+
+test('超过一个批次时继续清理，保留未满七天的订单', async () => {
+  const now = Date.now();
+  db.sqlite.run(`WITH RECURSIVE nums(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM nums WHERE i<501)
+    INSERT INTO orders(order_key,user_id,device_id,product_name,amount,ptcode,expires_at,created_at)
+    SELECT 'expired-'||i,1,'dev','douyin',1,'wechat',1,1 FROM nums`);
+  db.upsertClientOrder({ ...owner, orderKey: 'recent', amount: 1, ptcode: 'wechat',
+    createdAt: now - 6 * 86400000, expiresAt: now + 1000 });
+  const removed = new Set<string>();
+  db.startCleanup((_, key) => removed.add(key));
+  for (let i = 0; i < 50 && removed.size < 501; i++) await Bun.sleep(10);
+  expect(removed.size).toBe(501);
+  expect(db.listOrders().map(order => order.order_key)).toEqual(['recent']);
+});
+
+test('按流水创建时间清理满三十天的占用、扣款与调账，保留余额和累计用量', () => {
+  const now = Date.now();
+  const cutoff = now - 30 * 86400000;
+  reserve('old', 600);
+  db.markOrderPaid(bind('old', 600), 'told');
+  db.sqlite.run('UPDATE orders SET created_at=?', [cutoff]);
+  db.pruneOrders(now);
+  db.sqlite.run('UPDATE user_ledgers SET created_at=?', [cutoff]);
+  db.funds.adjust(1, 450);
+  db.sqlite.run('UPDATE user_ledgers SET created_at=? WHERE balance_after=450', [cutoff + 1]);
+  expect(db.pruneLedgers(now - 1)).toBe(0);
+  expect(db.pruneLedgers(now)).toBe(3);
+  expect(db.pruneLedgers(now)).toBe(0);
+  expect(db.funds.list('', '', 10, 0).total).toBe(1);
+  expect(db.funds.hold('old')).toBeNull();
+  migrate(db.sqlite);
+  expect(db.funds.available(1)).toBe(450);
+  expect(db.getAccountByKey('acct')?.total_amount).toBe(600);
+});
+
+test('没有订单也能在启动时分批清理过期流水', async () => {
+  db.sqlite.run(`WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM nums WHERE n<501)
+    INSERT INTO user_ledgers(user_id,kind,amount,balance_after,created_at)
+    SELECT 1,'adjust',1,n,1 FROM nums`);
+  const count = () => db.funds.list('', '', 1, 0).total;
+  db.startCleanup(() => {});
+  for (let i = 0; i < 50 && count() > 1; i++) await Bun.sleep(10);
+  expect(count()).toBe(1);
+});
+
+test('跨日后先同步当天快照再派单，同日不重复同步', async () => {
+  const { WsHub } = await import('../src/ws-hub');
+  const hub = new WsHub(db, 'test');
+  const sent: string[] = [];
+  const ws = {
+    data: { ...owner, username: 'admin', statsDay: shanghaiDayStart() - 86400000 },
+    send(raw: string) {
+      const { type, data } = JSON.parse(raw);
+      sent.push(type);
+      if (type === 'stats.sync') {
+        expect(data.accounts[0]).toMatchObject({ account_key: 'acct', today_amount: 0 });
+      }
+    },
+  } as unknown as Parameters<typeof hub.onOpen>[0];
+  hub.onOpen(ws);
+  hub.sendRaw(ws, 'order.create.req', {});
+  hub.sendRaw(ws, 'order.create.req', {});
+  expect(sent).toEqual(['stats.sync', 'order.create.req', 'order.create.req']);
+  ws.data.statsDay = shanghaiDayStart() - 86400000;
+  hub.sendRaw(ws, 'pool.prepull', {});
+  expect(sent.slice(-2)).toEqual(['stats.sync', 'pool.prepull']);
+  db.upsertDevice({ ...owner, name: 'test', ready: true, online: true, freeSlots: 0 });
+  ws.data.statsDay = shanghaiDayStart() - 86400000;
+  sent.length = 0;
+  expect(hub.pushPoolPrepull('dev', 30, true)).toBe(0);
+  expect(hub.pushPoolPrepull('dev', 30, true)).toBe(0);
+  expect(sent).toEqual(['stats.sync']);
 });

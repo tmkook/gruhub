@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter_inappwebview/flutter_inappwebview.dart' show InAppWebViewController, ContentWorld;
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' show InAppWebViewController, ContentWorld, CallAsyncJavaScriptResult;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grupay_client/services/webview_order_executor.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,12 +39,28 @@ LocalOrderRecord create(LocalClientController c) => c.recordOrderAttempt(
 class _OrderPage extends Fake implements InAppWebViewController {
   final states = <bool?>[];
   int injections = 0;
+  final response = <String, dynamic>{};
+  String? digest;
+  Completer<void>? pendingOrder;
+
+  @override
+  Future<CallAsyncJavaScriptResult?> callAsyncJavaScript({
+    required String functionBody,
+    Map<String, dynamic> arguments = const <String, dynamic>{},
+    ContentWorld? contentWorld,
+  }) async {
+    if (arguments.containsKey('digest')) digest = arguments['digest'] as String;
+    if (arguments.containsKey('price')) await pendingOrder?.future;
+    return CallAsyncJavaScriptResult(value: response);
+  }
 
   @override
   Future<dynamic> evaluateJavascript({
     required String source,
     ContentWorld? contentWorld,
   }) async {
+    if (source.contains('window.nativeFetch')) return true;
+    if (source.contains('window.__GRUPAY_SCRIPT_DIGEST__')) return digest;
     if (source == 'site-script') {
       injections++;
       return null;
@@ -92,6 +108,86 @@ void main() {
     expect(c.accounts.single.abnormalType, AccountAbnormalType.authExpired);
     expect(c.accounts.single.accountStatus, AccountHealthStatus.abnormal);
     expect(c.orders, isEmpty);
+  });
+
+  testWidgets('网页建单最多等待 15 秒，过期派单不发起建单', (tester) async {
+    final web = _OrderPage()..pendingOrder = Completer<void>();
+    Future<WebViewCreateResult> createOnPage([int? end]) =>
+        WebViewOrderExecutor.createOnPage(
+          web,
+          amount: 100,
+          ptcode: PayChannel.wechat,
+          extractSchema: false,
+          deadlineMs: end,
+        );
+    expect((await createOnPage(1)).notStarted, isTrue);
+    var finished = false;
+    final pending = createOnPage().whenComplete(() => finished = true);
+    await tester.pump(const Duration(seconds: 14));
+    expect(finished, isFalse);
+    await tester.pump(const Duration(seconds: 1));
+    expect(finished, isTrue);
+    final result = await pending;
+    expect(result.localError, isTrue);
+    expect(result.notStarted, isFalse);
+    web.pendingOrder!.complete();
+  });
+
+  testWidgets('收银台异常不误报违规，明确违规按恢复时间自动测试', (tester) async {
+    final c = await login(LocalPrefsStore.memory());
+    addTearDown(c.dispose);
+    final web = _OrderPage();
+    Future<WebViewCreateResult> attempt() async {
+      final result = await WebViewOrderExecutor.createOnPage(
+        web, amount: 100, ptcode: PayChannel.wechat, extractSchema: false,
+      );
+      c.recordOrderAttempt(
+        accountId: c.accounts.single.id,
+        amount: 100,
+        channel: PayChannel.wechat,
+        result: result,
+        recoverDelaySeconds: 0,
+      );
+      return result;
+    }
+
+    web.response.addAll({'ok': false, 'orderId': 'T', 'reason': '支付链接缺失'});
+    final failed = await attempt();
+    expect(failed.localError, isTrue);
+    expect(failed.notStarted, isFalse);
+    expect(c.accounts.single.abnormalType, AccountAbnormalType.none);
+    web.response.addAll({'reason': '违规操作', 'abnormalType': 'risk'});
+    expect((await attempt()).localError, isFalse);
+    final account = c.accounts.single;
+    expect(account.abnormalType, AccountAbnormalType.risk);
+    expect(account.recoverAt, isNotNull);
+    final due = account.recoverAt!;
+    expect(account.isDueForAutoRecover(due.subtract(const Duration(seconds: 1))), isFalse);
+    expect(account.isDueForAutoRecover(due), isTrue);
+    expect(c.orders, isEmpty);
+
+    var attempts = 0;
+    c.onCreateOrderInWebView =
+        ({
+          required account,
+          required amount,
+          required ptcode,
+          required extractSchema,
+          deadline,
+        }) async {
+          attempts++;
+          return const WebViewCreateResult(
+            ok: true,
+            tradeNo: 'RECOVERED',
+            payUrl: 'https://example.test/pay',
+          );
+        };
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 2));
+    expect(attempts, 1);
+    expect(c.accounts.single.accountStatus, AccountHealthStatus.normal);
+    expect(c.accounts.single.acceptStatus, account.acceptStatus);
+    expect(c.orders.single.tradeNo, 'RECOVERED');
   });
 
   testWidgets('自动恢复执行异常后遵守恢复间隔，不逐秒建单', (tester) async {
@@ -400,6 +496,10 @@ void main() {
     );
     expect(restored.orders.single.status, OrderRecordStatus.paid);
     expect(sent, 1);
+    restored.applyRemoteOrder(order);
+    restored.applyRemoteOrder(order.copyWith(status: OrderRecordStatus.expired));
+    expect(restored.orders.single.status, OrderRecordStatus.paid);
+    expect(sent, 1);
     restored.hydrateFromServer(
       accounts: accounts,
       orders: [],
@@ -408,6 +508,20 @@ void main() {
     );
     expect(restored.orders, isEmpty);
     await restored.flush();
+  });
+
+  test('长有效期订单按到期时间继续查单，迟付窗口为五分钟', () async {
+    final c = await login(LocalPrefsStore.memory());
+    addTearDown(c.dispose);
+    final order = create(c);
+    final expiry = order.createdAt.add(const Duration(hours: 1));
+    final longOrder = LocalOrderRecord.fromSyncMap({
+      ...order.toSyncMap(),
+      'expires_at': expiry.millisecondsSinceEpoch,
+    });
+    expect(c.hasAutoQueryTask(longOrder, now: expiry), isTrue);
+    expect(c.hasAutoQueryTask(longOrder, now: expiry.add(const Duration(minutes: 4))), isTrue);
+    expect(c.hasAutoQueryTask(longOrder, now: expiry.add(const Duration(minutes: 5))), isFalse);
   });
 
   test('浏览期间后台查询不阻塞，离线过期单仅在确定未付后停止补查', () async {

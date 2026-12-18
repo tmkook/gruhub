@@ -1146,12 +1146,12 @@ class FingerprintScriptBuilder {
         else if (q === '(pointer:fine)' || q === '(any-pointer:fine)') override = !isTouch;
         else if (q === '(hover:hover)' || q === '(any-hover:hover)') override = !isTouch;
         else if (q === '(hover:none)' || q === '(any-hover:none)') override = isTouch;
-        else if (CFG.standalone && q.includes('(display-mode:standalone)')) override = true;
+        else if (CFG.standalone && q === '(display-mode:standalone)') override = true;
         else if (
           CFG.standalone &&
-          (q.includes('(display-mode:browser)') ||
-            q.includes('(display-mode:minimal-ui)') ||
-            q.includes('(display-mode:fullscreen)'))
+          (q === '(display-mode:browser)' ||
+            q === '(display-mode:minimal-ui)' ||
+            q === '(display-mode:fullscreen)')
         ) override = false;
         if (override === null) return res;
         return new Proxy(res, {

@@ -138,6 +138,17 @@ ordersAdminRouter.get(
   },
 );
 
+ordersAdminRouter.post("/orders/:id/sync", requirePermission("order.payin.operate"), async (c) => {
+  const id = Number(c.req.param("id"));
+  const path = `/admin/orders/${id}`;
+  try {
+    const updated = await ordersService.syncPayment(id, c.get("user").id);
+    return c.redirect(noticeRedirect(path, updated ? "网关订单状态已同步" : "本次查单未改变订单状态"), 303);
+  } catch {
+    return c.redirect(errorRedirect(path, "网关查单未确认，请核对上游状态和金额"), 303);
+  }
+});
+
 ordersAdminRouter.post(
   "/orders/:id/reverse",
   requireAnyPermission(["order.payin.operate", "order.payout.operate"]),
@@ -355,12 +366,19 @@ ordersAdminRouter.post(
 
 function adminOrderActions(
   c: { get: (key: "permissions") => string[] | undefined },
-  order: Order,
+  order: Order & { canSyncPayment?: boolean },
 ): RowActionItem[] {
   const items: RowActionItem[] = [];
   const operateCode =
     order.direction === "payin" ? "order.payin.operate" : "order.payout.operate";
   if (hasPermission(c, operateCode)) {
+    if (order.canSyncPayment && ["processing", "expired", "paid"].includes(order.pay_status)) {
+      items.push({
+        label: "查单同步",
+        action: `/admin/orders/${order.id}/sync`,
+        confirm: "确认查询网关并同步支付或撤单状态？",
+      });
+    }
     if (order.pay_status === "paid" || ordersService.canConfirmPayin(order)) {
       items.push({
         label: "冲正",

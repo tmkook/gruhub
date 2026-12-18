@@ -45,7 +45,7 @@ export interface PayoutResult {
 
 /** 上游回调可驱动的订单状态 */
 export type GatewayCallbackStatus =
-  "paid" | "failed" | "returned" | "expired" | "processing" | "unknown";
+  "paid" | "failed" | "returned" | "reversed" | "expired" | "processing" | "unknown";
 
 export interface CallbackEvent {
   orderNo: string;
@@ -55,7 +55,7 @@ export interface CallbackEvent {
   paidAt?: Date;
 }
 
-export type GatewayQueryStatus = "pending" | "paid" | "failed" | "returned" | "unknown";
+export type GatewayQueryStatus = "pending" | "paid" | "failed" | "returned" | "reversed" | "unknown";
 
 export interface QueryResult {
   amount?: number;
@@ -74,6 +74,19 @@ export interface RefundParams {
 
 export interface RefundResult {
   refundNo: string;
+}
+
+export interface AdapterDefinition {
+  uri: string;
+  create(payType: string, config: Record<string, unknown>): PaymentAdapter;
+  supports(gateway: { currency: string; direction: string; pay_type: string }): boolean;
+  balance?(config: Record<string, unknown>): Promise<number>;
+  manualSync?: boolean;
+  credentialFields?: readonly string[];
+  callback: {
+    inspect(raw: string): { orderNo: unknown; log: Record<string, unknown> };
+    acknowledge(duplicate: boolean): string | Record<string, unknown>;
+  };
 }
 
 /** 上游网关适配器统一接口 */

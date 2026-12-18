@@ -42,7 +42,7 @@
    - `external_id TEXT NOT NULL`、`nickname TEXT NOT NULL`、`avatar_url TEXT`
    - 模拟设备快照：`device_profile_id`、`device_profile_name`、`screen_width`、`screen_height`、`dpr`、`platform`、`max_touch_points`、`user_agent`
    - 调度与限额：`recharge_target`、`weight`（默认 `100`）、`balance`、`daily_limit`、`total_limit`
-   - 统计与双状态：`today_*`、`yesterday_*`、`total_amount`、`active_unpaid_count`、`accept_status`（`ready` | `paused`）、`account_status`（`normal` | `abnormal`）、`abnormal_type`、`abnormal_reason`、`recover_at`、`last_order_at`、`created_at`
+   - 累计与双状态：`total_amount`、`active_unpaid_count`、`accept_status`（`ready` | `paused`）、`account_status`（`normal` | `abnormal`）、`abnormal_type`、`abnormal_reason`、`recover_at`、`last_order_at`、`created_at`
 4. **`orders`**（客户端码池预建单 + 上游正式订单统一表）
    - `id INTEGER PRIMARY KEY AUTOINCREMENT`
    - `order_key TEXT NOT NULL UNIQUE`
@@ -61,6 +61,13 @@
    - `expires_at INTEGER NOT NULL`、`paid_at INTEGER`、`created_at INTEGER NOT NULL`
 
 ---
+
+### 日统计与订单保留
+
+- 用户、设备、账号列表分别按 `orders.user_id`、`device_id`、`account_key` 对当前页批量汇总，账号同步下发同一口径。北京时间自然日，左闭右开。按创建时间计 `today_order_count`、`yesterday_order_count`，按已支付订单的支付时间计 `today_paid_count`、`yesterday_paid_count` 和 `today_amount`、`yesterday_amount`（分）。包括测试和码池单，同一订单只计一次。无数据返回 0。
+- 订单金额必须为正的安全整数分，客户端同步同一订单不得变更金额。
+- 三张表都不存六个日统计字段。忽略客户端上报的日统计和累计金额。迁移时保留原累计金额和历史已付合计中的较大值，随后首次确认支付时在同一事务增加 `accounts.total_amount`。日限额按当日支付记录计算，累计限额按累计金额计算，均计入有效占用。
+- 服务启动补清，之后每天北京时间零点直接删除创建已满 7 天的全部订单，包含未结、待回调、回调失败和近期迟付订单。删除后不再查单或补发回调，日统计仅含保留的订单。订单清理保留资金流水、原订单号和累计用量，解除流水的订单外键并释放未结占用。过期缓存不能通过 `order.upsert` 重新写入。在线设备收到 `order.remove`，离线设备重连时按缓存键核对。
 
 ## 二、产品脚本目录与认证签名
 
@@ -133,9 +140,11 @@
 连接地址：`ws(s)://<host>/ws/client?device_id=<device_id>`，使用 `Authorization: Bearer <token>`（也支持 token 查询参数），统一信封 `{ id, type, ts, data }`。
 
 - **上行（客户端 → 服务端）**：`client.hello`、`client.heartbeat`、`account.upsert`、`account.delete`、`account.test.ack`、`order.upsert`、`order.create.ack`、`order.query.ack`、`order.paid.notify`
-- **下行（服务端 → 客户端）**：`server.welcome`、`app.update`、`server.pong`、`server.balance.sync`、`device.sync`、`account.sync`、`account.remove`、`account.test.req`、`order.create.req`、`order.query.req`、`order.saved`、`order.sync`、`order.remove`、`order.paid.ack`、`client.kick`
+- **下行（服务端 → 客户端）**：`server.welcome`、`app.update`、`server.pong`、`server.balance.sync`、`device.sync`、`stats.sync`、`account.sync`、`account.remove`、`account.test.req`、`order.create.req`、`order.query.req`、`order.saved`、`order.sync`、`order.remove`、`order.paid.ack`、`client.kick`
 
 ### 管理同步约定
+
+`server.welcome.device_stats` 提供设备日统计。订单或账号列表变化时按设备合并下发 `stats.sync`，包含 `device_stats` 和 `accounts`。每个账号仅包含 `account_key`、六项日统计和 `total_amount`。跨北京时间零点后，若连接尚未同步当天快照，在首次派单或预拉前先发送最新快照。昨日无空位的在线设备也能收到跨日快照，待容量回报后参与预拉。无定时刷新，心跳不触发统计。客户端仅缓存快照。
 
 新增账号入库后下发 `account.saved`（`account_key`）。`server.welcome.accounts_total` 为该设备和产品的账号总数。客户端只在账号列表完整时对比已确认的本机会话，补清理离线期间删除的账号。
 
@@ -154,6 +163,7 @@
 
 新版本使用 SQLite user_ledgers，按分记账。历史订单没有占用流水，不追扣；未绑定平台订单的本地预建和测试不扣款。已绑定的码池订单与实时单规则相同。
 
+- 启动及每天北京时间零点分批删除 `user_ledgers` 中创建已满 30 天的占用、扣款及调账流水。按每笔流水自身的创建时间判断，不回退用户账面余额或账号累计用量。订单和占用流水清理后不另存历史订单号，上游应避免复用。
 - 管理调账仍按目标余额执行，不能低于未释放占用。GET /api/ledger 支持 keyword（用户名或订单号）、kind、limit、offset，仅管理凭证可访问。流水按用户、关联账号、关联订单外键级联清理，删除前需导出需要保留的历史。
 - 派单前在写事务内校验用户余额、账号状态、当日（上海时间）及累计已付与占用。order.create.req 指定 account_key，设备只能在该账号匹配或新建。占用默认五分钟，绑定后跟随订单到期时间。未确认的超时派单不立即重派，查单 404 可用 reservation_expired 标明未绑定占用已到期。平台过期和关单独立按平台时间推进。
 - 首次确认支付在同一事务更新状态、核销余额、流水和账号统计。超时释放后发生的真实迟付仍按原金额扣款，可能形成负余额，补足前不再派单。server.balance.sync 返回可用余额。已过期订单的迟付确认同样回推上游，平台在关单前按有效回调通知商户，关单后需人工核验冲正。
@@ -166,11 +176,11 @@ HTTP 建单、WS 及支付通知的 ptcode 使用网关代码 bank、wechat、al
 
 抖音账号识别、建单和查单按 `douyin.com` 主域名识别，收银台按 `snssdk.com` 主域名识别。允许 HTTPS 子域名，页面路径、查询参数和锚点不作为准入条件。收银台仍需读取交易参数 `papi_id`：PC 先转聚合码再按渠道确认，H5 直接按渠道确认。
 
-脚本 createOrder 接收正整数分 price 和 ptcode。站点建单失败时由脚本将站点错误码和提示映射为 abnormalType（authExpired、needsVerify、frequent 或 risk），原始错误码保留在 code。产品脚本在站点建单前判断渠道支持情况。不支持时返回 ok=false、code=UNSUPPORTED_PTCODE 和 reason。客户端原样回传错误码，服务端核对请求和订单号后仅释放未绑定占用，返回 HTTP 400，不换账号重派。cashier 在 PC 上确认后返回聚合码二维码编码内容，H5 直接返回收银台链接；微信与支付宝按渠道提取链接。wx、qrcode 仅用于站点内部协议。queryOrder 核对订单号、金额与支付状态，异常不确认支付。
+脚本 createOrder 接收正整数分 price 和 ptcode。站点建单失败时由脚本将站点错误码和提示映射为 abnormalType（authExpired、needsVerify、frequent 或 risk），原始错误码保留在 code。建单成功码接受数字 0 和字符串 "0"，仍需校验订单号与支付链接。无明确站点拒绝信息的网络或结果解析异常不返回 abnormalType。产品脚本在站点建单前判断渠道支持情况。不支持时返回 ok=false、code=UNSUPPORTED_PTCODE 和 reason。客户端原样回传错误码，服务端核对请求和订单号后仅释放未绑定占用，返回 HTTP 400，不换账号重派。cashier 在 PC 上确认后返回聚合码二维码编码内容，H5 直接返回收银台链接；微信与支付宝按渠道提取链接。wx、qrcode 仅用于站点内部协议。queryOrder 核对订单号、金额与支付状态，异常不确认支付。
 
 ## 派单拒绝及恢复
 
-- 客户端回复 `order.create.ack` 未建单成功（`ok !== true` 且非 `UNSUPPORTED_PTCODE`），或单次派单请求超时/断线时，只要该订单占用尚未绑定（`order_id IS NULL`），服务端释放本次占用并在总超时预算内排除该账号继续轮询下一个可用账号/设备/用户。换账号时原占用保留释放记录并解除订单号关联。总超时默认 45 秒、最高 60 秒（单次单账号尝试上限 10 秒）。没有可选账号或总超时耗尽时返回 `accepted=false`。已绑定订单不重派。
+- 客户端回复 `order.create.ack` 未建单成功（`ok !== true` 且非 `UNSUPPORTED_PTCODE`），或单次派单请求超时/断线时，只要该订单占用尚未绑定（`order_id IS NULL`），服务端释放本次占用并在总超时预算内排除该账号继续轮询下一个可用账号/设备/用户。换账号时原占用保留释放记录并解除订单号关联。建单总超时默认和上限均为 60 秒。单设备累计最多 30 秒，单账号每次最多 15 秒，均受剩余总时间限制。单次等待中预留最多 500 毫秒传输回执，客户端至少获分配 1 秒。远程账号测试建单默认等待 25 秒。没有可选账号或总超时耗尽时返回 `accepted=false`。已绑定订单不重派。
 - 服务端每 60 秒统计近 24 小时正式订单的金额与支付方式组合，通过 `pool.prepull`（`{ product_name, targets: [{ amount, ptcode, order_count, target_count }] }`）定期下发给在线就绪设备；开启自动预拉开关的客户端按缺口主动向本地码池预建单。
 - server.welcome.orders 返回最近 200 笔以及未支付、迟付窗口内订单。client.hello 可携带 cached_order_keys，服务端返回该设备仍存在的缓存记录和已移除的 removed_order_keys。订单号以已绑定的记录为准。查单回执只有 ok=true 且 paid 为布尔值才是确定结果。
 

@@ -1236,15 +1236,7 @@ class _IsolatedWebViewPageState extends State<IsolatedWebViewPage> {
                     onCreateWindow: (controller, createAction) async {
                       final target = createAction.request.url;
                       if (!mounted || _suppressNavigation) return false;
-                      if (target != null &&
-                          target.scheme == 'https' &&
-                          target.host.isNotEmpty &&
-                          target.userInfo.isEmpty) {
-                        await controller.loadUrl(
-                          urlRequest: URLRequest(url: target),
-                        );
-                      }
-                      return false;
+                      return WebSession.openPopup(controller, target);
                     },
                     onReceivedError: (controller, request, error) {
                       if (request.isForMainFrame == true) {

@@ -260,6 +260,18 @@ class WebSession {
   final String id;
   final WebViewEnvironment? environment;
 
+  // Windows 插件 0.6.0 在 onCreateWindow 返回 false 后会自行加载目标。
+  static Future<bool> openPopup(InAppWebViewController web, WebUri? url) async {
+    if (defaultTargetPlatform != TargetPlatform.windows &&
+        url != null &&
+        url.scheme == 'https' &&
+        url.host.isNotEmpty &&
+        url.userInfo.isEmpty) {
+      await web.loadUrl(urlRequest: URLRequest(url: url));
+    }
+    return false;
+  }
+
   // flutter_inappwebview_windows 0.6.0 会把空响应当作 Map 解析，导致进程退出。
   static Future<PermissionResponse> Function(
     InAppWebViewController,
