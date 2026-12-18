@@ -82,8 +82,7 @@ export async function dispatchOrder(order: Order, routes: RouteMatch[]): Promise
       payload: order.payload ?? {},
     };
     try {
-      // 路由候选可能在前一网关等待期间被编辑。绑定订单后再读取凭证，
-      // 后续修改由网关更新事务中的在途订单检查拦截。
+      // 路由候选可能在前一网关等待期间被编辑，提交前读取当前配置。
       const [current] = await db.select().from(gateways)
         .where(and(eq(gateways.id, route.gateway.id), isNull(gateways.deleted_at)));
       if (!current?.enabled || current.adapter_uri !== route.gateway.adapter_uri ||

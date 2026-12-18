@@ -38,7 +38,7 @@
 
 ## pgpay 代收
 
-仅支持 CNY 代收。每个网关的 adapter_config 独立保存 `key`（AccessKey）、`secret`（SecretKey）和 `channel`（PayChannelId，默认 8008）。下单、查单、余额查询和回调验签使用所属网关凭证。适配器声明凭证字段，后台不回显。未软删的待处理、处理中、过期及已支付订单需保留回调能力，禁止更换所属网关的适配器或凭证。按 [pgpay v2 协议](https://merchant.shunfengzhifu.xyz/v2-API支付代收对接文档.html) 签名，将分精确转换为元。下单使用 gateway_request_no，保存返回的 OrderNo 到 gateway_no。查单和回调均用 gateway_request_no。超时、单号冲突和不确定响应保留原路由。
+仅支持 CNY 代收。每个网关的 adapter_config 独立保存 `key`（AccessKey）、`secret`（SecretKey）和 `channel`（PayChannelId，默认 8008）。下单、查单、余额查询和回调验签使用所属网关凭证。适配器声明凭证字段，后台不回显。网关配置变更不受订单状态限制，回调及查单读取网关当前配置。按 [pgpay v2 协议](https://merchant.shunfengzhifu.xyz/v2-API支付代收对接文档.html) 签名，将分精确转换为元。下单使用 gateway_request_no，保存返回的 OrderNo 到 gateway_no。查单和回调均用 gateway_request_no。超时、单号冲突和不确定响应保留原路由。
 
 专用回调 `POST /api/callback/pgpay` 校验商户和签名后查单确认金额及状态。成功或幂等重复返回纯文本 ok。状态 4 确认支付，16 核实后冲正，1、2 等待，8 继续遵守平台关单规则。管理员可主动查单同步。关单后不自动补记。余额查询只读。
 

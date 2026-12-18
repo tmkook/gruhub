@@ -822,18 +822,21 @@ try {
   const pgGateways = await (await fetch(origin + "/admin/gateways", { headers: { cookie } })).text();
   assert(pgGateways.includes("192.0.2.10") && pgGateways.includes("2001:db8::/32"));
   assert(!pgGateways.includes("test-access") && !pgGateways.includes("test-secret"));
-  const updateConfig = async (config: object) => {
+  const updateConfig = async (config: object, adapter = "pgpay") => {
     const response = await fetch(origin + "/admin/gateways/" + pg!.id + "/adapter", {
       method: "POST", headers: { cookie }, redirect: "manual",
-      body: new URLSearchParams({ adapter_uri: "pgpay", adapter_config: JSON.stringify(config) }),
+      body: new URLSearchParams({ adapter_uri: adapter, adapter_config: JSON.stringify(config) }),
     });
     return new URL(response.headers.get("location")!, origin).searchParams;
   };
   assert((await updateConfig({ channel: "8008", key: "", secret: "" })).has("notice"));
   assert((await updateConfig({ key: "another", secret: "" })).has("error"));
-  const blockedChange = await updateConfig({ key: "new-access", secret: "new-secret" });
-  assert(blockedChange.get("error")?.includes("回调"));
-  assert(!blockedChange.toString().includes("new-secret"));
+  const changed = await updateConfig({ key: "new-access", secret: "new-secret" });
+  assert(changed.has("notice") && !changed.toString().includes("new-secret"));
+  assert.equal((await sql`select adapter_config->>'key' as key from gateways where id=${pg!.id}`)[0]?.key, "new-access");
+  assert((await updateConfig({}, "client-server")).has("notice"));
+  assert.equal((await sql`select adapter_uri from gateways where id=${pg!.id}`)[0]?.adapter_uri, "client-server");
+  assert((await updateConfig({ key: "test-access", secret: "test-secret" })).has("notice"));
   assert(pgGateways.includes(`/admin/gateways/${pg!.id}/balance`));
   assert(!pgGateways.includes(`/admin/gateways/${localGateway.id}/balance`));
   const pgOrders = await (await fetch(origin + "/admin/orders?direction=payin&merchant_no=PG1", { headers: { cookie } })).text();

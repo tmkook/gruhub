@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "#database";
-import { channels, gateways, orders } from "#database/schema";
+import { channels, gateways } from "#database/schema";
 import { DIRECTION } from "#database/schema";
 import { adapterDefinition, getAdapter } from "../../adapters/registry";
 interface GatewayInput {
@@ -38,22 +38,16 @@ export const gatewayService = {
   async updateGateway(id: number, input: GatewayInput) {
     const where = and(eq(gateways.id, id), isNull(gateways.deleted_at));
     return db.transaction(async tx => {
-      const [existing] = await tx.select().from(gateways).where(where).for("update");
-      if (!existing) return;
-      const fields = adapterDefinition(input.adapter_uri)?.credentialFields ?? [];
+      const fields = adapterDefinition(input.adapter_uri)?.credentialFields;
       const config = { ...input.adapter_config };
-      const sameAdapter = existing.adapter_uri === input.adapter_uri;
-      if (sameAdapter && fields.every(field => config[field] === "" || config[field] === undefined)) {
-        for (const field of fields) config[field] = existing.adapter_config[field];
+      if (fields?.length && fields.every(field => config[field] === "" || config[field] === undefined)) {
+        const [existing] = await tx.select().from(gateways).where(where).for("update");
+        if (!existing) return;
+        if (existing.adapter_uri === input.adapter_uri) {
+          for (const field of fields) config[field] = existing.adapter_config[field];
+        }
       }
       const values = gatewayValues({ ...input, adapter_config: config });
-      if (!sameAdapter || fields.some(field => values.adapter_config[field] !== existing.adapter_config[field])) {
-        const [active] = await tx.select({ id: orders.id }).from(orders).where(and(
-          eq(orders.gateway_id, id), isNull(orders.deleted_at),
-          inArray(orders.pay_status, ["pending", "processing", "expired", "paid"]),
-        )).limit(1);
-        if (active) throw new Error("仍有订单需要原网关处理回调，请新建网关切换适配器或凭证");
-      }
       const [updated] = await tx.update(gateways)
         .set({ ...values, updated_at: new Date() })
         .where(where)
